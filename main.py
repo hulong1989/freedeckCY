@@ -511,6 +511,46 @@ class Plugin:
         except Exception as exc:
             return {"status": "error", "message": str(exc), "data": {}}
 
+    async def get_tianyi_library_prefs(self) -> dict:
+        """收藏 / 隐藏 / 最近游玩摘要。"""
+        try:
+            data = await self._get_tianyi_service().get_library_prefs()
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def set_tianyi_game_favorite(self, payload=None, game_id: str = "", favorite: bool = False) -> dict:
+        """设置/取消收藏。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                favorite = bool(payload.get("favorite", favorite))
+            data = await self._get_tianyi_service().set_game_favorite(game_id, favorite)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def set_tianyi_game_hidden(self, payload=None, game_id: str = "", hidden: bool = False) -> dict:
+        """设置/取消隐藏。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                hidden = bool(payload.get("hidden", hidden))
+            data = await self._get_tianyi_service().set_game_hidden(game_id, hidden)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def list_tianyi_my_games(self, payload=None, kind: str = "favorite") -> dict:
+        """收藏 / 最近 / 隐藏货架（kind=favorite|recent|hidden）。"""
+        try:
+            if isinstance(payload, dict):
+                kind = str(payload.get("kind", kind) or kind)
+            data = await self._get_tianyi_service().list_my_games(kind)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
     async def get_tianyi_storage_options(self) -> dict:
         """下载/安装目录可选的存储位置（内置 + SD 卡）。"""
         try:
@@ -657,6 +697,22 @@ class Plugin:
                 share_url=share_url,
                 file_ids=list(file_ids or []),
             )
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def batch_install_tianyi_games(self, payload=None, game_ids=None) -> dict:
+        """批量开始安装（去重、最多 20 个，单个失败不中断）。"""
+        try:
+            if isinstance(payload, dict):
+                game_ids = payload.get("game_ids", game_ids)
+            if isinstance(game_ids, str):
+                game_ids = [game_ids]
+            elif isinstance(game_ids, (list, tuple, set)):
+                game_ids = list(game_ids)
+            else:
+                game_ids = []
+            data = await self._get_tianyi_service().batch_install_games(game_ids)
             return {"status": "success", "data": data}
         except Exception as exc:
             return {"status": "error", "message": str(exc), "data": {}}

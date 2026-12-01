@@ -33,6 +33,7 @@ from yarl import URL
 
 import config
 import catalog_signature
+import community_client
 from archive_bundle import build_bundle_index, looks_like_multi_volume_name
 from aria2_manager import Aria2Error, Aria2Manager
 from baidu_client import (
@@ -76,6 +77,7 @@ from gamewatch import GameWatcher
 from save_manifest import load_manifest, match_manifest, resolve_manifest_paths
 from game_community import add_comment as _community_add_comment
 from game_community import delete_comment as _community_delete_comment
+from game_community import get_device_id as _community_get_device_id
 from game_community import get_game_community as _community_get_game
 from game_community import react_game as _community_react_game
 from game_catalog import (
@@ -83,6 +85,12 @@ from game_catalog import (
     resolve_default_catalog_json_path,
     resolve_default_catalog_path,
     resolve_default_cover_index_path,
+)
+from library_prefs import (
+    get_library_prefs as _library_get_prefs,
+    mark_game_played as _library_mark_played,
+    set_game_favorite as _library_set_favorite,
+    set_game_hidden as _library_set_hidden,
 )
 from seven_zip_manager import SevenZipError, SevenZipManager
 from steam_shortcuts import (
@@ -233,6 +241,10 @@ CLOUD_SAVE_MAX_SOURCE_PATHS = 24
 CLOUD_SAVE_RESTORE_CONFLICT_SAMPLES = 16
 PLAYTIME_SESSION_MAX_SECONDS = 12 * 3600
 PLAYTIME_STALE_SESSION_SECONDS = 3 * 24 * 3600
+# 收藏/最近/隐藏货架：最近最多返回 60 条。
+LIBRARY_RECENT_LIMIT = 60
+# 批量安装：单次最多 20 个（先去重再截断）。
+BATCH_INSTALL_MAX_GAMES = 20
 
 def _now_wall_ts() -> int:
     """返回当前 wall-clock 秒级时间戳。"""
@@ -2632,6 +2644,8 @@ class TianyiService(UpdateFlowMixin):
         if page_size <= 0:
             page_size = self.store.settings.page_size
         allowed = ["pc", *available_platforms()]
+        prefs = await asyncio.to_thread(_library_get_prefs, self._library_prefs_path())
+        hidden = [str(item) for item in (prefs.get("hidden") or []) if str(item or "").strip()]
         return self.catalog.list(
             query=query,
             page=page,
@@ -2640,6 +2654,7 @@ class TianyiService(UpdateFlowMixin):
             category=category,
             sort=sort,
             allowed_platforms=allowed,
+            exclude_game_ids=hidden,
         )
 
     def _load_cover_cache(self) -> None:
@@ -6466,6 +6481,65 @@ class TianyiService(UpdateFlowMixin):
                 "tasks": created_view,
             }
 
+    async def batch_install_games(self, game_ids: Sequence[str]) -> Dict[str, Any]:
+        """批量开始安装：去重、最多 20 个、按顺序执行，单个失败不中断。"""
+        ordered: List[str] = []
+        seen = set()
+        raw_ids = [game_ids] if isinstance(game_ids, str) else list(game_ids or [])
+        for raw in raw_ids:
+            target = str(raw or "").strip()
+            if not target or target in seen:
+                continue
+            seen.add(target)
+            ordered.append(target)
+            if len(ordered) >= BATCH_INSTALL_MAX_GAMES:
+                break
+
+        results: List[Dict[str, Any]] = []
+        errors: List[Dict[str, str]] = []
+        started = 0
+        failed = 0
+        for game_id in ordered:
+            try:
+                data = await self.start_install(game_id=game_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                failed += 1
+                message = _describe_exception(exc)
+                config.logger.warning("批量安装失败 game_id=%s: %s", game_id, message)
+                results.append({
+                    "game_id": game_id,
+                    "ok": False,
+                    "reused": False,
+                    "task_ids": [],
+                    "message": message,
+                })
+                errors.append({"game_id": game_id, "message": message})
+                continue
+
+            tasks = data.get("tasks") if isinstance(data, dict) else []
+            task_ids = [
+                str(item.get("task_id", "") or "")
+                for item in list(tasks or [])
+                if isinstance(item, dict) and item.get("task_id")
+            ]
+            started += 1
+            results.append({
+                "game_id": game_id,
+                "ok": True,
+                "reused": bool(data.get("reused")) if isinstance(data, dict) else False,
+                "task_ids": task_ids,
+                "message": "",
+            })
+        return {
+            "attempted": len(ordered),
+            "started": started,
+            "failed": failed,
+            "results": results,
+            "errors": errors,
+        }
+
     async def create_tasks_for_game(
         self,
         *,
@@ -7947,6 +8021,11 @@ class TianyiService(UpdateFlowMixin):
                     raise ValueError("正在安装 Azahar Flatpak，请等待 1–2 分钟后重试")
 
         await asyncio.to_thread(_launch_external, f"steam://rungameid/{app_id}")
+        # 最近游玩只用于货架排序，写失败不能影响“已成功拉起”的返回。
+        try:
+            await self.mark_game_played(str(record.game_id or ""))
+        except Exception as exc:
+            config.logger.warning("记录最近游玩失败: %s", exc)
         return {
             "game_id": str(record.game_id or ""),
             "title": str(record.game_title or ""),
@@ -8236,28 +8315,231 @@ class TianyiService(UpdateFlowMixin):
             )
         return result
 
+    def _library_prefs_path(self) -> str:
+        return os.path.join(config.DECKY_SEND_DIR, "library_prefs.json")
+
+    async def get_library_prefs(self) -> Dict[str, Any]:
+        """收藏 / 隐藏 / 最近游玩摘要（本机持久化）。"""
+        return await asyncio.to_thread(_library_get_prefs, self._library_prefs_path())
+
+    async def set_game_favorite(self, game_id: str, favorite: bool) -> Dict[str, Any]:
+        """设置收藏标记，返回最新收藏列表。"""
+        target = str(game_id or "").strip()
+        if not target:
+            raise ValueError("game_id is empty")
+        return await asyncio.to_thread(
+            _library_set_favorite,
+            self._library_prefs_path(),
+            target,
+            bool(favorite),
+        )
+
+    async def set_game_hidden(self, game_id: str, hidden: bool) -> Dict[str, Any]:
+        """设置隐藏标记，返回最新隐藏列表。"""
+        target = str(game_id or "").strip()
+        if not target:
+            raise ValueError("game_id is empty")
+        return await asyncio.to_thread(
+            _library_set_hidden,
+            self._library_prefs_path(),
+            target,
+            bool(hidden),
+        )
+
+    async def mark_game_played(self, game_id: str) -> Dict[str, Any]:
+        """记录一次成功启动（供最近游玩排序）。"""
+        target = str(game_id or "").strip()
+        if not target:
+            raise ValueError("game_id is empty")
+        return await asyncio.to_thread(_library_mark_played, self._library_prefs_path(), target)
+
+    def _recent_library_game_ids(self, prefs: Dict[str, Any]) -> List[str]:
+        """合并本机 last_played_at 与已安装记录的游玩/更新时间，取最近 60 个。"""
+        candidates: Dict[str, int] = {}
+        for row in list(prefs.get("recent") or []):
+            if not isinstance(row, dict):
+                continue
+            game_id = str(row.get("game_id") or "").strip()
+            played_at = max(0, _safe_int(row.get("last_played_at"), 0))
+            if game_id and played_at > 0:
+                candidates[game_id] = max(candidates.get(game_id, 0), played_at)
+
+        for record in list(getattr(self.store, "installed_games", []) or []):
+            game_id = str(getattr(record, "game_id", "") or "").strip()
+            if not game_id:
+                continue
+            played_at = max(0, _safe_int(getattr(record, "playtime_last_played_at", 0), 0))
+            try:
+                snapshot = self._snapshot_record_playtime(record)
+                played_at = max(played_at, _safe_int(snapshot.get("last_played_at"), 0))
+            except Exception:
+                pass
+            played_at = max(played_at, _safe_int(getattr(record, "updated_at", 0), 0))
+            if played_at > 0:
+                candidates[game_id] = max(candidates.get(game_id, 0), played_at)
+
+        ordered = sorted(candidates.items(), key=lambda pair: (-pair[1], pair[0]))
+        return [game_id for game_id, _ in ordered[:LIBRARY_RECENT_LIMIT]]
+
+    async def list_my_games(self, kind: str = "favorite") -> Dict[str, Any]:
+        """收藏 / 最近 / 隐藏货架，卡片字段与 list_catalog 完全一致。"""
+        kind_key = str(kind or "").strip().lower()
+        # 前端货架 chip 使用 "favorites"，后端规范值是 "favorite"，这里兼容两者。
+        kind_key = {"favorites": "favorite"}.get(kind_key, kind_key)
+        if kind_key not in {"favorite", "recent", "hidden"}:
+            kind_key = "favorite"
+
+        prefs = await asyncio.to_thread(_library_get_prefs, self._library_prefs_path())
+        if kind_key == "hidden":
+            game_ids = list(prefs.get("hidden") or [])
+        elif kind_key == "recent":
+            game_ids = self._recent_library_game_ids(prefs)
+        else:
+            game_ids = list(prefs.get("favorites") or [])
+
+        allowed = ["pc", *available_platforms()]
+        items = self.catalog.display_items_for_ids(game_ids, allowed_platforms=allowed)
+        return {"kind": kind_key, "total": len(items), "items": items}
+
     def _community_store_path(self) -> str:
         return os.path.join(config.DECKY_SEND_DIR, "community.json")
 
+    def _community_base_url(self) -> str:
+        """共享社区 API base（设置 catalog_url > 内置默认目录地址）。"""
+        settings = getattr(self.store, "settings", None)
+        catalog_url = str(getattr(settings, "catalog_url", "") or "").strip()
+        return community_client.resolve_api_base(catalog_url)
+
+    async def _community_request_context(self) -> Optional[Tuple[str, str]]:
+        """返回 (base_url, device_id)；未配置 base 或设备 ID 不可用时返回 None。"""
+        base = self._community_base_url()
+        if not base:
+            return None
+        try:
+            device_id = await asyncio.to_thread(_community_get_device_id, self._community_store_path())
+        except Exception as exc:
+            config.logger.warning("读取社区设备 ID 失败: %s", exc)
+            return None
+        if not device_id:
+            return None
+        return base, device_id
+
+    @staticmethod
+    def _community_server_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+        data = dict(payload)
+        data["source"] = "server"
+        data["offline"] = False
+        return data
+
+    @staticmethod
+    def _community_local_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+        data = dict(payload)
+        data["source"] = "local"
+        data["offline"] = True
+        return data
+
     async def get_game_community(self, game_id: str) -> Dict[str, Any]:
-        """读取本机游戏评论/点赞状态。"""
+        """读取共享评论/点赞状态；服务端不可用时回退本机数据。"""
+        target = str(game_id or "").strip()
+        if not target:
+            raise ValueError("game_id is empty")
+        context = await self._community_request_context()
+        if context is not None:
+            base, device_id = context
+            try:
+                remote = await community_client.fetch_game_community(target, device_id, base_url=base)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                config.logger.warning("读取共享评论失败，回退本机: %s", exc)
+                remote = None
+            if isinstance(remote, dict):
+                return self._community_server_payload(remote)
         path = self._community_store_path()
-        return await asyncio.to_thread(_community_get_game, path, game_id)
+        local = await asyncio.to_thread(_community_get_game, path, target)
+        return self._community_local_payload(local)
 
     async def react_game_community(self, game_id: str, reaction: str) -> Dict[str, Any]:
-        """点赞/点踩/取消；本机同一游戏只保留一个反应。"""
+        """点赞/点踩/取消；优先共享服务端，失败回退本机。"""
+        target = str(game_id or "").strip()
+        if not target:
+            raise ValueError("game_id is empty")
+        target_reaction = str(reaction or "").strip().lower()
+        if target_reaction not in {"like", "dislike", "none"}:
+            raise ValueError("reaction must be like/dislike/none")
+        context = await self._community_request_context()
+        if context is not None:
+            base, device_id = context
+            try:
+                remote = await community_client.react_game_community(
+                    target,
+                    device_id,
+                    target_reaction,
+                    base_url=base,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                config.logger.warning("共享社区点赞失败，回退本机: %s", exc)
+                remote = None
+            if isinstance(remote, dict):
+                return self._community_server_payload(remote)
         path = self._community_store_path()
-        return await asyncio.to_thread(_community_react_game, path, game_id, reaction)
+        local = await asyncio.to_thread(_community_react_game, path, target, target_reaction)
+        return self._community_local_payload(local)
 
     async def add_game_comment(self, game_id: str, text: str, author: str = "我") -> Dict[str, Any]:
-        """新增本机评论（最长 500 字，最多保留 200 条）。"""
+        """新增评论；优先共享服务端，失败写入本机（最长 500 字，最多 200 条）。"""
+        target = str(game_id or "").strip()
+        if not target:
+            raise ValueError("game_id is empty")
+        context = await self._community_request_context()
+        if context is not None:
+            base, device_id = context
+            try:
+                remote = await community_client.add_game_comment(
+                    target,
+                    device_id,
+                    author,
+                    text,
+                    base_url=base,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                config.logger.warning("共享社区评论失败，回退本机: %s", exc)
+                remote = None
+            if isinstance(remote, dict):
+                return self._community_server_payload(remote)
         path = self._community_store_path()
-        return await asyncio.to_thread(_community_add_comment, path, game_id, text, author)
+        local = await asyncio.to_thread(_community_add_comment, path, target, text, author)
+        return self._community_local_payload(local)
 
     async def delete_game_comment(self, game_id: str, comment_id: str) -> Dict[str, Any]:
-        """删除本机评论。"""
+        """删除评论；优先共享服务端，失败回退本机。"""
+        target = str(game_id or "").strip()
+        target_comment = str(comment_id or "").strip()
+        if not target or not target_comment:
+            raise ValueError("game_id/comment_id is empty")
+        context = await self._community_request_context()
+        if context is not None:
+            base, device_id = context
+            try:
+                remote = await community_client.delete_game_comment(
+                    target_comment,
+                    device_id,
+                    base_url=base,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                config.logger.warning("共享社区删除评论失败，回退本机: %s", exc)
+                remote = None
+            if isinstance(remote, dict):
+                return self._community_server_payload(remote)
         path = self._community_store_path()
-        return await asyncio.to_thread(_community_delete_comment, path, game_id, comment_id)
+        local = await asyncio.to_thread(_community_delete_comment, path, target, target_comment)
+        return self._community_local_payload(local)
 
     async def get_storage_options(self) -> Dict[str, Any]:
         """返回内置存储与可写 SD/外置挂载，供下载/安装目录一键选择。"""

@@ -168,6 +168,11 @@ const retryTianyiTaskWithFallback = callable("retry_tianyi_task_with_fallback");
 const diagnoseTianyiTask = callable("diagnose_tianyi_task");
 const previewTianyiUninstall = callable("preview_tianyi_uninstall");
 const uninstallTianyiInstalledGame = callable("uninstall_tianyi_installed_game");
+const getTianyiLibraryPrefs = callable("get_tianyi_library_prefs");
+const listTianyiMyGames = callable("list_tianyi_my_games");
+const setTianyiGameFavorite = callable("set_tianyi_game_favorite");
+const setTianyiGameHidden = callable("set_tianyi_game_hidden");
+const batchInstallTianyiGames = callable("batch_install_tianyi_games");
 const PANEL_REQUEST_TIMEOUT_MS = 6000;
 const PANEL_POLL_MODE_ACTIVE = "active";
 const PANEL_POLL_MODE_IDLE = "idle";
@@ -334,6 +339,23 @@ function errorText(error) {
 }
 function toastError(error) {
     toaster.toast({ title: "freedeckCY", body: errorText(error) });
+}
+function normalizeLibraryPreferenceIds(value) {
+    const ids = [];
+    for (const entry of Array.isArray(value) ? value : []) {
+        const id = typeof entry === "string" ? entry.trim() : String(entry?.game_id || entry?.id || "").trim();
+        if (id && !ids.includes(id))
+            ids.push(id);
+    }
+    return ids;
+}
+function mergeCommunityPayload(previous, data, gameId) {
+    const next = { ...(previous || {}), ...(data || {}), game_id: gameId };
+    if (!next.source)
+        next.source = previous?.source || "local";
+    if (next.offline === undefined)
+        next.offline = Boolean(previous?.offline);
+    return next;
 }
 function downloadStatusText(status) {
     const value = String(status || "").toLowerCase();
@@ -3342,7 +3364,7 @@ function GameCommunitySection({ gameId }) {
             const result = await withTimeout(getTianyiGameCommunity(gameId), 15000, "读取评论超时");
             if (result.status !== "success" || !result.data)
                 throw new Error(result.message || "读取评论失败");
-            setCommunity({ ...empty, ...result.data, game_id: gameId });
+            setCommunity((previous) => mergeCommunityPayload(previous, result.data, gameId));
         }
         catch (err) {
             setError(errorText(err));
@@ -3363,7 +3385,7 @@ function GameCommunitySection({ gameId }) {
             const result = await withTimeout(reactTianyiGame({ game_id: gameId, reaction: target }), 15000, "操作超时");
             if (result.status !== "success" || !result.data)
                 throw new Error(result.message || "操作失败");
-            setCommunity({ ...empty, ...result.data, game_id: gameId });
+            setCommunity((previous) => mergeCommunityPayload(previous, result.data, gameId));
         }
         catch (err) {
             toastError(err);
@@ -3381,7 +3403,7 @@ function GameCommunitySection({ gameId }) {
             const result = await withTimeout(addTianyiGameComment({ game_id: gameId, text, author: "我" }), 15000, "发表评论超时");
             if (result.status !== "success" || !result.data)
                 throw new Error(result.message || "发表评论失败");
-            setCommunity({ ...empty, ...result.data, game_id: gameId });
+            setCommunity((previous) => mergeCommunityPayload(previous, result.data, gameId));
             setDraft("");
         }
         catch (err) {
@@ -3399,7 +3421,7 @@ function GameCommunitySection({ gameId }) {
             const result = await withTimeout(deleteTianyiGameComment({ game_id: gameId, comment_id: commentId }), 15000, "删除评论超时");
             if (result.status !== "success" || !result.data)
                 throw new Error(result.message || "删除评论失败");
-            setCommunity({ ...empty, ...result.data, game_id: gameId });
+            await load();
         }
         catch (err) {
             toastError(err);
@@ -3407,11 +3429,16 @@ function GameCommunitySection({ gameId }) {
         finally {
             setBusy(false);
         }
-    }, [busy, empty, gameId]);
+    }, [busy, empty, gameId, load]);
     const comments = Array.isArray(community.comments) ? community.comments : [];
+    const isSharedCommunity = community.source === "server";
     return (SP_JSX.jsxs("div", { className: "fdc-detail-section fdc-community", children: [
-            SP_JSX.jsx("div", { className: "fdc-detail-section-title", children: "玩家评价" }),
-            SP_JSX.jsx("div", { className: "fdc-community-note", children: "评论和点赞保存在本机，暂未接入共享社区。" }),
+            SP_JSX.jsxs("div", { className: "fdc-detail-section-title fdc-community-title", children: [
+                    "玩家评价",
+                    SP_JSX.jsx("span", { className: "fdc-community-source" + (isSharedCommunity ? " fdc-community-source-server" : ""), children: isSharedCommunity ? "共享" : "本机" }),
+                    community.offline ? (SP_JSX.jsx("span", { className: "fdc-community-offline", children: "离线" })) : null,
+                ] }),
+            !isSharedCommunity ? (SP_JSX.jsx("div", { className: "fdc-community-note", children: "评论和点赞保存在本机，暂未接入共享社区。" })) : null,
             SP_JSX.jsxs(DFL.Focusable, { className: "fdc-community-reactions", "flow-children": "row", children: [
                     SP_JSX.jsx(DFL.DialogButton, { className: "fdc-community-react" + (community.my_reaction === "like" ? " fdc-community-react-active" : ""), onClick: () => void onReact("like"), disabled: busy, children: `👍 点赞 ${Number(community.likes || 0)}` }),
                     SP_JSX.jsx(DFL.DialogButton, { className: "fdc-community-react" + (community.my_reaction === "dislike" ? " fdc-community-react-active" : ""), onClick: () => void onReact("dislike"), disabled: busy, children: `👎 点踩 ${Number(community.dislikes || 0)}` }),
@@ -3437,6 +3464,9 @@ function GameCommunitySection({ gameId }) {
 function GameDetailModal(props) {
     const [imageFailed, setImageFailed] = SP_REACT.useState(false);
     const [selectedProviderId, setSelectedProviderId] = SP_REACT.useState("");
+    const [favorite, setFavorite] = SP_REACT.useState(Boolean(props.favorite));
+    const [hidden, setHidden] = SP_REACT.useState(Boolean(props.hidden));
+    const [prefBusy, setPrefBusy] = SP_REACT.useState("");
     const detailScrollRef = SP_REACT.useRef(null);
     const detailRootRef = SP_REACT.useRef(null);
     useI18nRoot(detailRootRef);
@@ -3468,6 +3498,32 @@ function GameDetailModal(props) {
         const step = evt?.detail?.is_repeat ? 120 : 72;
         node.scrollBy({ top: button === 9 ? -step : step, behavior: "smooth" });
     }, []);
+    const togglePreference = SP_REACT.useCallback(async (kind) => {
+        if (prefBusy)
+            return;
+        const isFavorite = kind === "favorite";
+        const current = isFavorite ? favorite : hidden;
+        const next = !current;
+        const handler = isFavorite ? props.onToggleFavorite : props.onToggleHidden;
+        if (typeof handler !== "function")
+            return;
+        setPrefBusy(kind);
+        try {
+            const ok = await handler(next);
+            if (ok) {
+                if (isFavorite)
+                    setFavorite(next);
+                else
+                    setHidden(next);
+            }
+        }
+        catch (error) {
+            toastError(error);
+        }
+        finally {
+            setPrefBusy("");
+        }
+    }, [favorite, hidden, prefBusy, props.onToggleFavorite, props.onToggleHidden]);
     const coverUrl = imageFailed ? "" : String(props.item.cover_portrait_url || props.item.cover_url || "").trim();
     const title = props.item.title || "未命名游戏";
     const parts = title.split("/");
@@ -3489,7 +3545,7 @@ function GameDetailModal(props) {
             }];
     const activeProvider = providerOptions.find((option) => String(option.game_id || "") === String(selectedProviderId || "")) || providerOptions[0];
     return (SP_JSX.jsxs(DFL.Focusable, { ref: detailRootRef, "data-fdc-i18n": "1", noFocusRing: true, onCancel: props.onClose, onButtonDown: handleDetailButton, onGamepadDirection: handleDetailDirection, onCancelActionDescription: "返回", onOKActionDescription: "选择", className: "fdc-detail", "flow-children": "column", children: [SP_JSX.jsx("div", { className: "fdc-detail-backdrop", style: coverUrl ? { backgroundImage: `url("${coverUrl.replace(/"/g, "%22")}")` } : {} }), SP_JSX.jsxs("div", { ref: detailScrollRef, className: "fdc-detail-scroll", children: [SP_JSX.jsxs("div", { className: "fdc-detail-top", children: [SP_JSX.jsxs("div", { className: "fdc-detail-poster", children: [coverUrl ? (SP_JSX.jsx("img", { src: coverUrl, alt: title, onError: () => setImageFailed(true), decoding: "async" })) : (SP_JSX.jsx("div", { className: "fdc-poster-fallback", children: primaryTitle.slice(0, 2) })), props.installed ? (SP_JSX.jsx("div", { className: "fdc-badge fdc-installed fdc-detail-installed", children: "已安装" })) : null] }), SP_JSX.jsxs("div", { className: "fdc-detail-info", children: [SP_JSX.jsx("div", { className: "fdc-detail-eyebrow", children: "freedeckCY 游戏库" }), SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-title", children: primaryTitle }), secondaryTitle ? (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-subtitle", children: secondaryTitle })) : null, SP_JSX.jsxs("div", { className: "fdc-detail-tags", children: [SP_JSX.jsx("span", { children: String(props.item.platform || "pc").toUpperCase() }), SP_JSX.jsx("span", { children: props.item.size_text || "大小未知" }), categoryTags.map((tag) => (SP_JSX.jsx("span", { children: tag }, tag)))] }), SP_JSX.jsx("div", { className: "fdc-detail-description", children: "下载完成后会自动解压并写入 Steam 快捷方式。双网盘资源可以选择更合适的下载源。" })] })] }), SP_JSX.jsxs("div", { className: "fdc-detail-section", children: [SP_JSX.jsx("div", { className: "fdc-detail-section-title", children: "下载源" }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-source-row", "flow-children": "row", children: [providerOptions.map((option) => (SP_JSX.jsxs(DFL.DialogButton, { className: "fdc-source" + (String(activeProvider?.game_id || "") === String(option.game_id || "") ? " fdc-source-active" : ""), onClick: () => setSelectedProviderId(option.game_id), style: { width: "auto", flex: "1 1 180px", minWidth: "160px", padding: "12px 14px", textAlign: "left" }, children: [SP_JSX.jsx("div", { className: "fdc-source-name", children: option.provider_label || "网盘" }), SP_JSX.jsx("div", { className: "fdc-source-meta", children: option.size_text || props.item.size_text || "大小未知" }), SP_JSX.jsx("div", { className: "fdc-source-check", children: String(activeProvider?.game_id || "") === String(option.game_id || "") ? "已选择" : "选择此源" })] }, option.game_id)))] })] }),
- SP_JSX.jsx(GameCommunitySection, { gameId: props.item.game_id })] }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-detail-actions", "flow-children": "row", children: [SP_JSX.jsx(DFL.DialogButton, { className: "fdc-install-button", onClick: () => props.onInstall(activeProvider), disabled: props.busy || props.installed, children: props.installed ? "已安装" : props.busy ? "处理中..." : providerOptions.length > 1 ? `安装（${activeProvider?.provider_label || "网盘"}）` : "安装" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-secondary-button", onClick: props.onClose, children: "退出" })] })] }));
+ SP_JSX.jsx(GameCommunitySection, { gameId: props.item.game_id })] }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-detail-actions", "flow-children": "row", children: [SP_JSX.jsx(DFL.DialogButton, { className: "fdc-install-button", onClick: () => props.onInstall(activeProvider), disabled: props.busy || props.installed, children: props.installed ? "已安装" : props.busy ? "处理中..." : providerOptions.length > 1 ? `安装（${activeProvider?.provider_label || "网盘"}）` : "安装" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("favorite"), disabled: Boolean(prefBusy), children: favorite ? "已收藏" : "收藏" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("hidden"), disabled: Boolean(prefBusy), children: hidden ? "取消隐藏" : "隐藏" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-secondary-button", onClick: props.onClose, children: "退出" })] })] }));
 }
 const LIBRARY_CSS = `
 .fdc-root { scroll-padding-top: 84px; scroll-padding-bottom: 150px; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; --fdc-bg: #0b0f14; --fdc-panel: rgba(18,26,35,0.84); --fdc-line: rgba(255,255,255,0.10); --fdc-text: #f2f6fb; --fdc-muted: #9eacbb; --fdc-accent: #65d6c0; --fdc-blue: #72b8ff; background: radial-gradient(1100px 520px at 50% -20%, #162a33 0%, var(--fdc-bg) 55%); color: var(--fdc-text); }
@@ -3595,6 +3651,20 @@ const LIBRARY_CSS = `
 .fdc-community-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 10px; color: var(--fdc-muted); }
 .fdc-community-text { font-size: 12px; line-height: 1.5; color: #e6eef7; word-break: break-word; white-space: pre-wrap; }
 .fdc-community-delete { align-self: flex-end; width: auto !important; min-width: 0 !important; padding: 3px 8px !important; font-size: 10px !important; opacity: .75; }
+.fdc-community-title { display: flex; align-items: center; gap: 6px; }
+.fdc-community-source { padding: 2px 6px; border-radius: 4px; font-size: 9px; line-height: 1.3; font-weight: 800; letter-spacing: .3px; color: #d6e2ee; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); }
+.fdc-community-source-server { color: #dff9ff; background: rgba(16,68,82,0.92); border-color: rgba(113,224,238,0.38); }
+.fdc-community-offline { padding: 2px 6px; border-radius: 4px; font-size: 9px; line-height: 1.3; font-weight: 800; color: #ffd9a8; background: rgba(94,60,18,0.82); border: 1px solid rgba(255,203,128,0.38); }
+.fdc-card-wrap.fdc-card-selected .fdc-card { border-color: rgba(101,214,192,0.86) !important; box-shadow: inset 0 0 0 1px rgba(101,214,192,0.5), 0 10px 24px rgba(0,0,0,0.4); }
+.fdc-card-selected-mark { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; background: rgba(101,214,192,0.24); color: #eafff8; font-size: 40px; font-weight: 900; line-height: 1; text-shadow: 0 2px 12px rgba(0,0,0,0.55); pointer-events: none; }
+.fdc-batch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 6px 10px; padding: 8px 10px; border: 1px solid rgba(101,214,192,0.32); border-radius: 10px; background: rgba(101,214,192,0.10); }
+.fdc-batch-bar button { width: auto !important; min-width: 0 !important; padding: 6px 12px !important; }
+.fdc-batch-count { font-size: 12px; font-weight: 800; color: #eafff8; margin-right: 2px; }
+.fdc-batch-toggle-active { border-color: rgba(101,214,192,0.55) !important; background: rgba(101,214,192,0.16) !important; color: #eafff8 !important; }
+.fdc-my-chips { margin: 0 6px 4px; }
+.fdc-my-warning { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 10px 8px; font-size: 11px; color: #ffd9a8; }
+.fdc-detail-actions .fdc-pref-button { width: auto !important; min-width: 0 !important; flex: 0 0 auto; padding: 6px 10px !important; min-height: 44px; border-radius: 10px; font-size: 12px; white-space: nowrap; }
+.fdc-detail-actions .fdc-pref-button:disabled { opacity: .55; }
 .fdc-detail-actions { position: relative; z-index: 5; flex: 0 0 auto; display: flex; gap: 10px; margin: 0; padding: 10px 20px 14px; border-top: 1px solid rgba(255,255,255,0.10); background: #0c1218; }
 .fdc-install-button { flex: 1; min-height: 44px; border-radius: 10px; border: 1px solid rgba(120,255,190,0.42); background: rgba(67,181,129,0.28); color: #eafff3; font-weight: 800; }
 .fdc-secondary-button { width: auto; min-width: 90px; min-height: 44px; border-radius: 10px; }
@@ -3633,7 +3703,7 @@ function LibraryCoverCard(props) {
     const providerLabel = String(props.providerLabel || "").trim();
     const providerClass = providerLabel.includes("百度") ? " fdc-provider-baidu" : providerLabel ? " fdc-provider-tianyi" : "";
     const metaParts = [String(props.platform || "pc").toUpperCase(), String(props.meta || "").trim()].filter(Boolean);
-    return (SP_JSX.jsxs("div", { ref: cardRef, className: "fdc-card-wrap", style: { width: props.width ? `${props.width}px` : "100%", scrollMarginTop: "84px" }, children: [SP_JSX.jsxs(DFL.DialogButton, { className: "freedeckcy-cover-card fdc-card", onClick: props.onPress, onGamepadFocus: handleCardFocus, disabled: Boolean(props.disabled), style: { width: "100%", minWidth: 0, boxSizing: "border-box", padding: 0, border: "1px solid rgba(255,255,255,0.10)", borderRadius: "12px", overflow: "hidden", display: "flex", flexDirection: "column", background: "#121a23" }, children: [SP_JSX.jsxs("div", { className: "fdc-card-cover", children: [coverUrl ? (SP_JSX.jsx("img", { src: coverUrl, alt: title, referrerPolicy: "no-referrer", decoding: "async", loading: "lazy", onError: () => { if (rawCoverUrl && coverUrl !== rawCoverUrl) setProxyFailed(true); else setImageFailed(true); } })) : (SP_JSX.jsx("div", { className: "fdc-card-fallback", children: SP_JSX.jsx("span", { children: title.slice(0, 2) }) })), SP_JSX.jsx("div", { className: "fdc-card-shade" }), providerLabel ? (SP_JSX.jsx("div", { className: `fdc-badge fdc-provider${providerClass}`, children: providerLabel })) : null, props.installed ? (SP_JSX.jsx("div", { className: "fdc-badge fdc-installed", children: "已安装" })) : null, props.busyLabel ? (SP_JSX.jsx("div", { className: "fdc-card-busy", children: props.busyLabel })) : null] }), SP_JSX.jsxs("div", { className: "fdc-card-info", children: [SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-card-title", title: title, children: title }), SP_JSX.jsx("div", { className: "fdc-card-meta", children: metaParts.join(" · ") })] })] }), props.actions ? (SP_JSX.jsx(DFL.Focusable, { style: { display: "flex", gap: "5px", width: "100%" }, children: props.actions })) : null] }));
+    return (SP_JSX.jsxs("div", { ref: cardRef, className: "fdc-card-wrap" + (props.selected ? " fdc-card-selected" : ""), style: { width: props.width ? `${props.width}px` : "100%", scrollMarginTop: "84px" }, children: [SP_JSX.jsxs(DFL.DialogButton, { className: "freedeckcy-cover-card fdc-card", onClick: props.onPress, onGamepadFocus: handleCardFocus, disabled: Boolean(props.disabled), style: { width: "100%", minWidth: 0, boxSizing: "border-box", padding: 0, border: "1px solid rgba(255,255,255,0.10)", borderRadius: "12px", overflow: "hidden", display: "flex", flexDirection: "column", background: "#121a23" }, children: [SP_JSX.jsxs("div", { className: "fdc-card-cover", children: [coverUrl ? (SP_JSX.jsx("img", { src: coverUrl, alt: title, referrerPolicy: "no-referrer", decoding: "async", loading: "lazy", onError: () => { if (rawCoverUrl && coverUrl !== rawCoverUrl) setProxyFailed(true); else setImageFailed(true); } })) : (SP_JSX.jsx("div", { className: "fdc-card-fallback", children: SP_JSX.jsx("span", { children: title.slice(0, 2) }) })), SP_JSX.jsx("div", { className: "fdc-card-shade" }), props.selected ? (SP_JSX.jsx("div", { className: "fdc-card-selected-mark", children: "✓" })) : null, providerLabel ? (SP_JSX.jsx("div", { className: `fdc-badge fdc-provider${providerClass}`, children: providerLabel })) : null, props.installed ? (SP_JSX.jsx("div", { className: "fdc-badge fdc-installed", children: "已安装" })) : null, props.busyLabel ? (SP_JSX.jsx("div", { className: "fdc-card-busy", children: props.busyLabel })) : null] }), SP_JSX.jsxs("div", { className: "fdc-card-info", children: [SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-card-title", title: title, children: title }), SP_JSX.jsx("div", { className: "fdc-card-meta", children: metaParts.join(" · ") })] })] }), props.actions ? (SP_JSX.jsx(DFL.Focusable, { style: { display: "flex", gap: "5px", width: "100%" }, children: props.actions })) : null] }));
 }
 function LibraryPage({ onClose }) {
     const [tab, setTab] = SP_REACT.useState("catalog");
@@ -3662,6 +3732,21 @@ function LibraryPage({ onClose }) {
     const [healthBusy, setHealthBusy] = SP_REACT.useState(false);
     const [catalogUpdate, setCatalogUpdate] = SP_REACT.useState({ added_count: 0, items: [], updated_at: 0 });
     const [coverProxyBase, setCoverProxyBase] = SP_REACT.useState("");
+    const [prefs, setPrefs] = SP_REACT.useState({ favorites: [], hidden: [], recent: [] });
+    const [loadingPrefs, setLoadingPrefs] = SP_REACT.useState(true);
+    const [prefsError, setPrefsError] = SP_REACT.useState("");
+    const [myKind, setMyKind] = SP_REACT.useState("favorite");
+    const [myGames, setMyGames] = SP_REACT.useState({ kind: "favorite", total: 0, items: [] });
+    const [loadingMy, setLoadingMy] = SP_REACT.useState(false);
+    const [myError, setMyError] = SP_REACT.useState("");
+    const [batchMode, setBatchMode] = SP_REACT.useState(false);
+    const [batchBusy, setBatchBusy] = SP_REACT.useState(false);
+    const [selectedGameIds, setSelectedGameIds] = SP_REACT.useState([]);
+    const favoriteIds = SP_REACT.useMemo(() => new Set(normalizeLibraryPreferenceIds(prefs.favorites)), [prefs.favorites]);
+    const hiddenIds = SP_REACT.useMemo(() => new Set(normalizeLibraryPreferenceIds(prefs.hidden)), [prefs.hidden]);
+    const prefsRequestRef = SP_REACT.useRef(0);
+    const myRequestRef = SP_REACT.useRef(0);
+    const prefBusyRef = SP_REACT.useRef("");
     const catalogRequestRef = SP_REACT.useRef(0);
     const installedRequestRef = SP_REACT.useRef(0);
     const busyRef = SP_REACT.useRef("");
@@ -3671,9 +3756,9 @@ function LibraryPage({ onClose }) {
     const handleLibraryButton = SP_REACT.useCallback((evt) => {
         const button = Number(evt?.detail?.button || 0);
         const root = libraryRootRef.current;
-        // L1/R1 切换 游戏库/已安装；L2/R2 翻页。
+        // L1/R1 切换 游戏库/已安装/我的；L2/R2 翻页。
         if (button === 5 || button === 6) {
-            setTab((current) => current === "catalog" ? "installed" : "catalog");
+            setTab((current) => current === "catalog" ? "installed" : current === "installed" ? "my" : "catalog");
             return;
         }
         if (!root)
@@ -3798,6 +3883,147 @@ function LibraryPage({ onClose }) {
                 setLoadingInstalled(false);
         }
     }, []);
+    const loadPrefs = SP_REACT.useCallback(async () => {
+        const requestSeq = prefsRequestRef.current + 1;
+        prefsRequestRef.current = requestSeq;
+        setLoadingPrefs(true);
+        try {
+            const result = await withTimeout(getTianyiLibraryPrefs(), 15000, "读取收藏状态超时");
+            if (prefsRequestRef.current !== requestSeq)
+                return false;
+            if (result.status !== "success" || !result.data)
+                throw new Error(result.message || "读取收藏状态失败");
+            const data = result.data;
+            setPrefs({
+                favorites: normalizeLibraryPreferenceIds(data.favorites),
+                hidden: normalizeLibraryPreferenceIds(data.hidden),
+                recent: normalizeLibraryPreferenceIds(data.recent),
+            });
+            setPrefsError("");
+            return true;
+        }
+        catch (error) {
+            if (prefsRequestRef.current === requestSeq)
+                setPrefsError(errorText(error));
+            return false;
+        }
+        finally {
+            if (prefsRequestRef.current === requestSeq)
+                setLoadingPrefs(false);
+        }
+    }, []);
+    const loadMyGames = SP_REACT.useCallback(async (kind) => {
+        const targetKind = kind || myKind || "favorite";
+        const requestSeq = myRequestRef.current + 1;
+        myRequestRef.current = requestSeq;
+        setLoadingMy(true);
+        setMyError("");
+        try {
+            const result = await withTimeout(listTianyiMyGames({ kind: targetKind }), 20000, "读取我的游戏超时");
+            if (myRequestRef.current !== requestSeq)
+                return;
+            if (result.status !== "success" || !result.data)
+                throw new Error(result.message || "读取我的游戏失败");
+            const data = result.data;
+            setMyGames({
+                kind: String(data.kind || targetKind),
+                total: Number(data.total || (Array.isArray(data.items) ? data.items.length : 0)),
+                items: Array.isArray(data.items) ? data.items : [],
+            });
+        }
+        catch (error) {
+            if (myRequestRef.current === requestSeq)
+                setMyError(errorText(error));
+        }
+        finally {
+            if (myRequestRef.current === requestSeq)
+                setLoadingMy(false);
+        }
+    }, [myKind]);
+    const refreshMyGames = SP_REACT.useCallback(() => {
+        if (tab === "my")
+            void loadMyGames(myKind);
+    }, [loadMyGames, myKind, tab]);
+    const onSetFavorite = SP_REACT.useCallback(async (item, favorite) => {
+        const gameId = String(item?.game_id || "").trim();
+        if (!gameId || prefBusyRef.current)
+            return false;
+        prefBusyRef.current = "favorite";
+        try {
+            const result = await withTimeout(setTianyiGameFavorite({ game_id: gameId, favorite: Boolean(favorite) }), 15000, "更新收藏超时");
+            if (result.status !== "success")
+                throw new Error(result.message || "更新收藏失败");
+            toaster.toast({ title: "freedeckCY", body: favorite ? "已收藏" : "已取消收藏" });
+            void loadPrefs();
+            refreshMyGames();
+            return true;
+        }
+        catch (error) {
+            toastError(error);
+            return false;
+        }
+        finally {
+            prefBusyRef.current = "";
+        }
+    }, [loadPrefs, refreshMyGames]);
+    const onSetHidden = SP_REACT.useCallback(async (item, hidden) => {
+        const gameId = String(item?.game_id || "").trim();
+        if (!gameId || prefBusyRef.current)
+            return false;
+        prefBusyRef.current = "hidden";
+        try {
+            const result = await withTimeout(setTianyiGameHidden({ game_id: gameId, hidden: Boolean(hidden) }), 15000, "更新隐藏超时");
+            if (result.status !== "success")
+                throw new Error(result.message || "更新隐藏失败");
+            toaster.toast({ title: "freedeckCY", body: hidden ? "已隐藏" : "已取消隐藏" });
+            void loadPrefs();
+            refreshMyGames();
+            void loadCatalog(1, false);
+            return true;
+        }
+        catch (error) {
+            toastError(error);
+            return false;
+        }
+        finally {
+            prefBusyRef.current = "";
+        }
+    }, [loadCatalog, loadPrefs, refreshMyGames]);
+    const onBatchInstall = SP_REACT.useCallback(async () => {
+        if (batchBusy)
+            return;
+        const gameIds = selectedGameIds.slice();
+        if (gameIds.length === 0)
+            return;
+        setBatchBusy(true);
+        try {
+            const result = await withTimeout(batchInstallTianyiGames({ game_ids: gameIds }), 600000, "批量安装超时");
+            if (result.status !== "success" || !result.data)
+                throw new Error(result.message || "批量安装失败");
+            const data = result.data;
+            const startedValue = Number(data.started);
+            const failedValue = Number(data.failed);
+            const started = Number.isFinite(startedValue) ? startedValue : (Array.isArray(data.results) ? data.results.length : gameIds.length);
+            const failed = Number.isFinite(failedValue) ? failedValue : (Array.isArray(data.errors) ? data.errors.length : Math.max(0, gameIds.length - started));
+            toaster.toast({ title: "freedeckCY", body: `已开始 ${started} 个，失败 ${failed} 个` });
+            setBatchMode(false);
+            setSelectedGameIds([]);
+        }
+        catch (error) {
+            toastError(error);
+        }
+        finally {
+            setBatchBusy(false);
+        }
+    }, [batchBusy, selectedGameIds]);
+    const enterBatchMode = () => {
+        setSelectedGameIds([]);
+        setBatchMode(true);
+    };
+    const exitBatchMode = () => {
+        setBatchMode(false);
+        setSelectedGameIds([]);
+    };
     // 搜索词/筛选没变时（例如同一个词再按一次回车）也要能刷新：用 nonce 触发 effect 重新拉取。
     const submitSearch = SP_REACT.useCallback(() => {
         setActiveQuery(query.trim());
@@ -3821,6 +4047,11 @@ function LibraryPage({ onClose }) {
         void loadCatalog(page + 1, true);
     }, [catalog.items.length, catalog.total, loadCatalog, loadingCatalog, page]);
     const refreshCatalog = SP_REACT.useCallback(async () => {
+        setSelectedGameIds([]);
+        if (tab === "my") {
+            await Promise.all([loadPrefs(), loadMyGames(myKind)]);
+            return;
+        }
         if (tab === "installed") {
             await loadInstalled();
             return;
@@ -3846,7 +4077,7 @@ function LibraryPage({ onClose }) {
         finally {
             setLoadingCatalog(false);
         }
-    }, [loadCatalog, loadInstalled, loadingCatalog, tab]);
+    }, [loadCatalog, loadInstalled, loadMyGames, loadPrefs, loadingCatalog, myKind, tab]);
     SP_REACT.useEffect(() => {
         void loadCatalog(1);
     }, [loadCatalog]);
@@ -3854,6 +4085,18 @@ function LibraryPage({ onClose }) {
         if (tab === "installed")
             void loadInstalled();
     }, [tab, loadInstalled]);
+    SP_REACT.useEffect(() => {
+        void loadPrefs();
+    }, [loadPrefs]);
+    SP_REACT.useEffect(() => {
+        if (tab === "my")
+            void loadMyGames(myKind);
+    }, [tab, myKind, loadMyGames]);
+    SP_REACT.useEffect(() => {
+        setSelectedGameIds([]);
+        if (tab !== "catalog")
+            setBatchMode(false);
+    }, [tab, activeQuery, platform, category, sort, reloadNonce]);
     const sortOptions = SP_REACT.useMemo(() => [
         { data: "", label: "默认排序" },
         { data: "title", label: "名称" },
@@ -3877,7 +4120,15 @@ function LibraryPage({ onClose }) {
         }
         return items;
     }, [catalog.categories, category]);
+    const myKindChips = SP_REACT.useMemo(() => [
+        { value: "favorite", label: prefs.favorites.length ? `收藏 (${prefs.favorites.length})` : "收藏" },
+        { value: "recent", label: prefs.recent.length ? `最近 (${prefs.recent.length})` : "最近" },
+        { value: "hidden", label: prefs.hidden.length ? `隐藏 (${prefs.hidden.length})` : "隐藏" },
+    ], [prefs.favorites.length, prefs.hidden.length, prefs.recent.length]);
     const hasActiveFilters = Boolean(activeQuery || platform || category || sort);
+    const refreshBusy = tab === "catalog" ? loadingCatalog : tab === "installed" ? loadingInstalled : loadingMy || loadingPrefs;
+    const myEmptyText = myKind === "favorite" ? "还没有收藏" : myKind === "recent" ? "还没有最近游玩" : "还没有隐藏的游戏";
+    const myListLoading = loadingMy && (myGames.kind !== myKind || myGames.items.length === 0);
     const categorySections = SP_REACT.useMemo(() => {
         const buckets = new Map();
         for (const item of catalog.items) {
@@ -4190,7 +4441,7 @@ function LibraryPage({ onClose }) {
     const onOpenDetail = SP_REACT.useCallback((item) => {
         let modal = null;
         try {
-            modal = DFL.showModal(SP_JSX.jsx(GameDetailModal, { item: item, installed: Boolean(item.game_id && installedGameIds.has(item.game_id)), busy: Boolean(busyKey), onInstall: (selectedItem) => {
+            modal = DFL.showModal(SP_JSX.jsx(GameDetailModal, { item: item, installed: Boolean(item.game_id && installedGameIds.has(item.game_id)), favorite: Boolean(item.game_id && favoriteIds.has(String(item.game_id))), hidden: Boolean(item.game_id && hiddenIds.has(String(item.game_id))), busy: Boolean(busyKey), onToggleFavorite: (next) => onSetFavorite(item, next), onToggleHidden: (next) => onSetHidden(item, next), onInstall: (selectedItem) => {
                     try {
                         modal?.Close();
                     }
@@ -4216,13 +4467,31 @@ function LibraryPage({ onClose }) {
         catch (error) {
             toastError(error);
         }
-    }, [busyKey, installedGameIds, onPrepareInstall]);
+    }, [busyKey, favoriteIds, hiddenIds, installedGameIds, onPrepareInstall, onSetFavorite, onSetHidden]);
     const heroItem = catalog.items.find((item) => String(item.cover_url || item.cover_portrait_url || "").trim()) || catalog.items[0] || null;
     const heroCover = heroItem ? String(heroItem.cover_url || heroItem.cover_portrait_url || "").trim() : "";
+    const toggleGameSelection = (gameId) => {
+        const id = String(gameId || "").trim();
+        if (!id)
+            return;
+        if (!selectedGameIds.includes(id) && selectedGameIds.length >= 20) {
+            toaster.toast({ title: "freedeckCY", body: "最多选择 20 个游戏" });
+            return;
+        }
+        setSelectedGameIds((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
+    };
+    const handleCatalogPress = (item) => {
+        if (batchMode) {
+            toggleGameSelection(item.game_id);
+            return;
+        }
+        onOpenDetail(item);
+    };
+    const renderMyCard = (item) => (SP_JSX.jsx(LibraryCoverCard, { title: item.title || "未命名游戏", platform: item.platform, meta: [item.size_text, item.provider_label].filter(Boolean).join(" · ") || "-", providerLabel: item.provider_label || "", coverUrl: item.cover_portrait_url || item.cover_url, installed: Boolean(item.game_id && installedGameIds.has(item.game_id)), busyLabel: busyKey === item.game_id ? "处理中..." : "", disabled: Boolean(busyKey), coverProxyBase: coverProxyBase, onPress: () => onOpenDetail(item) }, `${myKind}:${item.game_id}`));
     const renderCatalogCard = (item, width) => {
         const isInstalled = Boolean(item.game_id && installedGameIds.has(item.game_id));
         const meta = [item.size_text, item.provider_label].filter(Boolean).join(" · ") || "-";
-        return (SP_JSX.jsx(LibraryCoverCard, { title: item.title || "未命名游戏", platform: item.platform, meta: meta, providerLabel: item.provider_label || "", coverUrl: item.cover_portrait_url || item.cover_url, installed: isInstalled, busyLabel: busyKey === item.game_id ? "处理中..." : "", disabled: Boolean(busyKey), coverProxyBase: coverProxyBase, onPress: () => onOpenDetail(item), width: width }, item.game_id));
+        return (SP_JSX.jsx(LibraryCoverCard, { title: item.title || "未命名游戏", platform: item.platform, meta: meta, providerLabel: item.provider_label || "", coverUrl: item.cover_portrait_url || item.cover_url, installed: isInstalled, selected: selectedGameIds.includes(String(item.game_id || "")), busyLabel: busyKey === item.game_id ? "处理中..." : "", disabled: Boolean(busyKey) || batchBusy, coverProxyBase: coverProxyBase, onPress: () => handleCatalogPress(item), width: width }, item.game_id));
     };
     const renderInstalledCard = (item) => (SP_JSX.jsx(LibraryCoverCard, { title: item.title || "未命名游戏", platform: item.platform, meta: item.playtime_text ? `${item.size_text || "-"} · ${item.playtime_text}` : (item.size_text || "-"), providerLabel: item.provider_label || "", coverUrl: item.cover_portrait_url || item.cover_url, installed: true, disabled: Boolean(busyKey), coverProxyBase: coverProxyBase, onPress: () => void onLaunchInstalled(item), actions: SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onCheckInstalled(item), disabled: Boolean(busyKey), style: { flex: 1, minWidth: 0, padding: "5px 2px", fontSize: "11px" }, children: "校验" }), SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onOpenFolder(item), disabled: Boolean(busyKey), style: { flex: 1, minWidth: 0, padding: "5px 2px", fontSize: "11px" }, children: "目录" }), SP_JSX.jsx(DFL.DialogButton, { onClick: () => onUninstall(item), disabled: Boolean(busyKey), style: { flex: 1, minWidth: 0, padding: "5px 2px", fontSize: "11px", background: "rgba(255,106,106,0.22)" }, children: "卸载" })] }) }, item.game_id));
     const renderSkeletonGrid = (count) => (SP_JSX.jsx(DFL.Focusable, { className: "fdc-grid", "flow-children": "row", children: Array.from({ length: count || 12 }).map((_, index) => (SP_JSX.jsx(LibrarySkeletonCard, {}, `skeleton-${index}`))) }));
@@ -4239,7 +4508,11 @@ function LibraryPage({ onClose }) {
             touchAction: "pan-y",
             WebkitOverflowScrolling: "touch",
             overscrollBehavior: "contain",
-        }, children: [SP_JSX.jsx("style", { children: LIBRARY_CSS }), SP_JSX.jsx("div", { "aria-hidden": "true", style: { position: "fixed", top: 0, left: 0, right: 0, height: "40px", background: "#0b0f14", zIndex: 50, pointerEvents: "none" } }), SP_JSX.jsx("div", { "aria-hidden": "true", style: { position: "fixed", bottom: 0, left: 0, right: 0, height: "72px", background: "#0b0f14", zIndex: 50, pointerEvents: "none" } }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-topbar", "flow-children": "row", children: [SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "6px", flex: "0 1 auto", minWidth: 0 }, children: [SP_JSX.jsx(DFL.DialogButton, { onClick: handleClose, style: { width: "auto", padding: "8px 14px" }, children: "返回" }), SP_JSX.jsx(DFL.DialogButton, { onClick: handleSteamLibrary, style: { width: "auto", padding: "8px 14px" }, children: "Steam 库" })] }), SP_JSX.jsxs("div", { className: "fdc-heading", children: [SP_JSX.jsx("div", { className: "fdc-title", children: "freedeckCY 游戏库" }), SP_JSX.jsx("div", { className: "fdc-subtitle", children: tab === "catalog" ? `${catalog.total} 款游戏${hasActiveFilters ? " · 已筛选" : ""}` : `${installed.total} 款已安装` })] }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-tabs", "flow-children": "row", children: [SP_JSX.jsx(DFL.DialogButton, { className: "fdc-tab" + (tab === "catalog" ? " fdc-tab-active" : ""), onClick: () => setTab("catalog"), children: "游戏库" }), SP_JSX.jsxs(DFL.DialogButton, { className: "fdc-tab" + (tab === "installed" ? " fdc-tab-active" : ""), onClick: () => setTab("installed"), children: ["已安装", installed.total ? ` (${installed.total})` : ""] })] }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => void refreshCatalog(), disabled: loadingCatalog || loadingInstalled, children: loadingCatalog || loadingInstalled ? "刷新中..." : "刷新" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => void onHealthCheck(), disabled: healthBusy, children: healthBusy ? "体检中..." : "体检" })] }), tab === "catalog" ? (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs(DFL.Focusable, { className: "fdc-search-row", "flow-children": "row", children: [SP_JSX.jsx("div", { className: "fdc-search", children: SP_JSX.jsx(DFL.TextField, { "aria-label": "搜索游戏", placeholder: "搜索游戏", value: query, onChange: (event) => setQuery(getTextFieldValue(event)), onKeyDown: (event) => { if (event.key === "Enter") submitSearch(); } }) }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: submitSearch, children: "搜索" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => setFiltersOpen((value) => !value), children: filtersOpen ? "收起筛选" : "筛选" })] }), filtersOpen ? (SP_JSX.jsxs("div", { className: "fdc-filter-panel", children: [SP_JSX.jsxs(DFL.Focusable, { className: "fdc-filter-row", "flow-children": "row", children: [SP_JSX.jsx("span", { className: "fdc-label", children: "平台" }), renderChips(platformChips, platform, setPlatform)] }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-filter-row", "flow-children": "row", children: [SP_JSX.jsx("span", { className: "fdc-label", children: "分类" }), renderChips(categoryChips, category, setCategory)] }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-filter-row", "flow-children": "row", children: [SP_JSX.jsx("span", { className: "fdc-label", children: "排序" }), renderChips(sortOptions, sort, setSort), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-chip", onClick: resetSearch, children: "清空筛选" })] })] })) : null, showShelves && heroItem ? (SP_JSX.jsxs("div", { className: "fdc-hero", children: [SP_JSX.jsx("div", { className: "fdc-hero-bg", style: heroCover ? { backgroundImage: `url("${heroCover.replace(/"/g, "%22")}")` } : {} }), SP_JSX.jsx("div", { className: "fdc-hero-shade" }), SP_JSX.jsxs("div", { className: "fdc-hero-content", children: [SP_JSX.jsx("div", { className: "fdc-hero-eyebrow", children: "推荐 · 最近更新" }), SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-hero-title", children: String(heroItem.title || "未命名游戏").split("/")[0] }), SP_JSX.jsx("div", { className: "fdc-hero-meta", children: [String(heroItem.platform || "pc").toUpperCase(), heroItem.size_text, heroItem.provider_label].filter(Boolean).join(" · ") }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-hero-actions", "flow-children": "row", children: [SP_JSX.jsx(DFL.DialogButton, { onClick: () => onOpenDetail(heroItem), style: { width: "auto", padding: "9px 18px", background: "rgba(101,214,192,0.20)", border: "1px solid rgba(101,214,192,0.55)" }, children: "查看详情" }), catalog.items.length > 1 ? (SP_JSX.jsx(DFL.DialogButton, { onClick: () => setFiltersOpen(true), style: { width: "auto", padding: "9px 18px" }, children: "全部游戏" })) : null] })] })] })) : null, showShelves && catalogUpdate.items.length ? (SP_JSX.jsxs("section", { className: "fdc-shelf-block", children: [SP_JSX.jsxs("div", { className: "fdc-section-head", children: [SP_JSX.jsx("div", { className: "fdc-section-title", children: `最近更新（${catalogUpdate.added_count || catalogUpdate.items.length}）` }), SP_JSX.jsx("div", { className: "fdc-section-count", children: "新加入目录" })] }), SP_JSX.jsx(DFL.Focusable, { className: "fdc-shelf", "flow-children": "row", children: catalogUpdate.items.map((item) => (SP_JSX.jsx(LibraryCoverCard, { title: item.title || "未命名游戏", platform: item.platform, meta: [item.size_text, item.provider_label].filter(Boolean).join(" · ") || "-", providerLabel: item.provider_label || "", coverUrl: item.cover_portrait_url || item.cover_url, installed: Boolean(item.game_id && installedGameIds.has(item.game_id)), busyLabel: busyKey === item.game_id ? "处理中..." : "", disabled: Boolean(busyKey), coverProxyBase: coverProxyBase, onPress: () => onOpenDetail(item), width: 158 }, `recent:${item.game_id}`))) })] })) : null, loadingCatalog && catalog.items.length === 0 ? renderSkeletonGrid(12) : catalog.items.length === 0 ? (SP_JSX.jsx("div", { className: "fdc-empty", children: "没有匹配游戏，试试清空筛选或更换关键词" })) : showShelves ? (SP_JSX.jsxs(SP_JSX.Fragment, { children: [categorySections.map(([sectionTitle, items]) => (SP_JSX.jsxs("section", { className: "fdc-shelf-block", children: [SP_JSX.jsxs("div", { className: "fdc-section-head", children: [SP_JSX.jsx("div", { className: "fdc-section-title", children: sectionTitle }), SP_JSX.jsx("div", { className: "fdc-section-count", children: `${items.length} 款` })] }), SP_JSX.jsx(DFL.Focusable, { className: "fdc-shelf", "flow-children": "row", children: items.map((item) => (SP_JSX.jsx(LibraryCoverCard, { title: item.title || "未命名游戏", platform: item.platform, meta: [item.size_text, item.provider_label].filter(Boolean).join(" · ") || "-", providerLabel: item.provider_label || "", coverUrl: item.cover_portrait_url || item.cover_url, installed: Boolean(item.game_id && installedGameIds.has(item.game_id)), busyLabel: busyKey === item.game_id ? "处理中..." : "", disabled: Boolean(busyKey), coverProxyBase: coverProxyBase, onPress: () => onOpenDetail(item), width: 158 }, item.game_id))) })] }, `shelf:${sectionTitle}`)))] })) : (SP_JSX.jsx(DFL.Focusable, { className: "fdc-grid", "flow-children": "row", children: catalog.items.map((item) => renderCatalogCard(item)) })), catalog.items.length < catalog.total ? (SP_JSX.jsxs("div", { className: "fdc-footer", children: [SP_JSX.jsx(DFL.DialogButton, { onClick: loadMore, disabled: loadingCatalog, style: { width: "auto", padding: "8px 20px" }, children: loadingCatalog ? "加载中..." : "加载更多" }), SP_JSX.jsx("span", { children: `已显示 ${catalog.items.length} / ${catalog.total}` })] })) : null] })) : (SP_JSX.jsxs(SP_JSX.Fragment, { children: [loadingInstalled && installed.items.length === 0 ? renderSkeletonGrid(8) : installed.items.length === 0 ? (SP_JSX.jsx("div", { className: "fdc-empty", children: "还没有已安装游戏" })) : (SP_JSX.jsx(DFL.Focusable, { className: "fdc-grid", "flow-children": "row", children: installed.items.map((item) => renderInstalledCard(item)) }))] }))] }));
+        }, children: [SP_JSX.jsx("style", { children: LIBRARY_CSS }), SP_JSX.jsx("div", { "aria-hidden": "true", style: { position: "fixed", top: 0, left: 0, right: 0, height: "40px", background: "#0b0f14", zIndex: 50, pointerEvents: "none" } }), SP_JSX.jsx("div", { "aria-hidden": "true", style: { position: "fixed", bottom: 0, left: 0, right: 0, height: "72px", background: "#0b0f14", zIndex: 50, pointerEvents: "none" } }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-topbar", "flow-children": "row", children: [SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "6px", flex: "0 1 auto", minWidth: 0 }, children: [SP_JSX.jsx(DFL.DialogButton, { onClick: handleClose, style: { width: "auto", padding: "8px 14px" }, children: "返回" }), SP_JSX.jsx(DFL.DialogButton, { onClick: handleSteamLibrary, style: { width: "auto", padding: "8px 14px" }, children: "Steam 库" })] }), SP_JSX.jsxs("div", { className: "fdc-heading", children: [SP_JSX.jsx("div", { className: "fdc-title", children: "freedeckCY 游戏库" }), SP_JSX.jsx("div", { className: "fdc-subtitle", children: tab === "catalog" ? `${catalog.total} 款游戏${hasActiveFilters ? " · 已筛选" : ""}` : tab === "installed" ? `${installed.total} 款已安装` : `${myGames.total} 款` })] }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-tabs", "flow-children": "row", children: [SP_JSX.jsx(DFL.DialogButton, { className: "fdc-tab" + (tab === "catalog" ? " fdc-tab-active" : ""), onClick: () => setTab("catalog"), children: "游戏库" }), SP_JSX.jsxs(DFL.DialogButton, { className: "fdc-tab" + (tab === "installed" ? " fdc-tab-active" : ""), onClick: () => setTab("installed"), children: ["已安装", installed.total ? ` (${installed.total})` : ""] }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-tab" + (tab === "my" ? " fdc-tab-active" : ""), onClick: () => setTab("my"), children: "我的" })] }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => void refreshCatalog(), disabled: refreshBusy, children: refreshBusy ? "刷新中..." : "刷新" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => void onHealthCheck(), disabled: healthBusy, children: healthBusy ? "体检中..." : "体检" }), tab === "catalog" ? SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button" + (batchMode ? " fdc-batch-toggle-active" : ""), onClick: batchMode ? exitBatchMode : enterBatchMode, disabled: batchBusy, children: batchMode ? "批量中" : "批量" }) : null] }), tab === "catalog" && batchMode ? (SP_JSX.jsxs(DFL.Focusable, { className: "fdc-batch-bar", "flow-children": "row", children: [SP_JSX.jsx("span", { className: "fdc-batch-count", children: `已选 ${selectedGameIds.length} 个` }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => void onBatchInstall(), disabled: batchBusy || selectedGameIds.length === 0, children: batchBusy ? "安装中..." : "安装选中" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: exitBatchMode, children: "取消" })] })) : null, tab === "catalog" ? (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs(DFL.Focusable, { className: "fdc-search-row", "flow-children": "row", children: [SP_JSX.jsx("div", { className: "fdc-search", children: SP_JSX.jsx(DFL.TextField, { "aria-label": "搜索游戏", placeholder: "搜索游戏", value: query, onChange: (event) => setQuery(getTextFieldValue(event)), onKeyDown: (event) => { if (event.key === "Enter") submitSearch(); } }) }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: submitSearch, children: "搜索" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => setFiltersOpen((value) => !value), children: filtersOpen ? "收起筛选" : "筛选" })] }), filtersOpen ? (SP_JSX.jsxs("div", { className: "fdc-filter-panel", children: [SP_JSX.jsxs(DFL.Focusable, { className: "fdc-filter-row", "flow-children": "row", children: [SP_JSX.jsx("span", { className: "fdc-label", children: "平台" }), renderChips(platformChips, platform, setPlatform)] }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-filter-row", "flow-children": "row", children: [SP_JSX.jsx("span", { className: "fdc-label", children: "分类" }), renderChips(categoryChips, category, setCategory)] }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-filter-row", "flow-children": "row", children: [SP_JSX.jsx("span", { className: "fdc-label", children: "排序" }), renderChips(sortOptions, sort, setSort), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-chip", onClick: resetSearch, children: "清空筛选" })] })] })) : null, showShelves && heroItem ? (SP_JSX.jsxs("div", { className: "fdc-hero", children: [SP_JSX.jsx("div", { className: "fdc-hero-bg", style: heroCover ? { backgroundImage: `url("${heroCover.replace(/"/g, "%22")}")` } : {} }), SP_JSX.jsx("div", { className: "fdc-hero-shade" }), SP_JSX.jsxs("div", { className: "fdc-hero-content", children: [SP_JSX.jsx("div", { className: "fdc-hero-eyebrow", children: "推荐 · 最近更新" }), SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-hero-title", children: String(heroItem.title || "未命名游戏").split("/")[0] }), SP_JSX.jsx("div", { className: "fdc-hero-meta", children: [String(heroItem.platform || "pc").toUpperCase(), heroItem.size_text, heroItem.provider_label].filter(Boolean).join(" · ") }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-hero-actions", "flow-children": "row", children: [SP_JSX.jsx(DFL.DialogButton, { onClick: () => onOpenDetail(heroItem), style: { width: "auto", padding: "9px 18px", background: "rgba(101,214,192,0.20)", border: "1px solid rgba(101,214,192,0.55)" }, children: "查看详情" }), catalog.items.length > 1 ? (SP_JSX.jsx(DFL.DialogButton, { onClick: () => setFiltersOpen(true), style: { width: "auto", padding: "9px 18px" }, children: "全部游戏" })) : null] })] })] })) : null, showShelves && catalogUpdate.items.length ? (SP_JSX.jsxs("section", { className: "fdc-shelf-block", children: [SP_JSX.jsxs("div", { className: "fdc-section-head", children: [SP_JSX.jsx("div", { className: "fdc-section-title", children: `最近更新（${catalogUpdate.added_count || catalogUpdate.items.length}）` }), SP_JSX.jsx("div", { className: "fdc-section-count", children: "新加入目录" })] }), SP_JSX.jsx(DFL.Focusable, { className: "fdc-shelf", "flow-children": "row", children: catalogUpdate.items.map((item) => (SP_JSX.jsx(LibraryCoverCard, { title: item.title || "未命名游戏", platform: item.platform, meta: [item.size_text, item.provider_label].filter(Boolean).join(" · ") || "-", providerLabel: item.provider_label || "", coverUrl: item.cover_portrait_url || item.cover_url, installed: Boolean(item.game_id && installedGameIds.has(item.game_id)), selected: selectedGameIds.includes(String(item.game_id || "")), busyLabel: busyKey === item.game_id ? "处理中..." : "", disabled: Boolean(busyKey) || batchBusy, coverProxyBase: coverProxyBase, onPress: () => handleCatalogPress(item), width: 158 }, `recent:${item.game_id}`))) })] })) : null, loadingCatalog && catalog.items.length === 0 ? renderSkeletonGrid(12) : catalog.items.length === 0 ? (SP_JSX.jsx("div", { className: "fdc-empty", children: "没有匹配游戏，试试清空筛选或更换关键词" })) : showShelves ? (SP_JSX.jsxs(SP_JSX.Fragment, { children: [categorySections.map(([sectionTitle, items]) => (SP_JSX.jsxs("section", { className: "fdc-shelf-block", children: [SP_JSX.jsxs("div", { className: "fdc-section-head", children: [SP_JSX.jsx("div", { className: "fdc-section-title", children: sectionTitle }), SP_JSX.jsx("div", { className: "fdc-section-count", children: `${items.length} 款` })] }), SP_JSX.jsx(DFL.Focusable, { className: "fdc-shelf", "flow-children": "row", children: items.map((item) => (SP_JSX.jsx(LibraryCoverCard, { title: item.title || "未命名游戏", platform: item.platform, meta: [item.size_text, item.provider_label].filter(Boolean).join(" · ") || "-", providerLabel: item.provider_label || "", coverUrl: item.cover_portrait_url || item.cover_url, installed: Boolean(item.game_id && installedGameIds.has(item.game_id)), selected: selectedGameIds.includes(String(item.game_id || "")), busyLabel: busyKey === item.game_id ? "处理中..." : "", disabled: Boolean(busyKey) || batchBusy, coverProxyBase: coverProxyBase, onPress: () => handleCatalogPress(item), width: 158 }, item.game_id))) })] }, `shelf:${sectionTitle}`)))] })) : (SP_JSX.jsx(DFL.Focusable, { className: "fdc-grid", "flow-children": "row", children: catalog.items.map((item) => renderCatalogCard(item)) })), catalog.items.length < catalog.total ? (SP_JSX.jsxs("div", { className: "fdc-footer", children: [SP_JSX.jsx(DFL.DialogButton, { onClick: loadMore, disabled: loadingCatalog, style: { width: "auto", padding: "8px 20px" }, children: loadingCatalog ? "加载中..." : "加载更多" }), SP_JSX.jsx("span", { children: `已显示 ${catalog.items.length} / ${catalog.total}` })] })) : null] })) : tab === "installed" ? (SP_JSX.jsxs(SP_JSX.Fragment, { children: [loadingInstalled && installed.items.length === 0 ? renderSkeletonGrid(8) : installed.items.length === 0 ? (SP_JSX.jsx("div", { className: "fdc-empty", children: "还没有已安装游戏" })) : (SP_JSX.jsx(DFL.Focusable, { className: "fdc-grid", "flow-children": "row", children: installed.items.map((item) => renderInstalledCard(item)) }))] })) : (SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+    SP_JSX.jsxs(DFL.Focusable, { className: "fdc-filter-row fdc-my-chips", "flow-children": "row", children: myKindChips.map((chip) => (SP_JSX.jsx(DFL.DialogButton, { className: "fdc-chip" + (myKind === chip.value ? " fdc-chip-active" : ""), onClick: () => setMyKind(chip.value), children: chip.label }, chip.value))) }),
+    prefsError ? (SP_JSX.jsxs("div", { className: "fdc-my-warning", children: [SP_JSX.jsx("span", { children: `收藏状态读取失败：${prefsError}` }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-chip", onClick: () => void loadPrefs(), children: "重试" })] })) : null,
+    myListLoading ? renderSkeletonGrid(8) : myError ? (SP_JSX.jsxs("div", { className: "fdc-empty", children: [SP_JSX.jsx("div", { children: `加载失败：${myError}` }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-chip", onClick: () => void loadMyGames(myKind), children: "重试" })] })) : myGames.items.length === 0 ? (SP_JSX.jsx("div", { className: "fdc-empty", children: myEmptyText })) : (SP_JSX.jsx(DFL.Focusable, { className: "fdc-grid", "flow-children": "row", children: myGames.items.map((item) => renderMyCard(item)) }))
+] }))] }));
 }
 
 var index = definePlugin(() => {

@@ -1,9 +1,10 @@
 """本机游戏评论 / 点赞 / 点踩存储。
 
-插件目前没有共享社区后端，评论与反应保存在本机 state 目录：
+评论与反应默认保存在本机 state 目录（远端共享社区不可用时的回退）：
 - 每个 game_id 一份记录：likes / dislikes / my_reaction / comments
 - 只保留最近 200 条评论，text 最长 500 字符
 - 文件 0600、原子替换；损坏时回退为空记录
+- 根字段 device_id：共享社区的匿名设备标识（uuid4），首次使用时生成并持久化
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ STORE_VERSION = 1
 
 _LOCK = threading.RLock()
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_DEVICE_ID_RE = re.compile(r"^[0-9a-zA-Z_-]{8,64}$")
 
 
 def _now() -> int:
@@ -46,7 +48,13 @@ def _empty_game() -> Dict[str, Any]:
 
 
 def _empty_store() -> Dict[str, Any]:
-    return {"version": STORE_VERSION, "games": {}}
+    return {"version": STORE_VERSION, "games": {}, "device_id": ""}
+
+
+def _normalize_device_id(value: Any) -> str:
+    """只接受 uuid/短 token 形态，防止损坏文件把任意内容带进请求参数。"""
+    text = str(value or "").strip()
+    return text if _DEVICE_ID_RE.match(text) else ""
 
 
 def load_store(path: str) -> Dict[str, Any]:
@@ -89,7 +97,24 @@ def load_store(path: str) -> Dict[str, Any]:
             "comments": comments,
             "updated_at": max(0, int(raw.get("updated_at") or 0)),
         }
-    return {"version": STORE_VERSION, "games": games}
+    return {
+        "version": STORE_VERSION,
+        "games": games,
+        "device_id": _normalize_device_id(data.get("device_id")),
+    }
+
+
+def get_device_id(path: str) -> str:
+    """返回持久化的匿名设备 ID；不存在/损坏时生成 uuid4 并写回。"""
+    with _LOCK:
+        store = load_store(path)
+        device_id = _normalize_device_id(store.get("device_id"))
+        if device_id:
+            return device_id
+        device_id = str(uuid.uuid4())
+        store["device_id"] = device_id
+        save_store(path, store)
+        return device_id
 
 
 def save_store(path: str, data: Dict[str, Any]) -> None:

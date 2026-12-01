@@ -12,7 +12,7 @@ import time
 import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
 import decky
@@ -639,8 +639,9 @@ class GameCatalog:
         category: str = "",
         sort: str = "",
         allowed_platforms: Optional[List[str]] = None,
+        exclude_game_ids: Optional[Sequence[str]] = None,
     ) -> Dict[str, object]:
-        """按关键词/平台/分类分页检索，支持排序与平台白名单。"""
+        """按关键词/平台/分类分页检索，支持排序、平台白名单与隐藏排除。"""
         q = (query or "").strip().lower()
         platform_filter = _normalize_platform(platform, default="") if str(platform or "").strip() else ""
         category_filter = str(category or "").strip().lower()
@@ -648,12 +649,15 @@ class GameCatalog:
         normalized_size = max(1, min(200, int(page_size)))
 
         allowed = {str(item).strip().lower() for item in (allowed_platforms or []) if str(item).strip()}
+        excluded = {str(item).strip() for item in (exclude_game_ids or []) if str(item).strip()}
         base_entries = [
             entry for entry in self.entries if not allowed or entry.platform in allowed
         ]
 
         matched: List[GameCatalogEntry] = []
         for item in base_entries:
+            if item.game_id in excluded:
+                continue
             if platform_filter and platform_filter not in {"all", "*"} and item.platform != platform_filter:
                 continue
             if category_filter and category_filter not in item.categories.lower():
@@ -681,35 +685,14 @@ class GameCatalog:
 
         # 同一标题+平台、不同网盘的两条记录合并为一个游戏卡片，
         # 详情页让用户选择下载源；同网盘重复条目保持原样，避免误合并。
-        groups: Dict[tuple, List[GameCatalogEntry]] = {}
-        for entry in matched:
-            key = (_normalize_title(entry.title).lower(), entry.platform)
-            groups.setdefault(key, []).append(entry)
-        display_items: List[tuple] = []
-        consumed: set = set()
-        for entry in matched:
-            if entry.game_id in consumed:
-                continue
-            key = (_normalize_title(entry.title).lower(), entry.platform)
-            group = groups.get(key, [])
-            providers = {_provider_for(item.server, item.down_url) for item in group}
-            if len(group) == 2 and len(providers) == 2:
-                primary = group[0]
-                display_items.append((primary, _provider_options_for_group(group)))
-                consumed.update(item.game_id for item in group)
-            else:
-                display_items.append((entry, []))
+        display_items = self._build_display_items(matched)
 
         start = (normalized_page - 1) * normalized_size
         end = start + normalized_size
-        page_items = []
-        for entry, providers in display_items[start:end]:
-            item = entry.to_dict()
-            item["provider"] = _provider_for(entry.server, entry.down_url)
-            item["provider_label"] = _provider_label(item["provider"])
-            if providers:
-                item["providers"] = providers
-            page_items.append(item)
+        page_items = [
+            self._display_item(entry, providers)
+            for entry, providers in display_items[start:end]
+        ]
 
         return {
             "total": len(display_items),
@@ -722,6 +705,108 @@ class GameCatalog:
             "categories": self.category_counts(entries=base_entries),
             "items": page_items,
         }
+
+    @staticmethod
+    def _build_display_items(
+        entries: List[GameCatalogEntry],
+    ) -> List[Tuple[GameCatalogEntry, List[Dict[str, str]]]]:
+        """把条目按“标题+平台”分组为展示卡片（双网盘合并）。
+
+        返回 ``(主条目, 可选网盘列表)``，顺序与输入 ``entries`` 一致；
+        只有恰好两条且来自两个不同网盘的记录才合并。
+        """
+        groups: Dict[tuple, List[GameCatalogEntry]] = {}
+        for entry in entries:
+            key = (_normalize_title(entry.title).lower(), entry.platform)
+            groups.setdefault(key, []).append(entry)
+        display_items: List[Tuple[GameCatalogEntry, List[Dict[str, str]]]] = []
+        consumed: set = set()
+        for entry in entries:
+            if entry.game_id in consumed:
+                continue
+            key = (_normalize_title(entry.title).lower(), entry.platform)
+            group = groups.get(key, [])
+            providers = {_provider_for(item.server, item.down_url) for item in group}
+            if len(group) == 2 and len(providers) == 2:
+                primary = group[0]
+                display_items.append((primary, _provider_options_for_group(group)))
+                consumed.update(item.game_id for item in group)
+            else:
+                display_items.append((entry, []))
+        return display_items
+
+    @staticmethod
+    def _display_item(
+        entry: GameCatalogEntry,
+        providers: List[Dict[str, str]],
+    ) -> Dict[str, object]:
+        """单张卡片的对外字段（与 list() 的 items 元素完全一致）。"""
+        item = entry.to_dict()
+        item["provider"] = _provider_for(entry.server, entry.down_url)
+        item["provider_label"] = _provider_label(item["provider"])
+        if providers:
+            item["providers"] = providers
+        return item
+
+    def display_items_for_ids(
+        self,
+        game_ids: Sequence[str],
+        allowed_platforms: Optional[List[str]] = None,
+    ) -> List[Dict[str, object]]:
+        """按给定 game_id 顺序返回与 list() 相同的卡片结构。
+
+        收藏/隐藏/最近货架直接复用该入口，保证卡片字段（provider、
+        provider_label、双网盘 providers 合并）与目录列表一致。
+        分组基于完整目录：只收藏了双网盘条目中的一个 id，也会返回合并卡片
+        （主条目与 ``list()`` 一样取分组内目录顺序的第一条）。
+        未知 game_id 与被平台白名单过滤的条目会被跳过。
+        """
+        allowed = {
+            str(item).strip().lower()
+            for item in (allowed_platforms or [])
+            if str(item).strip()
+        }
+        ordered_entries: List[GameCatalogEntry] = []
+        seen = set()
+        for raw_game_id in list(game_ids or []):
+            target = str(raw_game_id or "").strip()
+            if not target or target in seen:
+                continue
+            seen.add(target)
+            entry = self.get_by_game_id(target)
+            if entry is None:
+                continue
+            if allowed and entry.platform not in allowed:
+                continue
+            ordered_entries.append(entry)
+
+        # 完整目录内的“标题+平台”分组，用于给单 id 补全双网盘 providers。
+        wanted_keys = {(_normalize_title(entry.title).lower(), entry.platform) for entry in ordered_entries}
+        groups: Dict[tuple, List[GameCatalogEntry]] = {}
+        for entry in self.entries:
+            if allowed and entry.platform not in allowed:
+                continue
+            key = (_normalize_title(entry.title).lower(), entry.platform)
+            if key not in wanted_keys:
+                continue
+            groups.setdefault(key, []).append(entry)
+
+        items: List[Dict[str, object]] = []
+        consumed: set = set()
+        for entry in ordered_entries:
+            if entry.game_id in consumed:
+                continue
+            key = (_normalize_title(entry.title).lower(), entry.platform)
+            group = groups.get(key) or [entry]
+            providers = {_provider_for(item.server, item.down_url) for item in group}
+            if len(group) == 2 and len(providers) == 2:
+                primary = group[0]
+                items.append(self._display_item(primary, _provider_options_for_group(group)))
+                consumed.update(item.game_id for item in group)
+            else:
+                items.append(self._display_item(entry, []))
+                consumed.add(entry.game_id)
+        return items
 
     def get_by_game_id(self, game_id: str) -> Optional[GameCatalogEntry]:
         """按 game_id 查找条目（O(1)）。"""
