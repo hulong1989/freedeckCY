@@ -138,7 +138,7 @@ def test_fetch_game_community_success(monkeypatch):
     call = fake.calls[0]
     assert call["method"] == "GET"
     assert call["url"] == "https://catalog.example.com/api/community/game/g%201"
-    assert call["params"] == {"device_id": "dev-1"}
+    assert call["params"] == {"device_id": "dev-1", "sort": "latest"}
     assert call["json"] is None
     assert fake.session_kwargs[0]["timeout"].total == community_client.REQUEST_TIMEOUT_SECONDS
 
@@ -290,8 +290,8 @@ def test_service_prefers_server_response(tmp_path, monkeypatch):
     service = _build_service(tmp_path, monkeypatch)
     captured = {}
 
-    async def fake_fetch(game_id, device_id, *, base_url="", timeout=0):
-        captured.update(game_id=game_id, device_id=device_id, base_url=base_url)
+    async def fake_fetch(game_id, device_id, *, base_url="", sort="latest", timeout=0):
+        captured.update(game_id=game_id, device_id=device_id, base_url=base_url, sort=sort)
         return _empty_community(game_id, likes=7, my_reaction="like")
 
     async def fake_react(game_id, device_id, reaction, *, base_url="", timeout=0):
