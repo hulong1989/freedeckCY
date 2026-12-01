@@ -2,7 +2,7 @@
 
 # freedeckCY Architecture
 
-This document is aimed at secondary developers and maintainers. It describes the implementation structure of **this repository (the `main` branch)** of freedeckCY, and its content is synchronized with the freedeckCY **v0.28.18** (2026-11) code. Code references use repository-relative paths; `file:line` points to the current workspace and may drift after refactoring, while function names serve as stable anchors.
+This document is aimed at secondary developers and maintainers. It describes the implementation structure of **this repository (the `main` branch)** of freedeckCY, and its content is synchronized with the freedeckCY **v0.28.19** (2026-11) code. Code references use repository-relative paths; `file:line` points to the current workspace and may drift after refactoring, while function names serve as stable anchors.
 
 ---
 
@@ -24,7 +24,7 @@ This is the easiest trap when reading this repository: **the finished releases o
 
 | Location | Content | Notes |
 |---|---|---|
-| This repo, `main` | `package.json` version `0.28.18`, Tianyi Cloud Drive + Baidu Netdisk + multi-platform catalog, adapted to Steam Deck / DroidDeck | Forked from the early 2026-02 upstream Freedeck version (0.2), with version numbers restarting from 0.1.0; v0.1.1 completed the "four-piece set"; v0.2.0 completed catalog platformization / cover index / category filtering; v0.3.0 completed the full catalog and platform filtering UI; v0.3.1 did category cleanup and catalog data health checks; v0.4.0 did DroidDeck (Android/ARM64) adaptation; v0.5.0 completed first-tier browsing/paging/sorting/installed tab plus diagnostics export/update check; v0.6.0~v0.6.2 did the GBA emulator closed loop and remote JSON catalog; v0.7.0 built the generic emulator registry and integrated PSP/NDS; v0.8.0 did Ludusavi + gamewatch automatic cloud saves; v0.9.0 expanded the emulator registry to PS1/FC/MD (6 platforms); v0.10.0 switched all emulators to online download (no emulator bundled in the plugin); v0.11.0 completed 10 platforms + architecture capability matrix; v0.12.0 did emulator BIOS/firmware deployment + portable config; v0.13.0 did repository game submission (Issue/PR → catalog); v0.14.0 integrated the Baidu Netdisk official OpenAPI; v0.14.1 fixed 3DS (Azahar) compatibility on SteamOS 3.9.5 (prefer official Flatpak); v0.15.0 brought emulator saves into cloud save upload; v0.16.0 did emulator save restore + per-game splitting + PS1 multi-disc m3u; v0.17.0 changed Baidu Netdisk to QR-code login (BDUSS/Cookie main path, OpenAPI optional fallback); v0.18.0 did installed game scanning + Baidu QR error diagnostics; v0.19.0 made download/install directories support SD card selection; v0.20.0 did the Decky native game library (no longer depending on the web page); v0.21.0 moved "scan installed" to settings and auto-added Steam shortcuts; v0.22.0 did diagnostics self-check + one-click diagnostics bundle; v0.23.0 did native library fallback + Baidu QR timeout/click feedback; v0.24.0 fixed native library back/close; v0.25.0 stopped showing the plugin playtime block for existing Steam games; v0.26.x did architecture splitting and stability fixes; v0.27.0–v0.27.20 did the game library visual refactor, detail page/search/filter/update button alignment, and Steam Deck controller/trackpad adaptation; v0.28.14 added Chinese/English bilingual UI, first-run language selection, and install-reliability improvements (installed-game check/repair, health check, failure diagnostics/source fallback, pre-install environment preflight); v0.28.15 added Range resume probing (quarantine partial data and restart when recovery does not support resuming); v0.28.16 added batch retry of failed tasks; v0.28.17 added one-click plugin update, storage cleanup center, and reinstall from health/verify; v0.28.18 added detail-page reviews/likes/dislikes (local storage) |
+| This repo, `main` | `package.json` version `0.28.19`, Tianyi Cloud Drive + Baidu Netdisk + multi-platform catalog, adapted to Steam Deck / DroidDeck | Forked from the early 2026-02 upstream Freedeck version (0.2), with version numbers restarting from 0.1.0; v0.1.1 completed the "four-piece set"; v0.2.0 completed catalog platformization / cover index / category filtering; v0.3.0 completed the full catalog and platform filtering UI; v0.3.1 did category cleanup and catalog data health checks; v0.4.0 did DroidDeck (Android/ARM64) adaptation; v0.5.0 completed first-tier browsing/paging/sorting/installed tab plus diagnostics export/update check; v0.6.0~v0.6.2 did the GBA emulator closed loop and remote JSON catalog; v0.7.0 built the generic emulator registry and integrated PSP/NDS; v0.8.0 did Ludusavi + gamewatch automatic cloud saves; v0.9.0 expanded the emulator registry to PS1/FC/MD (6 platforms); v0.10.0 switched all emulators to online download (no emulator bundled in the plugin); v0.11.0 completed 10 platforms + architecture capability matrix; v0.12.0 did emulator BIOS/firmware deployment + portable config; v0.13.0 did repository game submission (Issue/PR → catalog); v0.14.0 integrated the Baidu Netdisk official OpenAPI; v0.14.1 fixed 3DS (Azahar) compatibility on SteamOS 3.9.5 (prefer official Flatpak); v0.15.0 brought emulator saves into cloud save upload; v0.16.0 did emulator save restore + per-game splitting + PS1 multi-disc m3u; v0.17.0 changed Baidu Netdisk to QR-code login (BDUSS/Cookie main path, OpenAPI optional fallback); v0.18.0 did installed game scanning + Baidu QR error diagnostics; v0.19.0 made download/install directories support SD card selection; v0.20.0 did the Decky native game library (no longer depending on the web page); v0.21.0 moved "scan installed" to settings and auto-added Steam shortcuts; v0.22.0 did diagnostics self-check + one-click diagnostics bundle; v0.23.0 did native library fallback + Baidu QR timeout/click feedback; v0.24.0 fixed native library back/close; v0.25.0 stopped showing the plugin playtime block for existing Steam games; v0.26.x did architecture splitting and stability fixes; v0.27.0–v0.27.20 did the game library visual refactor, detail page/search/filter/update button alignment, and Steam Deck controller/trackpad adaptation; v0.28.14 added Chinese/English bilingual UI, first-run language selection, and install-reliability improvements (installed-game check/repair, health check, failure diagnostics/source fallback, pre-install environment preflight); v0.28.15 added Range resume probing (quarantine partial data and restart when recovery does not support resuming); v0.28.16 added batch retry of failed tasks; v0.28.17 added one-click plugin update, storage cleanup center, and reinstall from health/verify; v0.28.18 added detail-page reviews/likes/dislikes (local storage); v0.28.19 added favorites/recent/hidden, batch install and shared-review server integration |
 | Releases v0.2.3 → v0.6 | Release packages about 50 MB | Add **Baidu Netdisk** support, **emulator integration**, **resource pool (user uploads)**, CRT filter, likes, and more |
 | Releases NewFreedeck v0.1 → v0.3 | 2026-08 ~ 09 refactored versions | Emulators playable, "play later" tab, multi-volume download fix |
 
@@ -171,7 +171,7 @@ repo/
 │   ├── merge_v06_catalog.py    # 从上游 v0.6 目录合并生成 freedeckcy_catalog.csv + cover_index.csv（可复现）
 │   ├── normalize_catalog_categories.py  # 原地清洗分类（去平台名/去重/模拟器兜底，--check 只检查）
 │   └── validate_catalog.py     # 目录数据体检（--strict 用于 CI：重复/非法链接/分类混平台名/封面覆盖率…）
-├── tests/                      # pytest 单测（607 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
+├── tests/                      # pytest 单测（644 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
 ├── docs/                       # 项目文档（ARCHITECTURE / DEVELOPMENT / ROADMAP / DROIDDECK / UPSTREAM_SERVER）
 ├── .github/workflows/ci.yml    # CI：pytest + 目录数据体检（validate_catalog --strict）+ pnpm build
 ├── gl/                         # 作者手工囤的数据：按日期 dump 的 CSV、模拟器分享链接 emu.csv
@@ -765,7 +765,29 @@ There are two UI entry points: a new "Environment" Tab in settings (`InstallPref
 - New `py_modules/game_community.py`: local JSON store (`~/.local/share/freedeckCY/community.json`, directory 0700/file 0600, atomic replace); each `game_id` keeps `likes`/`dislikes`/`my_reaction`/`comments`, at most 200 reviews per game and 500 characters per review; corrupt files fall back to an empty record.
 - Service methods `get_game_community` / `react_game_community` / `add_game_comment` / `delete_game_comment`; callables `get_tianyi_game_community` / `react_tianyi_game` / `add_tianyi_game_comment` / `delete_tianyi_game_comment`.
 - Detail page adds `GameCommunitySection`: 👍 like / 👎 dislike is a single toggleable reaction (clicking again clears it), with total count and the latest 30 reviews; the input allows 500 characters and submits via Enter or "Post"; local reviews can be deleted. The page states "reviews and reactions are stored on this device; no shared community service yet".
-- **Boundary**: this is single-device data; there is no cross-device/multi-user backend. Sharing would need community APIs plus moderation/anti-abuse in the web system, which is not included.
+- **Boundary**: this is single-device data; from v0.28.19 it automatically switches to shared data when the Web system 1.5.0 community API is reachable, otherwise falls back locally.
+
+### 5.21 My: favorites / recent / hidden (v0.28.19)
+
+- New `py_modules/library_prefs.py`: `<state>/library_prefs.json` (0700/0600, atomic writes, thread lock, corrupt fallback); per game_id stores favorite/hidden/last_played_at/updated_at.
+- Service methods `get_library_prefs` / `set_game_favorite` / `set_game_hidden` / `mark_game_played` / `list_my_games`; `launch_installed_game` records `last_played_at` asynchronously after a successful launch (failure never blocks launch).
+- `GameCatalog.display_items_for_ids()` reuses dual-provider merging so favorites/recent/hidden cards match the catalog; `GameCatalog.list()` gains `exclude_game_ids`, and catalog queries exclude hidden game_ids.
+- UI: favorite/hide buttons in details; a "My" tab with Favorites/Recent/Hidden chips; hiding refreshes the catalog.
+- Callables: `get_tianyi_library_prefs` / `set_tianyi_game_favorite` / `set_tianyi_game_hidden` / `list_tianyi_my_games`.
+
+### 5.22 Batch install (v0.28.19)
+
+- Service `batch_install_games(game_ids)`: dedupe, up to 20, calls `start_install` in order, continues on individual failure; returns `{attempted,started,failed,results,errors}`.
+- UI: the catalog page gains "Batch"; cards toggle selection (✓ overlay), the toolbar shows selected count / Install Selected / Cancel; 600s timeout, then a summary and exit from selection mode.
+- Callable: `batch_install_tianyi_games`.
+
+### 5.23 Shared reviews (v0.28.19, Web 1.5.0)
+
+- Web system 1.5.0 adds anonymous community APIs: `GET /api/community/game/{game_id}`, `POST .../reaction`, `POST .../comments`, `DELETE /api/community/comments/{id}`; SQLite tables `community_reactions`/`community_comments`, soft-deleted comments, device_id + IP rate limits (5/min, 100/day), and admin list/delete.
+- The plugin adds `py_modules/community_client.py`: derives the base from `catalog_url` or the built-in catalog URL, aiohttp + shared TLS, 12s timeout; any non-2xx/invalid JSON returns None.
+- The four community service methods prefer the server: success adds `source=server/offline=false`; failure falls back to the local `game_community` store with `source=local/offline=true`. The device ID is a uuid4 stored at the root of `community.json`.
+- The detail page shows "Shared" or "Local" based on source, plus "Offline" when applicable.
+- **Deployment boundary**: while the server is still 1.4.0 the endpoints 404 and the plugin falls back locally; shared mode requires running the `freedeck-submit-web-upgrade-1.5.0.zip` upgrade.
 
 ---
 
@@ -1183,7 +1205,7 @@ Note: **the cookie is never sent back through the browser** — the login bridge
 
 ### P2: Engineering quality
 
-21. `tianyi_service.py` is about 10700 lines with a single class of 100+ methods; `src/index.tsx` is an about 3705-line single file. `tests/` (607 test cases) and GitHub Actions CI have been added, but there is **still no Python type checking** (mypy/ruff not wired in, see ROADMAP).
+21. `tianyi_service.py` is about 10700 lines with a single class of 100+ methods; `src/index.tsx` is an about 3705-line single file. `tests/` (644 test cases) and GitHub Actions CI have been added, but there is **still no Python type checking** (mypy/ruff not wired in, see ROADMAP).
 22. Everything is hardcoded Chinese, **no i18n**; many `unknown` / `as` assertions bypass TS types. (Known issue)
 23. ~~`clear_freedeckcy_tasks.sh` hardcodes `/home/deck`~~: **fixed in this completion** — uses `$HOME` and supports `FREEDECKCY_STATE_FILE` overrides.
 24. The log path still hardcodes `/tmp/freedeckcy.log` and is not configurable (rotation is in place, so it no longer grows without bound). (Known issue)

@@ -3,6 +3,15 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.28.19
+
+### Favorites / recent / hidden + batch install + shared reviews
+
+- **My**: the library gains a "My" tab with Favorites / Recent / Hidden shelves; details can favorite or hide a game. Hidden games are excluded from the main catalog but remain under My → Hidden; Recent is ordered by local launch/install time. Preferences live in `<state>/library_prefs.json` (0700/0600, atomic writes).
+- **Batch install**: the catalog page gains "Batch"; select up to 20 games and submit once. The backend creates install plans/download tasks in order, continuing when one fails and returning a success/failure summary.
+- **Shared reviews/likes**: Web system 1.5.0 adds `/api/community/*` (anonymous device_id, reviews/likes, rate limits, admin deletion). The plugin prefers the server and shows "Shared"; on 404/network failure it falls back to local storage and shows "Local/Offline". Behavior is unchanged from v0.28.18 until the Web system is upgraded.
+- 37 new tests (preferences/batch/community client/hidden filtering); 644 tests passed.
+
 ## v0.28.18
 
 ### Game detail reviews / likes / dislikes
