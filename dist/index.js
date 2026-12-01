@@ -357,6 +357,33 @@ const EN_MISSING = {
     "发表评论失败": "Failed to post review",
     "删除评论超时": "Deleting review timed out",
     "删除评论失败": "Failed to delete review",
+    "社区": "Community",
+    "社区昵称": "Community Nickname",
+    "发表评论时显示；留空使用匿名玩家": "Shown on reviews; leave blank to post as an anonymous player",
+    "保存昵称": "Save Nickname",
+    "保存中...": "Saving...",
+    "保存昵称超时": "Saving nickname timed out",
+    "保存昵称失败": "Failed to save nickname",
+    "昵称已保存": "Nickname saved",
+    "该设备已被限制发言": "This device has been restricted from posting",
+    "昵称不能超过 40 个字符": "Nickname cannot exceed 40 characters",
+    "最热": "Hottest",
+    "赞": "Like",
+    "已赞": "Liked",
+    "举报": "Report",
+    "用户举报": "Reported by user",
+    "举报这条评论？": "Report this comment?",
+    "举报会提交给社区管理员审核，请勿滥用。": "Reports are sent to community moderators for review. Please do not abuse them.",
+    "已收到举报": "Report received",
+    "举报超时": "Reporting timed out",
+    "举报失败": "Failed to submit the report",
+    "点赞超时": "Liking timed out",
+    "点赞失败": "Failed to like the comment",
+    "待同步": "Pending Sync",
+    "已被限制发言": "Posting Restricted",
+    "网络不可用，请稍后重试": "Network unavailable, please try again later",
+    "本机/离线": "Local / Offline",
+    "匿名玩家（留空）": "Anonymous Player (leave blank)",
     "评论不能为空": "Review cannot be empty",
     "我的": "Mine",
     "收藏": "Favorite",
@@ -1030,6 +1057,9 @@ const getTianyiGameCommunity = callable("get_tianyi_game_community");
 const reactTianyiGame = callable("react_tianyi_game");
 const addTianyiGameComment = callable("add_tianyi_game_comment");
 const deleteTianyiGameComment = callable("delete_tianyi_game_comment");
+const likeTianyiGameComment = callable("like_tianyi_game_comment");
+const reportTianyiGameComment = callable("report_tianyi_game_comment");
+const setTianyiCommunityNickname = callable("set_tianyi_community_nickname");
 const getTianyiInstalledHealth = callable("get_tianyi_installed_health");
 const preflightTianyiInstall = callable("preflight_tianyi_install");
 const launchTianyiInstalledGame = callable("launch_tianyi_installed_game");
@@ -1102,6 +1132,7 @@ const EMPTY_SETTINGS = {
     cloud_save_auto_upload: true,
     cloud_save_include_emulators: true,
     catalog_url: "",
+    community_nickname: "",
 };
 const EMPTY_CLOUD_SAVE_STATE = {
     stage: "idle",
@@ -2363,6 +2394,8 @@ function SettingsPage() {
     const [targetCandidates, setTargetCandidates] = SP_REACT.useState([]);
     const [selectedRestoreTargetDir, setSelectedRestoreTargetDir] = SP_REACT.useState("");
     const [splitDraft, setSplitDraft] = SP_REACT.useState(16);
+    const [communityNickname, setCommunityNickname] = SP_REACT.useState("");
+    const [savingNickname, setSavingNickname] = SP_REACT.useState(false);
     const settingsContainerRef = SP_REACT.useRef(null);
     useI18nRoot(settingsContainerRef);
     const tabStabilityCss = SP_REACT.useMemo(() => `
@@ -2463,6 +2496,7 @@ function SettingsPage() {
         setBaiduWebLogin(result.data.baidu_login || EMPTY_BAIDU_WEB_STATE);
         setBaiduLogin(result.data.baidu_openapi_login || EMPTY_BAIDU_OPENAPI_STATE);
         setSplitDraft(Math.max(1, Math.min(64, Number(next.split_count || 16))));
+        setCommunityNickname(String(next.community_nickname || ""));
     }, []);
     const refreshCloudSaveUploadStatus = SP_REACT.useCallback(async () => {
         const result = await withTimeout(getTianyiCloudSaveUploadStatus(), 10000, "读取云存档状态超时");
@@ -2604,6 +2638,34 @@ function SettingsPage() {
             setSaving(false);
         }
     }, [saving, settings]);
+    const onSaveCommunityNickname = SP_REACT.useCallback(async () => {
+        if (savingNickname)
+            return;
+        setSavingNickname(true);
+        try {
+            const nickname = String(communityNickname || "").trim();
+            const result = await withTimeout(setTianyiCommunityNickname({ nickname }), 15000, "保存昵称超时");
+            if (result.status !== "success" || !result.data) {
+                throw new Error(result.message || "保存昵称失败");
+            }
+            const next = Object.assign({}, EMPTY_SETTINGS, result.data || {});
+            setSettings(next);
+            setCommunityNickname(String(next.community_nickname || ""));
+            toaster.toast({ title: "freedeckCY", body: "昵称已保存" });
+            try {
+                await refreshSettings();
+            }
+            catch {
+                // 刷新失败时保留本地已保存结果。
+            }
+        }
+        catch (error) {
+            toastError(error);
+        }
+        finally {
+            setSavingNickname(false);
+        }
+    }, [communityNickname, refreshSettings, savingNickname]);
     const onPickDownloadDir = SP_REACT.useCallback(async () => {
         try {
             const selected = await pickFolder(settings.download_dir || "/home/deck");
@@ -3373,7 +3435,7 @@ function SettingsPage() {
         {
             id: "account",
             title: "账号",
-            content: (_local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [_local_SP_JSX.jsxs(DFL.PanelSection, { title: "\u5929\u7FFC\u4E91\u8D26\u53F7", children: [_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: login.logged_in
+            content: (_local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [_local_SP_JSX.jsxs(DFL.PanelSection, { title: "社区", children: [_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "社区昵称", description: "发表评论时显示；留空使用匿名玩家", placeholder: "匿名玩家（留空）", value: communityNickname, onChange: (event) => setCommunityNickname(getTextFieldValue(event)) }) }), _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => void onSaveCommunityNickname(), disabled: savingNickname || saving, children: savingNickname ? "保存中..." : "保存昵称" }) })] }), _local_SP_JSX.jsxs(DFL.PanelSection, { title: "\u5929\u7FFC\u4E91\u8D26\u53F7", children: [_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: login.logged_in
                                         ? `当前已登录：${login.user_account || "未知账号"}`
                                         : "当前未登录" }) }), _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: onClearLogin, disabled: clearingLogin || saving || !login.logged_in, children: clearingLogin ? "注销中..." : "注销天翼云账号" }) })] }), _local_SP_JSX.jsxs(DFL.PanelSection, { title: "\u767E\u5EA6\u7F51\u76D8\uFF08\u626B\u7801\u767B\u5F55\uFF09", children: [_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: baiduWebLogin.logged_in
                                         ? `已登录：${baiduWebLogin.user_account || "百度账号"}`
@@ -3423,6 +3485,9 @@ function SettingsPage() {
         onSaveSplit,
         savePatch,
         saving,
+        communityNickname,
+        savingNickname,
+        onSaveCommunityNickname,
         cloudSaveSummaryText,
         cloudSaveUploadState.message,
         cloudSaveUploadState.progress,
@@ -4263,17 +4328,18 @@ function formatCommentTime(value) {
     }
 }
 function GameCommunitySection({ gameId }) {
-    const empty = { game_id: gameId, likes: 0, dislikes: 0, my_reaction: "", comments: [], total_comments: 0 };
+    const empty = { game_id: gameId, likes: 0, dislikes: 0, my_reaction: "", comments: [], total_comments: 0, banned: false, source: "local", offline: false, pending_count: 0 };
     const [community, setCommunity] = SP_REACT.useState(empty);
     const [loading, setLoading] = SP_REACT.useState(true);
     const [busy, setBusy] = SP_REACT.useState(false);
     const [draft, setDraft] = SP_REACT.useState("");
     const [error, setError] = SP_REACT.useState("");
+    const [sort, setSort] = SP_REACT.useState("latest");
     const load = SP_REACT.useCallback(async () => {
         setLoading(true);
         setError("");
         try {
-            const result = await withTimeout(getTianyiGameCommunity(gameId), 15000, "读取评论超时");
+            const result = await withTimeout(getTianyiGameCommunity({ game_id: gameId, sort }), 15000, "读取评论超时");
             if (result.status !== "success" || !result.data)
                 throw new Error(result.message || "读取评论失败");
             setCommunity((previous) => mergeCommunityPayload(previous, result.data, gameId));
@@ -4284,19 +4350,43 @@ function GameCommunitySection({ gameId }) {
         finally {
             setLoading(false);
         }
-    }, [gameId]);
+    }, [gameId, sort]);
     SP_REACT.useEffect(() => {
         void load();
     }, [load]);
+    const markBanned = SP_REACT.useCallback((result) => {
+        if (!result || !result.data || !result.data.banned)
+            return false;
+        setCommunity((previous) => ({ ...previous, banned: true }));
+        toaster.toast({ title: "freedeckCY", body: "已被限制发言" });
+        return true;
+    }, []);
+    const toastActionError = SP_REACT.useCallback((err) => {
+        const message = String(errorText(err) || "");
+        if (/fetch|network|load failed|failed to fetch/i.test(message)) {
+            toaster.toast({ title: "freedeckCY", body: "网络不可用，请稍后重试" });
+            return;
+        }
+        toastError(err);
+    }, []);
+    const onSortChange = SP_REACT.useCallback((nextSort) => {
+        const value = nextSort === "hot" ? "hot" : "latest";
+        if (value === sort)
+            return;
+        setSort(value);
+    }, [sort]);
     const onReact = SP_REACT.useCallback(async (reaction) => {
-        if (busy)
+        if (busy || community.banned)
             return;
         const target = community.my_reaction === reaction ? "none" : reaction;
         setBusy(true);
         try {
             const result = await withTimeout(reactTianyiGame({ game_id: gameId, reaction: target }), 15000, "操作超时");
-            if (result.status !== "success" || !result.data)
+            if (result.status !== "success" || !result.data) {
+                if (markBanned(result))
+                    return;
                 throw new Error(result.message || "操作失败");
+            }
             setCommunity((previous) => mergeCommunityPayload(previous, result.data, gameId));
         }
         catch (err) {
@@ -4305,55 +4395,142 @@ function GameCommunitySection({ gameId }) {
         finally {
             setBusy(false);
         }
-    }, [busy, community.my_reaction, empty, gameId]);
+    }, [busy, community.banned, community.my_reaction, gameId, markBanned]);
     const onSubmit = SP_REACT.useCallback(async () => {
         const text = String(draft || "").trim();
-        if (!text || busy)
+        if (!text || busy || community.banned)
             return;
         setBusy(true);
         try {
-            const result = await withTimeout(addTianyiGameComment({ game_id: gameId, text, author: "我" }), 15000, "发表评论超时");
-            if (result.status !== "success" || !result.data)
+            const result = await withTimeout(addTianyiGameComment({ game_id: gameId, text }), 15000, "发表评论超时");
+            if (result.status !== "success" || !result.data) {
+                if (markBanned(result))
+                    return;
                 throw new Error(result.message || "发表评论失败");
+            }
             setCommunity((previous) => mergeCommunityPayload(previous, result.data, gameId));
             setDraft("");
+            await load();
         }
         catch (err) {
-            toastError(err);
+            toastActionError(err);
         }
         finally {
             setBusy(false);
         }
-    }, [busy, draft, empty, gameId]);
+    }, [busy, community.banned, draft, gameId, load, markBanned, toastActionError]);
     const onDelete = SP_REACT.useCallback(async (commentId) => {
         if (busy)
             return;
         setBusy(true);
         try {
             const result = await withTimeout(deleteTianyiGameComment({ game_id: gameId, comment_id: commentId }), 15000, "删除评论超时");
-            if (result.status !== "success" || !result.data)
+            if (result.status !== "success" || !result.data) {
+                if (markBanned(result))
+                    return;
                 throw new Error(result.message || "删除评论失败");
+            }
             await load();
         }
         catch (err) {
-            toastError(err);
+            toastActionError(err);
         }
         finally {
             setBusy(false);
         }
-    }, [busy, empty, gameId, load]);
+    }, [busy, gameId, load, markBanned, toastActionError]);
+    const onLikeComment = SP_REACT.useCallback(async (comment) => {
+        const commentId = String(comment?.id || "").trim();
+        if (!commentId || busy || community.banned)
+            return;
+        const currentComments = Array.isArray(community.comments) ? community.comments : [];
+        const exists = currentComments.some((item) => String(item?.id || "") === commentId);
+        setBusy(true);
+        try {
+            const result = await withTimeout(likeTianyiGameComment({ game_id: gameId, comment_id: commentId }), 15000, "点赞超时");
+            if (result.status !== "success" || !result.data) {
+                if (markBanned(result))
+                    return;
+                throw new Error(result.message || "点赞失败");
+            }
+            const data = result.data || {};
+            const targetId = String(data.comment_id || commentId);
+            const nextLikes = Math.max(0, Number(data.likes || 0));
+            const nextLiked = Boolean(data.liked);
+            if (!exists) {
+                await load();
+                return;
+            }
+            setCommunity((previous) => {
+                const comments = Array.isArray(previous.comments) ? previous.comments : [];
+                return {
+                    ...previous,
+                    source: data.source || previous.source,
+                    offline: data.offline === undefined ? Boolean(previous.offline) : Boolean(data.offline),
+                    comments: comments.map((item) => String(item?.id || "") === targetId ? { ...item, likes: nextLikes, liked: nextLiked } : item),
+                };
+            });
+        }
+        catch (err) {
+            toastActionError(err);
+        }
+        finally {
+            setBusy(false);
+        }
+    }, [busy, community.banned, community.comments, gameId, load, markBanned, toastActionError]);
+    const submitReport = SP_REACT.useCallback(async (comment) => {
+        const commentId = String(comment?.id || "").trim();
+        if (!commentId || busy)
+            return;
+        setBusy(true);
+        try {
+            const result = await withTimeout(reportTianyiGameComment({ comment_id: commentId, reason: "用户举报" }), 15000, "举报超时");
+            if (result.status !== "success" || !result.data) {
+                if (markBanned(result))
+                    return;
+                throw new Error(result.message || "举报失败");
+            }
+            toaster.toast({ title: "freedeckCY", body: "已收到举报" });
+        }
+        catch (err) {
+            toastActionError(err);
+        }
+        finally {
+            setBusy(false);
+        }
+    }, [busy, markBanned, toastActionError]);
+    const onReportComment = SP_REACT.useCallback((comment) => {
+        if (busy)
+            return;
+        DFL.showModal(_local_SP_JSX.jsx(DFL.ConfirmModal, {
+            strTitle: "举报这条评论？",
+            strDescription: "举报会提交给社区管理员审核，请勿滥用。",
+            strOKButtonText: "举报",
+            strCancelButtonText: "取消",
+            onOK: () => {
+                void submitReport(comment);
+            },
+            onCancel: () => { }
+        }));
+    }, [busy, submitReport]);
+    const banned = Boolean(community.banned);
     const comments = Array.isArray(community.comments) ? community.comments : [];
     const isSharedCommunity = community.source === "server";
+    const sourceLabel = isSharedCommunity ? "共享" : (community.offline ? "本机/离线" : "本机");
     return (_local_SP_JSX.jsxs("div", { className: "fdc-detail-section fdc-community", children: [
             _local_SP_JSX.jsxs("div", { className: "fdc-detail-section-title fdc-community-title", children: [
                     "玩家评价",
-                    _local_SP_JSX.jsx("span", { className: "fdc-community-source" + (isSharedCommunity ? " fdc-community-source-server" : ""), children: isSharedCommunity ? "共享" : "本机" }),
-                    community.offline ? (_local_SP_JSX.jsx("span", { className: "fdc-community-offline", children: "离线" })) : null,
+                    _local_SP_JSX.jsx("span", { className: "fdc-community-source" + (isSharedCommunity ? " fdc-community-source-server" : ""), children: sourceLabel }),
                 ] }),
+            banned ? (_local_SP_JSX.jsx("div", { className: "fdc-community-banned", children: "已被限制发言" })) : null,
             !isSharedCommunity ? (_local_SP_JSX.jsx("div", { className: "fdc-community-note", children: "评论和点赞保存在本机，暂未接入共享社区。" })) : null,
+            _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-community-sort", "flow-children": "row", children: [
+                    _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-community-sort-chip" + (sort === "latest" ? " fdc-community-sort-chip-active" : ""), onClick: () => onSortChange("latest"), disabled: busy || loading, children: "最新" }),
+                    _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-community-sort-chip" + (sort === "hot" ? " fdc-community-sort-chip-active" : ""), onClick: () => onSortChange("hot"), disabled: busy || loading, children: "最热" }),
+                ] }),
             _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-community-reactions", "flow-children": "row", children: [
-                    _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-community-react" + (community.my_reaction === "like" ? " fdc-community-react-active" : ""), onClick: () => void onReact("like"), disabled: busy, children: `👍 点赞 ${Number(community.likes || 0)}` }),
-                    _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-community-react" + (community.my_reaction === "dislike" ? " fdc-community-react-active" : ""), onClick: () => void onReact("dislike"), disabled: busy, children: `👎 点踩 ${Number(community.dislikes || 0)}` }),
+                    _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-community-react" + (community.my_reaction === "like" ? " fdc-community-react-active" : ""), onClick: () => void onReact("like"), disabled: busy || banned, children: `👍 点赞 ${Number(community.likes || 0)}` }),
+                    _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-community-react" + (community.my_reaction === "dislike" ? " fdc-community-react-active" : ""), onClick: () => void onReact("dislike"), disabled: busy || banned, children: `👎 点踩 ${Number(community.dislikes || 0)}` }),
                     _local_SP_JSX.jsx("span", { className: "fdc-community-count", children: `${Number(community.total_comments || 0)} 条评论` }),
                 ] }),
             _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-community-compose", "flow-children": "row", children: [
@@ -4363,7 +4540,7 @@ function GameCommunitySection({ gameId }) {
                                     void onSubmit();
                                 }
                             } }) }),
-                    _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-community-submit", onClick: () => void onSubmit(), disabled: busy || !String(draft || "").trim(), children: "发表" }),
+                    _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-community-submit", onClick: () => void onSubmit(), disabled: busy || banned || !String(draft || "").trim(), children: "发表" }),
                 ] }),
             loading ? (_local_SP_JSX.jsx("div", { className: "fdc-community-empty", children: "加载中..." })) : error ? (_local_SP_JSX.jsx("div", { className: "fdc-community-empty", children: `加载失败：${error}` })) : comments.length === 0 ? (_local_SP_JSX.jsx("div", { className: "fdc-community-empty", children: "还没有评论，来写第一条吧" })) : (comments.map((comment) => (_local_SP_JSX.jsxs("div", { className: "fdc-community-comment", children: [
                     _local_SP_JSX.jsxs("div", { className: "fdc-community-meta", children: [
@@ -4371,7 +4548,12 @@ function GameCommunitySection({ gameId }) {
                             _local_SP_JSX.jsx("span", { children: formatCommentTime(comment.created_at) }),
                         ] }),
                     _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-community-text", children: comment.text }),
-                    comment.mine ? (_local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-community-delete", onClick: () => void onDelete(comment.id), disabled: busy, children: "删除" })) : null,
+                    _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-community-actions", "flow-children": "row", children: [
+                            _local_SP_JSX.jsxs(DFL.DialogButton, { className: "fdc-community-like" + (comment.liked ? " fdc-community-like-active" : ""), onClick: () => void onLikeComment(comment), disabled: busy || banned, children: [`❤️ ${Number(comment.likes || 0)} `, comment.liked ? "已赞" : "赞"] }),
+                            _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-community-report", onClick: () => onReportComment(comment), disabled: busy, children: ["🚩 ", "举报"] }),
+                            comment.pending ? (_local_SP_JSX.jsx("span", { className: "fdc-community-pending", children: "待同步" })) : null,
+                            comment.mine ? (_local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-community-delete", onClick: () => void onDelete(comment.id), disabled: busy, children: "删除" })) : null,
+                        ] }),
                 ] }, comment.id)))),
         ] }));
 }
@@ -4569,6 +4751,16 @@ const LIBRARY_CSS = `
 .fdc-community-source { padding: 2px 6px; border-radius: 4px; font-size: 9px; line-height: 1.3; font-weight: 800; letter-spacing: .3px; color: #d6e2ee; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); }
 .fdc-community-source-server { color: #dff9ff; background: rgba(16,68,82,0.92); border-color: rgba(113,224,238,0.38); }
 .fdc-community-offline { padding: 2px 6px; border-radius: 4px; font-size: 9px; line-height: 1.3; font-weight: 800; color: #ffd9a8; background: rgba(94,60,18,0.82); border: 1px solid rgba(255,203,128,0.38); }
+.fdc-community-banned { margin: -2px 0 8px; padding: 7px 10px; border-radius: 8px; border: 1px solid rgba(255,160,122,0.45); background: rgba(120,40,25,0.42); color: #ffc9b8; font-size: 11px; font-weight: 700; line-height: 1.4; }
+.fdc-community-sort { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 0 0 8px; }
+.fdc-community-sort button { width: auto !important; min-width: 0 !important; padding: 5px 13px !important; border-radius: 999px !important; border: 1px solid rgba(255,255,255,0.14) !important; background: rgba(255,255,255,0.05) !important; color: #eaf2fa !important; font-size: 11px; }
+.fdc-community-sort-chip-active { border-color: rgba(101,214,192,0.72) !important; background: rgba(101,214,192,0.16) !important; color: #eafff8 !important; }
+.fdc-community-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 5px; }
+.fdc-community-actions button { width: auto !important; min-width: 0 !important; padding: 3px 9px !important; border-radius: 999px !important; border: 1px solid rgba(255,255,255,0.12) !important; background: rgba(255,255,255,0.04) !important; color: #d9e5f0 !important; font-size: 10px !important; }
+.fdc-community-like-active { border-color: rgba(101,214,192,0.62) !important; background: rgba(101,214,192,0.14) !important; color: #eafff8 !important; }
+.fdc-community-report { opacity: .82; }
+.fdc-community-actions .fdc-community-delete { margin-left: auto; }
+.fdc-community-pending { padding: 2px 6px; border-radius: 4px; font-size: 9px; line-height: 1.3; font-weight: 800; color: #ffe4b0; background: rgba(94,60,18,0.8); border: 1px solid rgba(255,203,128,0.35); }
 .fdc-card-wrap.fdc-card-selected .fdc-card { border-color: rgba(101,214,192,0.86) !important; box-shadow: inset 0 0 0 1px rgba(101,214,192,0.5), 0 10px 24px rgba(0,0,0,0.4); }
 .fdc-card-selected-mark { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; background: rgba(101,214,192,0.24); color: #eafff8; font-size: 40px; font-weight: 900; line-height: 1; text-shadow: 0 2px 12px rgba(0,0,0,0.55); pointer-events: none; }
 .fdc-batch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 6px 10px; padding: 8px 10px; border: 1px solid rgba(101,214,192,0.32); border-radius: 10px; background: rgba(101,214,192,0.10); }

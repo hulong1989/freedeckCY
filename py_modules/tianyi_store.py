@@ -6,10 +6,25 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional
+
+COMMUNITY_NICKNAME_MAX = 40
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def normalize_community_nickname(value: Any) -> str:
+    """归一化社区昵称：去控制字符、合并空白，不截断。"""
+    raw = _CONTROL_RE.sub("", str(value or ""))
+    return " ".join(raw.replace("\r", " ").replace("\n", " ").split())
+
+
+def clean_community_nickname(value: Any, limit: int = COMMUNITY_NICKNAME_MAX) -> str:
+    """归一化并截断社区昵称；空串表示匿名。"""
+    return normalize_community_nickname(value)[: max(0, int(limit))]
 
 
 def _now_ts() -> int:
@@ -110,6 +125,27 @@ class TianyiSettings:
     catalog_url: str = ""
     # 全局下载限速（字节/秒，0=不限）
     download_speed_limit: int = 0
+    # 共享社区昵称（空=匿名玩家；长度上限 40）
+    community_nickname: str = ""
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "TianyiSettings":
+        """从 state.json 的 settings 字典构造，缺省/脏值按默认值容错。"""
+        raw = data if isinstance(data, dict) else {}
+        return cls(
+            download_dir=str(raw.get("download_dir", "") or ""),
+            install_dir=str(raw.get("install_dir", "") or ""),
+            split_count=max(1, min(64, _to_int(raw.get("split_count", 16), 16))),
+            page_size=max(10, min(200, _to_int(raw.get("page_size", 50), 50))),
+            auto_delete_package=_to_bool(raw.get("auto_delete_package", False), False),
+            auto_install=_to_bool(raw.get("auto_install", True), True),
+            proton_tool=str(raw.get("proton_tool", "auto") or "auto").strip() or "auto",
+            cloud_save_auto_upload=_to_bool(raw.get("cloud_save_auto_upload", True), True),
+            cloud_save_include_emulators=_to_bool(raw.get("cloud_save_include_emulators", True), True),
+            catalog_url=str(raw.get("catalog_url", "") or "").strip(),
+            download_speed_limit=max(0, _to_int(raw.get("download_speed_limit", 0), 0)),
+            community_nickname=clean_community_nickname(raw.get("community_nickname", "")),
+        )
 
 
 @dataclass
@@ -321,19 +357,7 @@ class TianyiStateStore:
                 }
 
             if isinstance(settings_raw, dict):
-                self.settings = TianyiSettings(
-                    download_dir=str(settings_raw.get("download_dir", "")),
-                    install_dir=str(settings_raw.get("install_dir", "")),
-                    split_count=max(1, min(64, _to_int(settings_raw.get("split_count", 16), 16))),
-                    page_size=max(10, min(200, _to_int(settings_raw.get("page_size", 50), 50))),
-                    auto_delete_package=_to_bool(settings_raw.get("auto_delete_package", False), False),
-                    auto_install=_to_bool(settings_raw.get("auto_install", True), True),
-                    proton_tool=str(settings_raw.get("proton_tool", "auto") or "auto").strip() or "auto",
-                    cloud_save_auto_upload=_to_bool(settings_raw.get("cloud_save_auto_upload", True), True),
-                    cloud_save_include_emulators=_to_bool(settings_raw.get("cloud_save_include_emulators", True), True),
-                    catalog_url=str(settings_raw.get("catalog_url", "") or "").strip(),
-                    download_speed_limit=max(0, _to_int(settings_raw.get("download_speed_limit", 0), 0)),
-                )
+                self.settings = TianyiSettings.from_dict(settings_raw)
 
             next_tasks: List[TianyiTaskRecord] = []
             if isinstance(tasks_raw, list):
@@ -464,6 +488,7 @@ class TianyiStateStore:
         cloud_save_include_emulators: Optional[bool] = None,
         catalog_url: Optional[str] = None,
         download_speed_limit: Optional[int] = None,
+        community_nickname: Optional[str] = None,
     ) -> None:
         """更新设置。"""
         with self._lock:
@@ -489,6 +514,8 @@ class TianyiStateStore:
                 self.settings.catalog_url = str(catalog_url).strip()
             if download_speed_limit is not None:
                 self.settings.download_speed_limit = max(0, int(download_speed_limit))
+            if community_nickname is not None:
+                self.settings.community_nickname = clean_community_nickname(community_nickname)
             self.save()
 
     def upsert_tasks(self, records: List[TianyiTaskRecord]) -> None:

@@ -13,7 +13,7 @@ import decky
 import config
 import server_manager
 from runtime_user import resolve_runtime_user
-from tianyi_service import LocalWebNotReadyError, TianyiService
+from tianyi_service import COMMUNITY_BANNED_MESSAGE, LocalWebNotReadyError, TianyiService
 
 
 class Plugin:
@@ -418,6 +418,7 @@ class Plugin:
         catalog_url: str = "",
     ) -> dict:
         """保存天翼下载设置。"""
+        community_nickname = None
         try:
             if isinstance(payload, dict):
                 download_dir = str(payload.get("download_dir", download_dir))
@@ -430,6 +431,9 @@ class Plugin:
                 cloud_save_auto_upload = bool(payload.get("cloud_save_auto_upload", cloud_save_auto_upload))
                 cloud_save_include_emulators = bool(payload.get("cloud_save_include_emulators", cloud_save_include_emulators))
                 catalog_url = str(payload.get("catalog_url", catalog_url) or "")
+                # 兼容前端把社区昵称一起放进设置 payload 保存；不传则保持原值。
+                if "community_nickname" in payload:
+                    community_nickname = str(payload.get("community_nickname") or "")
             elif isinstance(payload, str) and not download_dir:
                 download_dir = payload
 
@@ -444,6 +448,7 @@ class Plugin:
                 cloud_save_auto_upload=cloud_save_auto_upload,
                 cloud_save_include_emulators=cloud_save_include_emulators,
                 catalog_url=catalog_url,
+                community_nickname=community_nickname,
             )
             return {"status": "success", "data": data}
         except Exception as exc:
@@ -469,13 +474,31 @@ class Plugin:
         except Exception as exc:
             return {"status": "error", "message": str(exc), "data": {}}
 
-    async def get_tianyi_game_community(self, game_id: str = "") -> dict:
-        """读取本机游戏评论/点赞。"""
+    @staticmethod
+    def _community_error_result(exc: Exception) -> dict:
+        """社区写操作失败：403 封禁时额外返回 banned 标记供前端禁用输入。"""
+        message = str(exc) or "操作失败"
+        data: Dict[str, Any] = {"banned": True} if message == COMMUNITY_BANNED_MESSAGE else {}
+        return {"status": "error", "message": message, "data": data}
+
+    async def get_tianyi_game_community(
+        self,
+        payload=None,
+        game_id: str = "",
+        sort: str = "latest",
+    ) -> dict:
+        """读取共享社区评论/点赞（payload 支持 {game_id, sort}）。"""
         try:
-            data = await self._get_tianyi_service().get_game_community(game_id)
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                sort = str(payload.get("sort") or sort)
+            elif isinstance(payload, str) and payload and not game_id:
+                # 兼容旧调用：第一个位置参数直接传 game_id。
+                game_id = payload
+            data = await self._get_tianyi_service().get_game_community(game_id, sort)
             return {"status": "success", "data": data}
         except Exception as exc:
-            return {"status": "error", "message": str(exc), "data": {}}
+            return self._community_error_result(exc)
 
     async def react_tianyi_game(self, payload=None, game_id: str = "", reaction: str = "") -> dict:
         """点赞/点踩/取消。"""
@@ -486,10 +509,10 @@ class Plugin:
             data = await self._get_tianyi_service().react_game_community(game_id, reaction)
             return {"status": "success", "data": data}
         except Exception as exc:
-            return {"status": "error", "message": str(exc), "data": {}}
+            return self._community_error_result(exc)
 
     async def add_tianyi_game_comment(self, payload=None, game_id: str = "", text: str = "", author: str = "我") -> dict:
-        """新增游戏评论。"""
+        """新增游戏评论（作者以社区昵称设置为准）。"""
         try:
             if isinstance(payload, dict):
                 game_id = str(payload.get("game_id", game_id))
@@ -498,7 +521,7 @@ class Plugin:
             data = await self._get_tianyi_service().add_game_comment(game_id, text, author)
             return {"status": "success", "data": data}
         except Exception as exc:
-            return {"status": "error", "message": str(exc), "data": {}}
+            return self._community_error_result(exc)
 
     async def delete_tianyi_game_comment(self, payload=None, game_id: str = "", comment_id: str = "") -> dict:
         """删除游戏评论。"""
@@ -507,6 +530,40 @@ class Plugin:
                 game_id = str(payload.get("game_id", game_id))
                 comment_id = str(payload.get("comment_id", comment_id))
             data = await self._get_tianyi_service().delete_game_comment(game_id, comment_id)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return self._community_error_result(exc)
+
+    async def like_tianyi_game_comment(self, payload=None, game_id: str = "", comment_id: str = "") -> dict:
+        """点赞/取消点赞共享评论（仅远端，失败不写本机）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                comment_id = str(payload.get("comment_id", comment_id) or "")
+            data = await self._get_tianyi_service().like_game_comment(game_id, comment_id)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return self._community_error_result(exc)
+
+    async def report_tianyi_game_comment(self, payload=None, comment_id: str = "", reason: str = "用户举报") -> dict:
+        """举报共享评论（仅远端，失败不写本机）。"""
+        try:
+            if isinstance(payload, dict):
+                comment_id = str(payload.get("comment_id", comment_id) or "")
+                reason = str(payload.get("reason") or reason)
+            data = await self._get_tianyi_service().report_game_comment(comment_id, reason)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return self._community_error_result(exc)
+
+    async def set_tianyi_community_nickname(self, payload=None, nickname: str = "") -> dict:
+        """保存社区昵称（空值=匿名，最长 40 字符）。"""
+        try:
+            if isinstance(payload, dict):
+                nickname = str(payload.get("nickname", nickname) or "")
+            elif isinstance(payload, str):
+                nickname = payload
+            data = await self._get_tianyi_service().update_settings(community_nickname=nickname)
             return {"status": "success", "data": data}
         except Exception as exc:
             return {"status": "error", "message": str(exc), "data": {}}
