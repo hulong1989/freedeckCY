@@ -469,6 +469,48 @@ class Plugin:
         except Exception as exc:
             return {"status": "error", "message": str(exc), "data": {}}
 
+    async def get_tianyi_game_community(self, game_id: str = "") -> dict:
+        """读取本机游戏评论/点赞。"""
+        try:
+            data = await self._get_tianyi_service().get_game_community(game_id)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def react_tianyi_game(self, payload=None, game_id: str = "", reaction: str = "") -> dict:
+        """点赞/点踩/取消。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id))
+                reaction = str(payload.get("reaction", reaction))
+            data = await self._get_tianyi_service().react_game_community(game_id, reaction)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def add_tianyi_game_comment(self, payload=None, game_id: str = "", text: str = "", author: str = "我") -> dict:
+        """新增游戏评论。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id))
+                text = str(payload.get("text", text))
+                author = str(payload.get("author", author))
+            data = await self._get_tianyi_service().add_game_comment(game_id, text, author)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def delete_tianyi_game_comment(self, payload=None, game_id: str = "", comment_id: str = "") -> dict:
+        """删除游戏评论。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id))
+                comment_id = str(payload.get("comment_id", comment_id))
+            data = await self._get_tianyi_service().delete_game_comment(game_id, comment_id)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
     async def get_tianyi_storage_options(self) -> dict:
         """下载/安装目录可选的存储位置（内置 + SD 卡）。"""
         try:

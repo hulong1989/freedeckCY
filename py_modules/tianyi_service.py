@@ -74,6 +74,10 @@ from storage_cleanup import scan_storage_cleanup as _scan_storage_cleanup
 from storage_options import detect_storage_options
 from gamewatch import GameWatcher
 from save_manifest import load_manifest, match_manifest, resolve_manifest_paths
+from game_community import add_comment as _community_add_comment
+from game_community import delete_comment as _community_delete_comment
+from game_community import get_game_community as _community_get_game
+from game_community import react_game as _community_react_game
 from game_catalog import (
     GameCatalog,
     resolve_default_catalog_json_path,
@@ -8231,6 +8235,29 @@ class TianyiService(UpdateFlowMixin):
                 result.get("freed_bytes"),
             )
         return result
+
+    def _community_store_path(self) -> str:
+        return os.path.join(config.DECKY_SEND_DIR, "community.json")
+
+    async def get_game_community(self, game_id: str) -> Dict[str, Any]:
+        """读取本机游戏评论/点赞状态。"""
+        path = self._community_store_path()
+        return await asyncio.to_thread(_community_get_game, path, game_id)
+
+    async def react_game_community(self, game_id: str, reaction: str) -> Dict[str, Any]:
+        """点赞/点踩/取消；本机同一游戏只保留一个反应。"""
+        path = self._community_store_path()
+        return await asyncio.to_thread(_community_react_game, path, game_id, reaction)
+
+    async def add_game_comment(self, game_id: str, text: str, author: str = "我") -> Dict[str, Any]:
+        """新增本机评论（最长 500 字，最多保留 200 条）。"""
+        path = self._community_store_path()
+        return await asyncio.to_thread(_community_add_comment, path, game_id, text, author)
+
+    async def delete_game_comment(self, game_id: str, comment_id: str) -> Dict[str, Any]:
+        """删除本机评论。"""
+        path = self._community_store_path()
+        return await asyncio.to_thread(_community_delete_comment, path, game_id, comment_id)
 
     async def get_storage_options(self) -> Dict[str, Any]:
         """返回内置存储与可写 SD/外置挂载，供下载/安装目录一键选择。"""

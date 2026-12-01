@@ -338,6 +338,26 @@ const EN_MISSING = {
     "已发起": "Update started",
     "请在 Decky 弹窗确认安装；完成后插件会自动重新加载。": "Confirm the install in the Decky prompt; the plugin reloads automatically when done.",
     "更新包已下载": "Update package downloaded",
+    "玩家评价": "Player Reviews",
+    "评论和点赞保存在本机，暂未接入共享社区。": "Reviews and reactions are stored on this device; no shared community service yet.",
+    "点赞": "Like",
+    "点踩": "Dislike",
+    "条评论": "comments",
+    "写评论（最长 500 字）": "Write a review (max 500 chars)",
+    "发表": "Post",
+    "加载中...": "Loading...",
+    "加载失败": "Load Failed",
+    "还没有评论，来写第一条吧": "No reviews yet. Be the first to write one.",
+    "删除": "Delete",
+    "读取评论超时": "Loading reviews timed out",
+    "读取评论失败": "Failed to load reviews",
+    "操作超时": "Action timed out",
+    "操作失败": "Action failed",
+    "发表评论超时": "Posting review timed out",
+    "发表评论失败": "Failed to post review",
+    "删除评论超时": "Deleting review timed out",
+    "删除评论失败": "Failed to delete review",
+    "评论不能为空": "Review cannot be empty",
 };
 
 // @ts-nocheck
@@ -970,6 +990,10 @@ const updateTianyiCatalog = callable("update_tianyi_catalog");
 const prepareTianyiInstall = callable("prepare_tianyi_install");
 const startTianyiInstall = callable("start_tianyi_install");
 const listTianyiInstalledGames = callable("list_tianyi_installed_games");
+const getTianyiGameCommunity = callable("get_tianyi_game_community");
+const reactTianyiGame = callable("react_tianyi_game");
+const addTianyiGameComment = callable("add_tianyi_game_comment");
+const deleteTianyiGameComment = callable("delete_tianyi_game_comment");
 const getTianyiInstalledHealth = callable("get_tianyi_installed_health");
 const preflightTianyiInstall = callable("preflight_tianyi_install");
 const launchTianyiInstalledGame = callable("launch_tianyi_installed_game");
@@ -4169,6 +4193,125 @@ function Content() {
                                         }, children: uninstalling ? "卸载中..." : "卸载" }) })] }) }, `${item.game_id || item.title || "game"}_${index}`));
                 }) }))] }));
 }
+function formatCommentTime(value) {
+    const ts = Number(value || 0);
+    if (!ts)
+        return "";
+    try {
+        return new Date(ts * 1000).toLocaleString();
+    }
+    catch {
+        return "";
+    }
+}
+function GameCommunitySection({ gameId }) {
+    const empty = { game_id: gameId, likes: 0, dislikes: 0, my_reaction: "", comments: [], total_comments: 0 };
+    const [community, setCommunity] = SP_REACT.useState(empty);
+    const [loading, setLoading] = SP_REACT.useState(true);
+    const [busy, setBusy] = SP_REACT.useState(false);
+    const [draft, setDraft] = SP_REACT.useState("");
+    const [error, setError] = SP_REACT.useState("");
+    const load = SP_REACT.useCallback(async () => {
+        setLoading(true);
+        setError("");
+        try {
+            const result = await withTimeout(getTianyiGameCommunity(gameId), 15000, "读取评论超时");
+            if (result.status !== "success" || !result.data)
+                throw new Error(result.message || "读取评论失败");
+            setCommunity({ ...empty, ...result.data, game_id: gameId });
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setLoading(false);
+        }
+    }, [gameId]);
+    SP_REACT.useEffect(() => {
+        void load();
+    }, [load]);
+    const onReact = SP_REACT.useCallback(async (reaction) => {
+        if (busy)
+            return;
+        const target = community.my_reaction === reaction ? "none" : reaction;
+        setBusy(true);
+        try {
+            const result = await withTimeout(reactTianyiGame({ game_id: gameId, reaction: target }), 15000, "操作超时");
+            if (result.status !== "success" || !result.data)
+                throw new Error(result.message || "操作失败");
+            setCommunity({ ...empty, ...result.data, game_id: gameId });
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setBusy(false);
+        }
+    }, [busy, community.my_reaction, empty, gameId]);
+    const onSubmit = SP_REACT.useCallback(async () => {
+        const text = String(draft || "").trim();
+        if (!text || busy)
+            return;
+        setBusy(true);
+        try {
+            const result = await withTimeout(addTianyiGameComment({ game_id: gameId, text, author: "我" }), 15000, "发表评论超时");
+            if (result.status !== "success" || !result.data)
+                throw new Error(result.message || "发表评论失败");
+            setCommunity({ ...empty, ...result.data, game_id: gameId });
+            setDraft("");
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setBusy(false);
+        }
+    }, [busy, draft, empty, gameId]);
+    const onDelete = SP_REACT.useCallback(async (commentId) => {
+        if (busy)
+            return;
+        setBusy(true);
+        try {
+            const result = await withTimeout(deleteTianyiGameComment({ game_id: gameId, comment_id: commentId }), 15000, "删除评论超时");
+            if (result.status !== "success" || !result.data)
+                throw new Error(result.message || "删除评论失败");
+            setCommunity({ ...empty, ...result.data, game_id: gameId });
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setBusy(false);
+        }
+    }, [busy, empty, gameId]);
+    const comments = Array.isArray(community.comments) ? community.comments : [];
+    return (_local_SP_JSX.jsxs("div", { className: "fdc-detail-section fdc-community", children: [
+            _local_SP_JSX.jsx("div", { className: "fdc-detail-section-title", children: "玩家评价" }),
+            _local_SP_JSX.jsx("div", { className: "fdc-community-note", children: "评论和点赞保存在本机，暂未接入共享社区。" }),
+            _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-community-reactions", "flow-children": "row", children: [
+                    _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-community-react" + (community.my_reaction === "like" ? " fdc-community-react-active" : ""), onClick: () => void onReact("like"), disabled: busy, children: `👍 点赞 ${Number(community.likes || 0)}` }),
+                    _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-community-react" + (community.my_reaction === "dislike" ? " fdc-community-react-active" : ""), onClick: () => void onReact("dislike"), disabled: busy, children: `👎 点踩 ${Number(community.dislikes || 0)}` }),
+                    _local_SP_JSX.jsx("span", { className: "fdc-community-count", children: `${Number(community.total_comments || 0)} 条评论` }),
+                ] }),
+            _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-community-compose", "flow-children": "row", children: [
+                    _local_SP_JSX.jsx("div", { className: "fdc-community-input", children: _local_SP_JSX.jsx(DFL.TextField, { value: draft, placeholder: "写评论（最长 500 字）", onChange: (event) => setDraft(getTextFieldValue(event).slice(0, 500)), onKeyDown: (event) => {
+                                if (event.key === "Enter") {
+                                    event.preventDefault();
+                                    void onSubmit();
+                                }
+                            } }) }),
+                    _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-community-submit", onClick: () => void onSubmit(), disabled: busy || !String(draft || "").trim(), children: "发表" }),
+                ] }),
+            loading ? (_local_SP_JSX.jsx("div", { className: "fdc-community-empty", children: "加载中..." })) : error ? (_local_SP_JSX.jsx("div", { className: "fdc-community-empty", children: `加载失败：${error}` })) : comments.length === 0 ? (_local_SP_JSX.jsx("div", { className: "fdc-community-empty", children: "还没有评论，来写第一条吧" })) : (comments.map((comment) => (_local_SP_JSX.jsxs("div", { className: "fdc-community-comment", children: [
+                    _local_SP_JSX.jsxs("div", { className: "fdc-community-meta", children: [
+                            _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: comment.author || "我" }),
+                            _local_SP_JSX.jsx("span", { children: formatCommentTime(comment.created_at) }),
+                        ] }),
+                    _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-community-text", children: comment.text }),
+                    comment.mine ? (_local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-community-delete", onClick: () => void onDelete(comment.id), disabled: busy, children: "删除" })) : null,
+                ] }, comment.id)))),
+        ] }));
+}
 function GameDetailModal(props) {
     const [imageFailed, setImageFailed] = SP_REACT.useState(false);
     const [selectedProviderId, setSelectedProviderId] = SP_REACT.useState("");
@@ -4223,7 +4366,8 @@ function GameDetailModal(props) {
                 size_text: props.item.size_text || "",
             }];
     const activeProvider = providerOptions.find((option) => String(option.game_id || "") === String(selectedProviderId || "")) || providerOptions[0];
-    return (_local_SP_JSX.jsxs(DFL.Focusable, { ref: detailRootRef, "data-fdc-i18n": "1", noFocusRing: true, onCancel: props.onClose, onButtonDown: handleDetailButton, onGamepadDirection: handleDetailDirection, onCancelActionDescription: "返回", onOKActionDescription: "选择", className: "fdc-detail", "flow-children": "column", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-backdrop", style: coverUrl ? { backgroundImage: `url("${coverUrl.replace(/"/g, "%22")}")` } : {} }), _local_SP_JSX.jsxs("div", { ref: detailScrollRef, className: "fdc-detail-scroll", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-top", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-poster", children: [coverUrl ? (_local_SP_JSX.jsx("img", { src: coverUrl, alt: title, onError: () => setImageFailed(true), decoding: "async" })) : (_local_SP_JSX.jsx("div", { className: "fdc-poster-fallback", children: primaryTitle.slice(0, 2) })), props.installed ? (_local_SP_JSX.jsx("div", { className: "fdc-badge fdc-installed fdc-detail-installed", children: "已安装" })) : null] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-info", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-eyebrow", children: "freedeckCY 游戏库" }), _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-title", children: primaryTitle }), secondaryTitle ? (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-subtitle", children: secondaryTitle })) : null, _local_SP_JSX.jsxs("div", { className: "fdc-detail-tags", children: [_local_SP_JSX.jsx("span", { children: String(props.item.platform || "pc").toUpperCase() }), _local_SP_JSX.jsx("span", { children: props.item.size_text || "大小未知" }), categoryTags.map((tag) => (_local_SP_JSX.jsx("span", { children: tag }, tag)))] }), _local_SP_JSX.jsx("div", { className: "fdc-detail-description", children: "下载完成后会自动解压并写入 Steam 快捷方式。双网盘资源可以选择更合适的下载源。" })] })] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-section", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-section-title", children: "下载源" }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-source-row", "flow-children": "row", children: [providerOptions.map((option) => (_local_SP_JSX.jsxs(DFL.DialogButton, { className: "fdc-source" + (String(activeProvider?.game_id || "") === String(option.game_id || "") ? " fdc-source-active" : ""), onClick: () => setSelectedProviderId(option.game_id), style: { width: "auto", flex: "1 1 180px", minWidth: "160px", padding: "12px 14px", textAlign: "left" }, children: [_local_SP_JSX.jsx("div", { className: "fdc-source-name", children: option.provider_label || "网盘" }), _local_SP_JSX.jsx("div", { className: "fdc-source-meta", children: option.size_text || props.item.size_text || "大小未知" }), _local_SP_JSX.jsx("div", { className: "fdc-source-check", children: String(activeProvider?.game_id || "") === String(option.game_id || "") ? "已选择" : "选择此源" })] }, option.game_id)))] })] })] }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-detail-actions", "flow-children": "row", children: [_local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-install-button", onClick: () => props.onInstall(activeProvider), disabled: props.busy || props.installed, children: props.installed ? "已安装" : props.busy ? "处理中..." : providerOptions.length > 1 ? `安装（${activeProvider?.provider_label || "网盘"}）` : "安装" }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-secondary-button", onClick: props.onClose, children: "退出" })] })] }));
+    return (_local_SP_JSX.jsxs(DFL.Focusable, { ref: detailRootRef, "data-fdc-i18n": "1", noFocusRing: true, onCancel: props.onClose, onButtonDown: handleDetailButton, onGamepadDirection: handleDetailDirection, onCancelActionDescription: "返回", onOKActionDescription: "选择", className: "fdc-detail", "flow-children": "column", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-backdrop", style: coverUrl ? { backgroundImage: `url("${coverUrl.replace(/"/g, "%22")}")` } : {} }), _local_SP_JSX.jsxs("div", { ref: detailScrollRef, className: "fdc-detail-scroll", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-top", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-poster", children: [coverUrl ? (_local_SP_JSX.jsx("img", { src: coverUrl, alt: title, onError: () => setImageFailed(true), decoding: "async" })) : (_local_SP_JSX.jsx("div", { className: "fdc-poster-fallback", children: primaryTitle.slice(0, 2) })), props.installed ? (_local_SP_JSX.jsx("div", { className: "fdc-badge fdc-installed fdc-detail-installed", children: "已安装" })) : null] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-info", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-eyebrow", children: "freedeckCY 游戏库" }), _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-title", children: primaryTitle }), secondaryTitle ? (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-subtitle", children: secondaryTitle })) : null, _local_SP_JSX.jsxs("div", { className: "fdc-detail-tags", children: [_local_SP_JSX.jsx("span", { children: String(props.item.platform || "pc").toUpperCase() }), _local_SP_JSX.jsx("span", { children: props.item.size_text || "大小未知" }), categoryTags.map((tag) => (_local_SP_JSX.jsx("span", { children: tag }, tag)))] }), _local_SP_JSX.jsx("div", { className: "fdc-detail-description", children: "下载完成后会自动解压并写入 Steam 快捷方式。双网盘资源可以选择更合适的下载源。" })] })] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-section", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-section-title", children: "下载源" }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-source-row", "flow-children": "row", children: [providerOptions.map((option) => (_local_SP_JSX.jsxs(DFL.DialogButton, { className: "fdc-source" + (String(activeProvider?.game_id || "") === String(option.game_id || "") ? " fdc-source-active" : ""), onClick: () => setSelectedProviderId(option.game_id), style: { width: "auto", flex: "1 1 180px", minWidth: "160px", padding: "12px 14px", textAlign: "left" }, children: [_local_SP_JSX.jsx("div", { className: "fdc-source-name", children: option.provider_label || "网盘" }), _local_SP_JSX.jsx("div", { className: "fdc-source-meta", children: option.size_text || props.item.size_text || "大小未知" }), _local_SP_JSX.jsx("div", { className: "fdc-source-check", children: String(activeProvider?.game_id || "") === String(option.game_id || "") ? "已选择" : "选择此源" })] }, option.game_id)))] })] }),
+                    _local_SP_JSX.jsx(GameCommunitySection, { gameId: props.item.game_id })] }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-detail-actions", "flow-children": "row", children: [_local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-install-button", onClick: () => props.onInstall(activeProvider), disabled: props.busy || props.installed, children: props.installed ? "已安装" : props.busy ? "处理中..." : providerOptions.length > 1 ? `安装（${activeProvider?.provider_label || "网盘"}）` : "安装" }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-secondary-button", onClick: props.onClose, children: "退出" })] })] }));
 }
 const LIBRARY_CSS = `
 .fdc-root { scroll-padding-top: 84px; scroll-padding-bottom: 150px; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; --fdc-bg: #0b0f14; --fdc-panel: rgba(18,26,35,0.84); --fdc-line: rgba(255,255,255,0.10); --fdc-text: #f2f6fb; --fdc-muted: #9eacbb; --fdc-accent: #65d6c0; --fdc-blue: #72b8ff; background: radial-gradient(1100px 520px at 50% -20%, #162a33 0%, var(--fdc-bg) 55%); color: var(--fdc-text); }
@@ -4314,6 +4458,21 @@ const LIBRARY_CSS = `
 .fdc-source-meta { font-size: 11px; color: #9eacbb; margin-top: 3px; }
 .fdc-source-check { font-size: 10px; color: #9eacbb; margin-top: 6px; }
 .fdc-source-active .fdc-source-check { color: var(--fdc-accent); }
+.fdc-community { padding-top: 2px; }
+.fdc-community-note { margin: -2px 0 8px; font-size: 10px; line-height: 1.45; color: var(--fdc-muted); }
+.fdc-community-reactions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fdc-community-reactions button { width: auto !important; min-width: 0 !important; padding: 7px 12px !important; border-radius: 999px !important; border: 1px solid rgba(255,255,255,0.14) !important; background: rgba(255,255,255,0.05) !important; color: #eaf2fa !important; font-size: 12px; }
+.fdc-community-react-active { border-color: rgba(101,214,192,0.72) !important; background: rgba(101,214,192,0.16) !important; color: #eafff8 !important; }
+.fdc-community-count { font-size: 11px; color: var(--fdc-muted); }
+.fdc-community-compose { display: flex; align-items: stretch; gap: 8px; margin-top: 10px; }
+.fdc-community-input { flex: 1 1 260px; min-width: 0; }
+.fdc-community-input > * { width: 100%; }
+.fdc-community-submit { width: auto !important; min-width: 86px !important; min-height: 36px; border-radius: 8px !important; }
+.fdc-community-empty { padding: 10px 2px; font-size: 11px; color: var(--fdc-muted); }
+.fdc-community-comment { display: flex; flex-direction: column; gap: 3px; margin-top: 9px; padding: 9px 11px; border: 1px solid rgba(255,255,255,0.09); border-radius: 9px; background: rgba(255,255,255,0.035); }
+.fdc-community-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 10px; color: var(--fdc-muted); }
+.fdc-community-text { font-size: 12px; line-height: 1.5; color: #e6eef7; word-break: break-word; white-space: pre-wrap; }
+.fdc-community-delete { align-self: flex-end; width: auto !important; min-width: 0 !important; padding: 3px 8px !important; font-size: 10px !important; opacity: .75; }
 .fdc-detail-actions { position: relative; z-index: 5; flex: 0 0 auto; display: flex; gap: 10px; margin: 0; padding: 10px 20px 14px; border-top: 1px solid rgba(255,255,255,0.10); background: #0c1218; }
 .fdc-install-button { flex: 1; min-height: 44px; border-radius: 10px; border: 1px solid rgba(120,255,190,0.42); background: rgba(67,181,129,0.28); color: #eafff3; font-weight: 800; }
 .fdc-secondary-button { width: auto; min-width: 90px; min-height: 44px; border-radius: 10px; }
