@@ -421,6 +421,46 @@ const EN_MISSING = {
     "批量安装失败": "Batch install failed",
     "最多选择 20 个游戏": "You can select up to 20 games",
     "安装中...": "Installing...",
+    "启动配置": "Launch Configuration",
+    "启动参数": "Launch Arguments",
+    "Proton 工具": "Proton Tool",
+    "模拟器参数": "Emulator Arguments",
+    "环境变量": "Environment Variables",
+    "环境变量格式错误：${line}": "Invalid environment variable format: ${line}",
+    "环境变量格式错误：": "Invalid environment variable format: ",
+    "环境变量格式错误": "Invalid environment variable format",
+    "保存配置": "Save Configuration",
+    "启动配置已保存": "Launch configuration saved",
+    "需要重启 Steam 生效": "Restart Steam for changes to take effect",
+    "恢复默认配置": "Reset to Defaults",
+    "恢复默认配置？": "Reset to defaults?",
+    "恢复默认配置超时": "Resetting configuration timed out",
+    "恢复默认配置失败": "Failed to reset configuration",
+    "已恢复默认配置": "Default configuration restored",
+    "配置已重置": "Configuration reset",
+    "已应用": "Applied",
+    "安装后自动生效": "Takes effect automatically after installation",
+    "配置加载失败": "Failed to load configuration",
+    "配置加载失败：${error}": "Failed to load configuration: ${error}",
+    "配置加载失败：": "Failed to load configuration: ",
+    "备注": "Notes",
+    "读取启动配置中...": "Loading launch configuration...",
+    "读取启动配置失败": "Failed to load launch configuration",
+    "读取启动配置超时": "Loading launch configuration timed out",
+    "保存启动配置超时": "Saving launch configuration timed out",
+    "保存启动配置失败": "Failed to save launch configuration",
+    "尚未保存启动配置": "No launch configuration saved yet",
+    "例如 -windowed -novid": "-windowed -novid (example)",
+    "例如 -fullscreen": "-fullscreen (example)",
+    "KEY=VALUE，每行一个": "KEY=VALUE, one per line",
+    "为本游戏单独设置启动参数、Proton 工具与模拟器参数；保存后按安装状态应用。": "Configure launch arguments, Proton tool, and emulator arguments for this game; settings apply based on install status.",
+    "PC 启动参数，追加在启动命令之后": "PC launch arguments, appended to the launch command",
+    "auto 为自动检测；none 表示不写 Proton 映射": "auto detects automatically; none skips writing the Proton mapping",
+    "模拟器额外参数，追加在启动命令中": "Extra emulator arguments appended to the launch command",
+    "每行一个 KEY=VALUE；仅对模拟器游戏生效": "One KEY=VALUE per line; applies to emulator games only",
+    "可选，仅保存在本机": "Optional, stored on this device only",
+    "将清除本游戏的启动参数、Proton 工具、模拟器参数、环境变量与备注，是否继续？": "This will clear this game's launch arguments, Proton tool, emulator arguments, environment variables, and notes. Continue?",
+    "3DS CIA 游戏没有独立启动脚本，暂不支持应用启动参数": "3DS CIA games have no standalone launch script, so launch arguments cannot be applied yet",
 };
 
 // @ts-nocheck
@@ -1115,6 +1155,9 @@ const listTianyiMyGames = callable("list_tianyi_my_games");
 const setTianyiGameFavorite = callable("set_tianyi_game_favorite");
 const setTianyiGameHidden = callable("set_tianyi_game_hidden");
 const batchInstallTianyiGames = callable("batch_install_tianyi_games");
+const getTianyiGameProfile = callable("get_tianyi_game_profile");
+const updateTianyiGameProfile = callable("update_tianyi_game_profile");
+const resetTianyiGameProfile = callable("reset_tianyi_game_profile");
 const PANEL_REQUEST_TIMEOUT_MS = 6000;
 const PANEL_POLL_MODE_ACTIVE = "active";
 const PANEL_POLL_MODE_IDLE = "idle";
@@ -4557,6 +4600,202 @@ function GameCommunitySection({ gameId }) {
                 ] }, comment.id)))),
         ] }));
 }
+function gameProfileEnvToText(env) {
+    if (env === undefined || env === null)
+        return "";
+    if (typeof env === "string")
+        return env;
+    if (typeof env !== "object")
+        return "";
+    const lines = [];
+    for (const key of Object.keys(env)) {
+        const name = String(key || "").trim();
+        if (!name)
+            continue;
+        const value = env[key];
+        lines.push(`${name}=${value === undefined || value === null ? "" : String(value)}`);
+    }
+    return lines.join("\n");
+}
+function gameProfileParseEnvText(text) {
+    const env = {};
+    const lines = String(text === undefined || text === null ? "" : text).split(/\r?\n/);
+    for (const rawLine of lines) {
+        const line = String(rawLine || "").trim();
+        if (!line)
+            continue;
+        const index = line.indexOf("=");
+        if (index <= 0)
+            return { ok: false, line: line, env: {} };
+        const key = line.slice(0, index).trim();
+        const value = line.slice(index + 1).trim();
+        if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key))
+            return { ok: false, line: line, env: {} };
+        env[key] = value;
+    }
+    return { ok: true, line: "", env: env };
+}
+function GameLaunchProfileSection({ item, installed }) {
+    const gameId = String(item?.game_id || "").trim();
+    const itemPlatform = String(item?.platform || "pc").trim().toLowerCase() || "pc";
+    const [loading, setLoading] = SP_REACT.useState(true);
+    const [saving, setSaving] = SP_REACT.useState(false);
+    const [resetting, setResetting] = SP_REACT.useState(false);
+    const [error, setError] = SP_REACT.useState("");
+    const [profile, setProfile] = SP_REACT.useState(null);
+    const [launchArgs, setLaunchArgs] = SP_REACT.useState("");
+    const [protonTool, setProtonTool] = SP_REACT.useState("auto");
+    const [emulatorArgs, setEmulatorArgs] = SP_REACT.useState("");
+    const [envText, setEnvText] = SP_REACT.useState("");
+    const [notes, setNotes] = SP_REACT.useState("");
+    const applyProfileData = SP_REACT.useCallback((data) => {
+        if (!data)
+            return;
+        setProfile(data);
+        setLaunchArgs(String(data.launch_args || ""));
+        setProtonTool(String(data.proton_tool || "auto"));
+        setEmulatorArgs(String(data.emulator_args || ""));
+        setEnvText(gameProfileEnvToText(data.env));
+        setNotes(String(data.notes || ""));
+        setError("");
+    }, []);
+    const load = SP_REACT.useCallback(async () => {
+        if (!gameId) {
+            setLoading(false);
+            setError("读取启动配置失败");
+            return;
+        }
+        setLoading(true);
+        setError("");
+        try {
+            const result = await withTimeout(getTianyiGameProfile({ game_id: gameId }), 15000, "读取启动配置超时");
+            if (result.status !== "success" || !result.data)
+                throw new Error(result.message || "读取启动配置失败");
+            applyProfileData(result.data);
+        }
+        catch (err) {
+            setError(String(errorText(err) || "读取启动配置失败"));
+            toastError(err);
+        }
+        finally {
+            setLoading(false);
+        }
+    }, [applyProfileData, gameId]);
+    SP_REACT.useEffect(() => {
+        void load();
+    }, [load]);
+    const dataPlatform = String(profile?.platform || itemPlatform).trim().toLowerCase() || "pc";
+    const dataEmulator = String(profile?.emulator || "").trim();
+    const isPc = dataPlatform === "pc";
+    const is3ds = dataPlatform === "3ds";
+    const itemCiaHint = /\.cia$/i.test(String(item?.openpath || "").trim()) || /\.cia$/i.test(String(item?.executable_name || "").trim());
+    const is3dsCia = is3ds && (itemCiaHint || Boolean(profile && !dataEmulator));
+    const showEmulatorArgs = !isPc && !is3dsCia;
+    const showEnvField = !isPc;
+    const busy = loading || saving || resetting;
+    const isInstalled = profile ? Boolean(profile.installed) : Boolean(installed);
+    const applied = Boolean(profile?.applied);
+    const onSave = SP_REACT.useCallback(async () => {
+        if (busy || !gameId)
+            return;
+        const parsedEnv = gameProfileParseEnvText(envText);
+        if (showEnvField && !parsedEnv.ok) {
+            toaster.toast({ title: "freedeckCY", body: `环境变量格式错误：${parsedEnv.line}` });
+            return;
+        }
+        // 环境变量行仅对模拟器展示；PC 保存时保留已读取的 dict，避免误清空。
+        const envPayload = parsedEnv.ok
+            ? parsedEnv.env
+            : (profile && profile.env && typeof profile.env === "object" ? profile.env : {});
+        setSaving(true);
+        try {
+            const payload = {
+                game_id: gameId,
+                launch_args: String(launchArgs || "").trim(),
+                emulator_args: String(emulatorArgs || "").trim(),
+                env: envPayload,
+                proton_tool: String(protonTool || "").trim() || "auto",
+                notes: String(notes === undefined || notes === null ? "" : notes),
+            };
+            const result = await withTimeout(updateTianyiGameProfile(payload), 15000, "保存启动配置超时");
+            if (result.status !== "success" || !result.data)
+                throw new Error(result.message || "保存启动配置失败");
+            applyProfileData(result.data);
+            toaster.toast({ title: "freedeckCY", body: "启动配置已保存" });
+            if (result.data.requires_steam_restart)
+                toaster.toast({ title: "freedeckCY", body: "需要重启 Steam 生效" });
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setSaving(false);
+        }
+    }, [applyProfileData, busy, emulatorArgs, envText, gameId, launchArgs, notes, profile, protonTool, showEnvField]);
+    const doReset = SP_REACT.useCallback(async () => {
+        if (!gameId)
+            return;
+        setResetting(true);
+        try {
+            const result = await withTimeout(resetTianyiGameProfile({ game_id: gameId }), 15000, "恢复默认配置超时");
+            if (result.status !== "success" || !result.data)
+                throw new Error(result.message || "恢复默认配置失败");
+            applyProfileData(result.data);
+            toaster.toast({ title: "freedeckCY", body: "已恢复默认配置" });
+            if (result.data.requires_steam_restart)
+                toaster.toast({ title: "freedeckCY", body: "需要重启 Steam 生效" });
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setResetting(false);
+        }
+    }, [applyProfileData, gameId]);
+    const onReset = SP_REACT.useCallback(() => {
+        if (busy || !gameId)
+            return;
+        DFL.showModal(_local_SP_JSX.jsx(DFL.ConfirmModal, {
+            strTitle: "恢复默认配置？",
+            strDescription: "将清除本游戏的启动参数、Proton 工具、模拟器参数、环境变量与备注，是否继续？",
+            strOKButtonText: "恢复默认配置",
+            strCancelButtonText: "取消",
+            onOK: () => {
+                void doReset();
+            },
+            onCancel: () => { },
+        }));
+    }, [busy, doReset, gameId]);
+    let statusText = "";
+    let statusColor = "#b9c0cc";
+    if (error) {
+        statusText = `配置加载失败：${error}`;
+        statusColor = "#ffb4a8";
+    }
+    else if (loading) {
+        statusText = "读取启动配置中...";
+        statusColor = "#b9c0cc";
+    }
+    else if (profile) {
+        if (!isInstalled) {
+            statusText = "安装后自动生效";
+            statusColor = "#ffd479";
+        }
+        else if (applied) {
+            statusText = "已应用";
+            statusColor = "#9fe6a8";
+        }
+        else {
+            statusText = String(profile.message || "");
+            statusColor = "#ffd479";
+        }
+        if (profile.requires_steam_restart) {
+            statusText = statusText ? `${statusText} · 需要重启 Steam 生效` : "需要重启 Steam 生效";
+        }
+    }
+    const controlsDisabled = loading || saving || resetting || !gameId || (Boolean(error) && !profile);
+    return (_local_SP_JSX.jsx("div", { className: "fdc-detail-section fdc-launch-profile", children: _local_SP_JSX.jsxs(DFL.PanelSection, { title: "启动配置", children: [_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "为本游戏单独设置启动参数、Proton 工具与模拟器参数；保存后按安装状态应用。" }) }), loading ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.8 }, children: "读取启动配置中..." }) })) : null, isPc ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "启动参数", description: "PC 启动参数，追加在启动命令之后", placeholder: "例如 -windowed -novid", value: launchArgs, disabled: busy, onChange: (event) => setLaunchArgs(getTextFieldValue(event)) }) })) : null, isPc ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "Proton 工具", description: "auto 为自动检测；none 表示不写 Proton 映射", placeholder: "auto / experimental / GE-Proton9-xx / none", value: protonTool, disabled: busy, onChange: (event) => setProtonTool(getTextFieldValue(event)) }) })) : null, showEmulatorArgs ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "模拟器参数", description: "模拟器额外参数，追加在启动命令中", placeholder: "例如 -fullscreen", value: emulatorArgs, disabled: busy, onChange: (event) => setEmulatorArgs(getTextFieldValue(event)) }) })) : null, showEnvField ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "环境变量", description: "每行一个 KEY=VALUE；仅对模拟器游戏生效", placeholder: "KEY=VALUE，每行一个", value: envText, disabled: busy, onChange: (event) => setEnvText(getTextFieldValue(event)) }) })) : null, _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "备注", description: "可选，仅保存在本机", placeholder: "可选，仅保存在本机", value: notes, disabled: busy, onChange: (event) => setNotes(getTextFieldValue(event)) }) }), _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center" }, children: [_local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onSave(), disabled: controlsDisabled, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: saving ? "保存中..." : "保存配置" }), _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onReset, disabled: controlsDisabled, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: resetting ? "恢复中..." : "恢复默认配置" }), error ? (_local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void load(), disabled: busy, style: { width: "auto", minWidth: "90px", flex: "0 0 auto" }, children: "重试" })) : null] }) }), statusText ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: statusColor, wordBreak: "break-word" }, children: statusText }) })) : null] }) }));
+}
 function GameDetailModal(props) {
     const [imageFailed, setImageFailed] = SP_REACT.useState(false);
     const [selectedProviderId, setSelectedProviderId] = SP_REACT.useState("");
@@ -4641,7 +4880,7 @@ function GameDetailModal(props) {
             }];
     const activeProvider = providerOptions.find((option) => String(option.game_id || "") === String(selectedProviderId || "")) || providerOptions[0];
     return (_local_SP_JSX.jsxs(DFL.Focusable, { ref: detailRootRef, "data-fdc-i18n": "1", noFocusRing: true, onCancel: props.onClose, onButtonDown: handleDetailButton, onGamepadDirection: handleDetailDirection, onCancelActionDescription: "返回", onOKActionDescription: "选择", className: "fdc-detail", "flow-children": "column", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-backdrop", style: coverUrl ? { backgroundImage: `url("${coverUrl.replace(/"/g, "%22")}")` } : {} }), _local_SP_JSX.jsxs("div", { ref: detailScrollRef, className: "fdc-detail-scroll", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-top", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-poster", children: [coverUrl ? (_local_SP_JSX.jsx("img", { src: coverUrl, alt: title, onError: () => setImageFailed(true), decoding: "async" })) : (_local_SP_JSX.jsx("div", { className: "fdc-poster-fallback", children: primaryTitle.slice(0, 2) })), props.installed ? (_local_SP_JSX.jsx("div", { className: "fdc-badge fdc-installed fdc-detail-installed", children: "已安装" })) : null] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-info", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-eyebrow", children: "freedeckCY 游戏库" }), _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-title", children: primaryTitle }), secondaryTitle ? (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-subtitle", children: secondaryTitle })) : null, _local_SP_JSX.jsxs("div", { className: "fdc-detail-tags", children: [_local_SP_JSX.jsx("span", { children: String(props.item.platform || "pc").toUpperCase() }), _local_SP_JSX.jsx("span", { children: props.item.size_text || "大小未知" }), categoryTags.map((tag) => (_local_SP_JSX.jsx("span", { children: tag }, tag)))] }), _local_SP_JSX.jsx("div", { className: "fdc-detail-description", children: "下载完成后会自动解压并写入 Steam 快捷方式。双网盘资源可以选择更合适的下载源。" })] })] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-section", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-section-title", children: "下载源" }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-source-row", "flow-children": "row", children: [providerOptions.map((option) => (_local_SP_JSX.jsxs(DFL.DialogButton, { className: "fdc-source" + (String(activeProvider?.game_id || "") === String(option.game_id || "") ? " fdc-source-active" : ""), onClick: () => setSelectedProviderId(option.game_id), style: { width: "auto", flex: "1 1 180px", minWidth: "160px", padding: "12px 14px", textAlign: "left" }, children: [_local_SP_JSX.jsx("div", { className: "fdc-source-name", children: option.provider_label || "网盘" }), _local_SP_JSX.jsx("div", { className: "fdc-source-meta", children: option.size_text || props.item.size_text || "大小未知" }), _local_SP_JSX.jsx("div", { className: "fdc-source-check", children: String(activeProvider?.game_id || "") === String(option.game_id || "") ? "已选择" : "选择此源" })] }, option.game_id)))] })] }),
-                    _local_SP_JSX.jsx(GameCommunitySection, { gameId: props.item.game_id })] }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-detail-actions", "flow-children": "row", children: [_local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-install-button", onClick: () => props.onInstall(activeProvider), disabled: props.busy || props.installed, children: props.installed ? "已安装" : props.busy ? "处理中..." : providerOptions.length > 1 ? `安装（${activeProvider?.provider_label || "网盘"}）` : "安装" }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("favorite"), disabled: Boolean(prefBusy), children: favorite ? "已收藏" : "收藏" }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("hidden"), disabled: Boolean(prefBusy), children: hidden ? "取消隐藏" : "隐藏" }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-secondary-button", onClick: props.onClose, children: "退出" })] })] }));
+                    _local_SP_JSX.jsx(GameCommunitySection, { gameId: props.item.game_id }), _local_SP_JSX.jsx(GameLaunchProfileSection, { item: props.item, installed: Boolean(props.installed) })] }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-detail-actions", "flow-children": "row", children: [_local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-install-button", onClick: () => props.onInstall(activeProvider), disabled: props.busy || props.installed, children: props.installed ? "已安装" : props.busy ? "处理中..." : providerOptions.length > 1 ? `安装（${activeProvider?.provider_label || "网盘"}）` : "安装" }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("favorite"), disabled: Boolean(prefBusy), children: favorite ? "已收藏" : "收藏" }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("hidden"), disabled: Boolean(prefBusy), children: hidden ? "取消隐藏" : "隐藏" }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-secondary-button", onClick: props.onClose, children: "退出" })] })] }));
 }
 const LIBRARY_CSS = `
 .fdc-root { scroll-padding-top: 84px; scroll-padding-bottom: 150px; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; --fdc-bg: #0b0f14; --fdc-panel: rgba(18,26,35,0.84); --fdc-line: rgba(255,255,255,0.10); --fdc-text: #f2f6fb; --fdc-muted: #9eacbb; --fdc-accent: #65d6c0; --fdc-blue: #72b8ff; background: radial-gradient(1100px 520px at 50% -20%, #162a33 0%, var(--fdc-bg) 55%); color: var(--fdc-text); }

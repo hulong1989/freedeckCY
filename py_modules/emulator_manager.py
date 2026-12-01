@@ -1051,13 +1051,39 @@ def find_rom_file(
     return str(sorted(roms, key=sort_key)[0])
 
 
+_WRAPPER_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+
+
+def _wrapper_env_extra(env: Optional[Dict[str, str]]) -> str:
+    """生成启动脚本里的自定义环境变量行；非法 key 静默跳过。"""
+    if not env:
+        return ""
+    lines: List[str] = []
+    for raw_key, raw_value in env.items():
+        key = str(raw_key or "").strip()
+        if not key or not _WRAPPER_ENV_KEY_RE.match(key):
+            continue
+        value = "" if raw_value is None else str(raw_value).replace("\x00", "")
+        lines.append(f"export {key}={shlex.quote(value)}\n")
+    return "".join(lines)
+
+
 def create_launch_wrapper(
     *,
     command: Sequence[str],
     rom_path: str,
     wrapper_path: str,
     platform_name: str = "gba",
+    extra_args: Any = (),
+    env: Optional[Dict[str, str]] = None,
 ) -> str:
+    """生成模拟器启动脚本。
+
+    - ``extra_args``：用户配置的额外启动参数，接受字符串（按 shell 规则切分）
+      或字符串序列，追加在模拟器默认参数之后；
+    - ``env``：用户配置的环境变量，以 ``export KEY=value`` 写在 exec 之前，
+      晚于平台默认 env，因此同名变量可被用户覆盖。
+    """
     spec = get_spec(platform_name)
     argv = [str(part) for part in command if str(part)]
     if not argv:
@@ -1074,10 +1100,19 @@ def create_launch_wrapper(
     if not used_rom:
         args.append(str(rom_path))
 
+    if isinstance(extra_args, str):
+        extra_tokens: List[str] = shlex.split(extra_args)
+    elif isinstance(extra_args, (list, tuple)):
+        extra_tokens = [str(item) for item in extra_args if str(item)]
+    else:
+        extra_tokens = []
+    args.extend(extra_tokens)
+
     env_lines = ""
     if platform_name == "3ds":
         # SteamOS/Game Mode 下强制 XWayland，避开 Azahar Wayland 后端的兼容问题。
         env_lines = "export QT_QPA_PLATFORM=xcb\nexport SDL_VIDEODRIVER=x11\n"
+    env_lines += _wrapper_env_extra(env)
     # portable.ini / qt.ini 写在可执行文件所在目录；部分模拟器按 cwd 探测 portable 模式。
     cwd_line = ""
     command_dir = os.path.dirname(os.path.realpath(os.path.expanduser(argv[0])))

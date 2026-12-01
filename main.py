@@ -608,6 +608,57 @@ class Plugin:
         except Exception as exc:
             return {"status": "error", "message": str(exc), "data": {}}
 
+    async def get_tianyi_game_profile(self, payload=None, game_id: str = "") -> dict:
+        """读取单个游戏的启动配置（PC 启动参数 / 模拟器参数 / 环境变量 / Proton）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+            data = await self._get_tianyi_service().get_game_profile(game_id)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def update_tianyi_game_profile(
+        self,
+        payload=None,
+        game_id: str = "",
+        launch_args=None,
+        emulator_args=None,
+        env=None,
+        proton_tool=None,
+        notes=None,
+    ) -> dict:
+        """保存启动配置；已安装游戏立即应用，未安装则安装后自动生效。"""
+        try:
+            fields = {
+                "launch_args": launch_args,
+                "emulator_args": emulator_args,
+                "env": env,
+                "proton_tool": proton_tool,
+                "notes": notes,
+            }
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                for key in list(fields):
+                    if key in payload:
+                        fields[key] = payload[key]
+            # None = 本次不修改该字段；清空请传空字符串 / 空 dict。
+            kwargs = {key: value for key, value in fields.items() if value is not None}
+            data = await self._get_tianyi_service().update_game_profile(game_id, **kwargs)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def reset_tianyi_game_profile(self, payload=None, game_id: str = "") -> dict:
+        """删除启动配置；已安装游戏恢复默认启动参数。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+            data = await self._get_tianyi_service().reset_game_profile(game_id)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
     async def get_tianyi_storage_options(self) -> dict:
         """下载/安装目录可选的存储位置（内置 + SD 卡）。"""
         try:

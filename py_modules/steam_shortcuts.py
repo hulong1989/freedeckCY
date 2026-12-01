@@ -377,6 +377,20 @@ def _save_shortcuts_vdf(path: str, payload: Dict[str, Any]) -> None:
 FREEDECKCY_LAUNCH_PREFIX = "freedeckcy:tianyi:"
 
 
+def _launch_options_token(launch_options: Any) -> str:
+    """从 LaunchOptions 提取纯 token。
+
+    Steam 的 LaunchOptions 允许在可执行文件后被追加参数，形如
+    ``freedeckcy:tianyi:<token> --foo=bar``；匹配时只认第一段 token，
+    兼容旧版只写 token 的条目。
+    """
+    text = str(launch_options or "").strip()
+    if text.startswith(FREEDECKCY_LAUNCH_PREFIX):
+        text = text[len(FREEDECKCY_LAUNCH_PREFIX) :]
+    parts = text.split()
+    return parts[0] if parts else ""
+
+
 def _backup_file(path: str, *, keep: int = 12) -> str:
     """写入 Steam 配置前留一份带时间戳的备份，并只保留最近 N 份。"""
     if not os.path.isfile(path):
@@ -411,14 +425,15 @@ def _backup_file(path: str, *, keep: int = 12) -> str:
 
 
 def _shortcut_tokens(entry: Dict[str, Any]) -> List[str]:
-    """读取一个快捷方式条目的 freedeckCY token（兼容旧版只写 LaunchOptions）。"""
+    """读取一个快捷方式条目的 freedeckCY token（兼容 LaunchOptions 带参数）。"""
     tokens: List[str] = []
     devkit = str(entry.get("DevkitGameID", "") or "").strip()
     if devkit:
         tokens.append(devkit[len(FREEDECKCY_LAUNCH_PREFIX) :] if devkit.startswith(FREEDECKCY_LAUNCH_PREFIX) else devkit)
-    launch = str(entry.get("LaunchOptions", "") or "").strip()
-    if launch.startswith(FREEDECKCY_LAUNCH_PREFIX):
-        tokens.append(launch[len(FREEDECKCY_LAUNCH_PREFIX) :])
+    # 只取第一段：LaunchOptions 可能带启动参数（freedeckcy:tianyi:<token> --args）。
+    token = _launch_options_token(entry.get("LaunchOptions", ""))
+    if token and token not in tokens:
+        tokens.append(token)
     return [token for token in tokens if token]
 
 
@@ -458,8 +473,12 @@ def _upsert_shortcut_sync(
         shortcuts = {}
         payload["shortcuts"] = shortcuts
 
+    # LaunchOptions 允许带启动参数（freedeckcy:tianyi:<token> --args），
+    # token 永远取第一段；DevkitGameID 只存纯 token，保证卸载/去重/匹配稳定。
     launch_key = str(launch_options or "").strip() or f"{FREEDECKCY_LAUNCH_PREFIX}{game_id}"
-    token = launch_key[len(FREEDECKCY_LAUNCH_PREFIX) :] if launch_key.startswith(FREEDECKCY_LAUNCH_PREFIX) else launch_key
+    token = _launch_options_token(launch_key)
+    if not token:
+        token = _derive_tianyi_launch_token(game_id)
     target_idx: Optional[str] = None
     target_entry: Optional[Dict[str, Any]] = None
     for idx, item in shortcuts.items():
@@ -697,6 +716,7 @@ def _remove_tianyi_shortcut_sync(*, game_id: str) -> Dict[str, Any]:
         return {"ok": False, "message": "vdf 模块不可用，无法写入 Steam shortcuts.vdf", "removed": False}
 
     launch_options = f"freedeckcy:tianyi:{_derive_tianyi_launch_token(game_id)}"
+    launch_token = _derive_tianyi_launch_token(game_id)
 
     steam_root = _find_steam_root()
     if not steam_root:
@@ -718,7 +738,8 @@ def _remove_tianyi_shortcut_sync(*, game_id: str) -> Dict[str, Any]:
     for idx, item in shortcuts.items():
         if not isinstance(item, dict):
             continue
-        if str(item.get("LaunchOptions", "") or "").strip() == launch_options:
+        # 按 token 匹配：用户可能通过启动配置给 LaunchOptions 追加了参数。
+        if launch_token in _shortcut_tokens(item):
             remove_keys.append(str(idx))
             removed_items.append(dict(item))
 
@@ -991,7 +1012,7 @@ def list_tianyi_shortcuts_sync() -> Dict[str, Any]:
         if not launch_options.startswith(prefix):
             continue
 
-        token = str(launch_options[len(prefix) :]).strip()
+        token = _launch_options_token(launch_options)
         if not token:
             continue
 
@@ -1024,6 +1045,7 @@ def list_tianyi_shortcuts_sync() -> Dict[str, Any]:
 def resolve_tianyi_shortcut_sync(*, game_id: str) -> Dict[str, Any]:
     """Resolve freedeckCY shortcut metadata by game_id."""
     launch_options = f"freedeckcy:tianyi:{_derive_tianyi_launch_token(game_id)}"
+    launch_token = _derive_tianyi_launch_token(game_id)
 
     steam_root = _find_steam_root()
     if not steam_root:
@@ -1043,7 +1065,8 @@ def resolve_tianyi_shortcut_sync(*, game_id: str) -> Dict[str, Any]:
     for _, item in shortcuts.items():
         if not isinstance(item, dict):
             continue
-        if str(item.get("LaunchOptions", "") or "").strip() == launch_options:
+        # LaunchOptions 可能带参数，按 token 匹配即可。
+        if launch_token in _shortcut_tokens(item):
             target = item
             break
 
@@ -1073,6 +1096,156 @@ def resolve_tianyi_shortcut_sync(*, game_id: str) -> Dict[str, Any]:
         "compat_user_dir": str(compat.get("compat_user_dir", "") or ""),
         "compat_candidates": list(compat.get("compat_candidates") or []),
     }
+
+
+def _update_tianyi_shortcut_launch_sync(
+    *,
+    game_id: str,
+    launch_options: str,
+    proton_tool: str = "auto",
+) -> Dict[str, Any]:
+    """只更新已存在快捷方式的 LaunchOptions / DevkitGameID 与 per-game Proton 映射。
+
+    不重写 AppName / exe / 封面 / tags 等其它字段；找不到快捷方式时返回 ok=False，
+    由调用方决定是否提示用户。
+    """
+    if vdf is None:
+        return {"ok": False, "message": "vdf 模块不可用，无法写入 Steam shortcuts.vdf"}
+
+    target_game_id = str(game_id or "").strip()
+    if not target_game_id:
+        return {"ok": False, "message": "game_id 不能为空"}
+
+    token = _derive_tianyi_launch_token(target_game_id)
+    desired_launch = str(launch_options or "").strip() or f"{FREEDECKCY_LAUNCH_PREFIX}{token}"
+    if not desired_launch.startswith(FREEDECKCY_LAUNCH_PREFIX):
+        return {
+            "ok": False,
+            "message": "LaunchOptions 必须以 freedeckcy:tianyi: 开头",
+            "token": token,
+            "launch_options": desired_launch,
+        }
+
+    steam_root = _find_steam_root()
+    if not steam_root:
+        return {"ok": False, "message": "未找到 Steam 安装目录", "token": token}
+
+    user_id = _detect_active_user(steam_root)
+    if not user_id:
+        return {"ok": False, "message": "未找到已登录 Steam 用户", "token": token}
+
+    shortcuts_file = _shortcuts_path(steam_root, user_id)
+    payload = _load_shortcuts_vdf(shortcuts_file)
+    shortcuts = payload.get("shortcuts") if isinstance(payload, dict) else {}
+    if not isinstance(shortcuts, dict):
+        shortcuts = {}
+
+    target_idx: Optional[str] = None
+    target_entry: Optional[Dict[str, Any]] = None
+    for idx, item in shortcuts.items():
+        if not isinstance(item, dict):
+            continue
+        if token in _shortcut_tokens(item):
+            target_idx = str(idx)
+            target_entry = item
+            break
+
+    if target_entry is None or target_idx is None:
+        return {
+            "ok": False,
+            "message": "未找到对应 freedeckCY 快捷方式，无法应用启动配置",
+            "token": token,
+            "launch_options": desired_launch,
+            "steam_root": steam_root,
+            "user_id": user_id,
+            "shortcut_path": shortcuts_file,
+        }
+
+    app_id = _safe_int(target_entry.get("appid"), 0)
+    app_id_unsigned = int(app_id) & 0xFFFFFFFF if app_id else 0
+
+    changed = (
+        str(target_entry.get("LaunchOptions", "") or "").strip() != desired_launch
+        or str(target_entry.get("DevkitGameID", "") or "").strip() != token
+    )
+    backup_path = ""
+    if changed:
+        target_entry["LaunchOptions"] = desired_launch
+        target_entry["DevkitGameID"] = token
+        backup_path = _backup_file(shortcuts_file)
+        try:
+            _save_shortcuts_vdf(shortcuts_file, payload)
+        except Exception as exc:
+            return {"ok": False, "message": f"写入 shortcuts.vdf 失败: {exc}", "token": token}
+
+        # 写后 strict 回读：LaunchOptions/DevkitGameID 必须真的落盘。
+        try:
+            reloaded = _load_shortcuts_vdf(shortcuts_file)
+            reloaded_shortcuts = reloaded.get("shortcuts") if isinstance(reloaded, dict) else {}
+            verified = False
+            for item in (reloaded_shortcuts or {}).values():
+                if not isinstance(item, dict) or token not in _shortcut_tokens(item):
+                    continue
+                if str(item.get("LaunchOptions", "") or "").strip() == desired_launch:
+                    verified = True
+                    break
+        except Exception:
+            verified = True
+        if not verified:
+            return {"ok": False, "message": "写入 shortcuts.vdf 后回读校验失败", "token": token}
+
+    requested_tool = str(proton_tool or "").strip() or "auto"
+    resolved_tool = detect_proton_tool(steam_root) if requested_tool.lower() == "auto" else requested_tool
+    if resolved_tool.lower() in {"none", "skip", "disabled"} or requested_tool.lower() in {"none", "skip", "disabled"}:
+        proton: Dict[str, Any] = {"ok": True, "skipped": True, "message": "已按设置跳过 Proton 映射"}
+    elif steam_root and app_id_unsigned > 0:
+        proton = _set_proton_mapping_sync(
+            steam_root=steam_root,
+            app_id=app_id_unsigned,
+            compat_tool=resolved_tool,
+        )
+    else:
+        proton = {"ok": False, "message": "快捷方式 appid 无效，未写 Proton 映射"}
+    proton["requested"] = requested_tool
+    proton["tool"] = resolved_tool
+
+    message = "已更新启动参数"
+    if not bool(proton.get("ok")):
+        message += f"；Proton 映射未生效: {str(proton.get('message', '') or '未知错误')}"
+
+    return {
+        "ok": True,
+        "action": "updated" if changed else "unchanged",
+        "message": message,
+        "steam_root": steam_root,
+        "user_id": user_id,
+        "shortcut_path": shortcuts_file,
+        "backup_path": backup_path,
+        "token": token,
+        "launch_options": desired_launch,
+        "appid": int(app_id),
+        "appid_unsigned": int(app_id_unsigned),
+        "proton": proton,
+    }
+
+
+async def update_tianyi_shortcut_launch(
+    game_id: str,
+    launch_options: str,
+    proton_tool: str = "auto",
+) -> Dict[str, Any]:
+    """应用游戏启动配置到已有 Steam 快捷方式（PC 已安装场景）。
+
+    仅更新 LaunchOptions / DevkitGameID，并按 proton_tool 写 per-game compat mapping。
+    找不到快捷方式时返回 ``{ok: False}``，不会隐式创建新快捷方式。
+    """
+    return await asyncio.to_thread(
+        _update_tianyi_shortcut_launch_sync,
+        game_id=str(game_id or ""),
+        launch_options=str(launch_options or ""),
+        proton_tool=str(proton_tool or ""),
+    )
+
 
 async def add_or_update_tianyi_shortcut(
     *,
