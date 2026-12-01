@@ -3,6 +3,15 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.28.18
+
+### Game detail reviews / likes / dislikes
+
+- Every game detail page gains a "Player Reviews" section: like, dislike, review list and posting reviews (up to 500 characters).
+- Likes/dislikes are a single toggleable reaction: clicking the active one clears it; counts update immediately.
+- Reviews are stored locally in `~/.local/share/freedeckCY/community.json` (directory 0700, file 0600, atomic write); up to 200 reviews per game, and only local reviews can be deleted. There is no shared community backend yet, and the detail page says "stored on this device".
+- 8 new regression tests (reaction switching/counts, add/delete, length/empty validation, persistence permissions, corrupt-file fallback); 607 tests passed.
+
 ## v0.28.17
 
 ### P0: update / cleanup / reinstall loop
