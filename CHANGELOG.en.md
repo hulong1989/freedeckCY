@@ -3,6 +3,17 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.29.0
+
+### Game launch profile center (per-game profile)
+
+- New per-game launch profile: launch arguments, Proton tool, emulator extra arguments, environment variables and notes; stored per `game_id` in `game_profiles.json` (0700/0600, atomic writes, 5000-entry cap).
+- Installed PC games: applies Steam shortcut LaunchOptions (`freedeckcy:tianyi:<token>` + args) and a per-game Proton mapping; prompts for a Steam restart.
+- Installed emulator games: rewrites `launch-freedeckcy.sh` with extra args and environment variables; 3DS CIA titles get an explicit unsupported message.
+- Not-installed games: saved now and applied automatically during install/shortcut recovery.
+- Detail page gains a Launch Profile section with load/save/reset and applied/restart-required status.
+- 39 new tests; 724 plugin tests passed.
+
 ## v0.28.20
 
 ### Community moderation / review enhancements / offline queue

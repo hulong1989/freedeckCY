@@ -2,6 +2,17 @@
 
 本项目从 v0.1.0 起使用独立版本号（fork 自 Freedeck，与上游 0.2–0.3 不连续）。
 
+## v0.29.0
+
+### 游戏启动配置中心（Per-Game Profile）
+
+- 新增游戏启动配置：启动参数、Proton 工具、模拟器额外参数、环境变量、备注；按 `game_id` 持久化到 `game_profiles.json`（0700/0600、原子写、5000 条上限）。
+- 已安装 PC：应用为 Steam 快捷方式 LaunchOptions（`freedeckcy:tianyi:<token>` + 参数）和 per-game Proton 映射；保存后提示重启 Steam 生效。
+- 已安装模拟器：重写 `launch-freedeckcy.sh`，追加参数、注入环境变量；3DS CIA 无法应用时明确提示。
+- 未安装游戏：先保存，安装/扫描补快捷方式时自动应用。
+- 详情页新增「启动配置」区：加载/保存/恢复默认，显示已应用/安装后生效/需要重启 Steam。
+- 新增 39 个测试；插件 724 passed。
+
 ## v0.28.20
 
 ### 社区治理 / 评论增强 / 离线队列
