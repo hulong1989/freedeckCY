@@ -3,6 +3,16 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.28.20
+
+### Community moderation / review enhancements / offline queue
+
+- Web 1.7.0: comment likes and "Hot" sorting, reports, device bans, and an admin community panel (stats/search/delete/ban/resolve reports).
+- Plugin detail page: Latest/Hot sorting, comment likes, report, pending-sync badges, read-only when banned; Settings gains a community nickname.
+- Offline queue: when the server is unreachable, reviews/reactions are stored locally and queued, then replayed automatically; 403 bans never write locally.
+- Review author uses the community nickname; empty shows "Anonymous".
+- 41 new plugin tests + 8 Web moderation tests; 685 plugin tests, 34 Web tests passed.
+
 ## v0.28.19
 
 ### Favorites / recent / hidden + batch install + shared reviews
