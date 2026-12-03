@@ -3,6 +3,16 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.30.0
+
+### Shared game launch profiles (community profiles)
+
+- The Launch Profile section gains Share to Community: only fields the user explicitly selects are uploaded; environment variables are opt-in per key and default off; submissions go to admin review.
+- New Community Profiles list per game (author/platform/updated/downloads/notes/summary) with preview, apply and report.
+- Read-only preview before applying; environment variables are not applied unless selected in the preview; a Steam restart hint is shown after applying on PC.
+- Server (Web 1.10.0) is review-before-publish and rejects dangerous env keys (PATH/LD_*/STEAM_COMPAT_*/XDG_* etc.); the plugin filters again.
+- 38 new tests; 762 plugin tests, 62 Web tests passed.
+
 ## v0.29.0
 
 ### Game launch profile center (per-game profile)
