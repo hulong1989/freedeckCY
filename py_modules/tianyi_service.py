@@ -36,6 +36,7 @@ import config
 import catalog_signature
 import community_client
 import game_profiles
+import profile_share_client
 from archive_bundle import build_bundle_index, looks_like_multi_volume_name
 from aria2_manager import Aria2Error, Aria2Manager
 from baidu_client import (
@@ -8976,6 +8977,320 @@ class TianyiService(UpdateFlowMixin):
         if suffix:
             launch_options = f"{launch_options} {suffix}"
         return launch_options
+
+    # ------------------------------------------------------------------
+    # 共享游戏启动配置（Web 1.10.0）
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _profile_share_bool(value: Any) -> bool:
+        """前端 payload 可能把 bool 传成字符串，这里统一归一化。"""
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)):
+            return bool(value)
+        return str(value or "").strip().lower() in {"1", "true", "yes", "on", "y"}
+
+    @staticmethod
+    def _profile_share_env_key_list(env_keys: Any) -> Optional[List[str]]:
+        """把 env_keys 归一化为去重的 key 列表；None 表示“没有显式选择”。"""
+        if env_keys is None:
+            return None
+        if isinstance(env_keys, str):
+            raw_items: List[Any] = env_keys.replace("\n", ",").split(",")
+        elif isinstance(env_keys, (list, tuple, set)):
+            raw_items = list(env_keys)
+        else:
+            return None
+        keys: List[str] = []
+        seen = set()
+        for item in raw_items:
+            key = str(item or "").strip()
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            keys.append(key)
+        return keys
+
+    @classmethod
+    def _select_share_env(
+        cls,
+        env: Any,
+        *,
+        include_env: Any = False,
+        env_keys: Any = None,
+    ) -> Dict[str, str]:
+        """按分享选项挑出安全 env；默认不分享任何 env。"""
+        safe_env = game_profiles.sanitize_env(env)
+        requested = cls._profile_share_env_key_list(env_keys)
+        if requested is not None:
+            return {
+                key: safe_env[key]
+                for key in requested
+                if key in safe_env and game_profiles.is_safe_env_key(key)
+            }
+        if cls._profile_share_bool(include_env):
+            return safe_env
+        return {}
+
+    @classmethod
+    def _shared_profile_view(cls, item: Any, game_id: str = "") -> Optional[Dict[str, Any]]:
+        """归一化服务端返回的单条共享配置，保证前端字段形状固定。"""
+        if not isinstance(item, dict):
+            return None
+        shared = game_profiles.normalize_profile(item, game_id)
+        return {
+            "id": str(item.get("id") or ""),
+            "game_id": str(shared.get("game_id") or game_id or ""),
+            "platform": str(item.get("platform") or "pc").strip().lower() or "pc",
+            "emulator": str(item.get("emulator") or "").strip(),
+            "author": str(item.get("author") or "匿名玩家").strip() or "匿名玩家",
+            "launch_args": shared["launch_args"],
+            "emulator_args": shared["emulator_args"],
+            # 服务端已过滤，插件端再次过滤：列表里也不展示危险 env。
+            "env": game_profiles.sanitize_env(shared.get("env")),
+            "proton_tool": shared["proton_tool"],
+            "notes": shared["notes"],
+            "updated_at": max(0, _safe_int(item.get("updated_at"), 0)),
+            "downloads": max(0, _safe_int(item.get("downloads"), 0)),
+        }
+
+    async def profile_share_context(self) -> Tuple[str, str]:
+        """返回共享配置服务的 ``(base_url, device_id)``；不可用时明确报错。"""
+        context = await self._community_request_context()
+        if context is None:
+            raise ValueError("共享配置服务不可用，请检查网络或目录地址")
+        base = str(context[0] or "").strip()
+        device_id = str(context[1] or "").strip()
+        if not base or not device_id:
+            raise ValueError("共享配置服务不可用，请检查网络或目录地址")
+        return base, device_id
+
+    async def share_game_profile(
+        self,
+        game_id: str,
+        *,
+        include_env: bool = False,
+        env_keys: Any = None,
+        notes: str = "",
+    ) -> Dict[str, Any]:
+        """把本机启动配置分享到共享服务端。
+
+        默认不分享 env（避免把 PATH/LD_/PYTHON 等敏感变量带上服务端）；
+        ``include_env=True`` 时分享全部安全 env，``env_keys`` 显式列出时只分享
+        这些 key。本机没有实际配置时抛 ``ValueError``。
+        """
+        target = str(game_id or "").strip()
+        if not target:
+            raise ValueError("game_id is empty")
+        profile = await self._load_game_profile(target)
+        if not game_profiles.has_profile(profile):
+            raise ValueError("本机没有可分享的启动配置")
+        meta = self._profile_game_meta(target)
+        include = self._profile_share_bool(include_env)
+        shared_env = self._select_share_env(
+            profile.get("env"),
+            include_env=include,
+            env_keys=env_keys,
+        )
+        author = self._community_nickname() or "匿名玩家"
+        # 用户显式填写的备注优先，否则沿用本机 profile 的备注。
+        clean_notes = str(notes or "").strip() or str(profile.get("notes") or "")
+        payload: Dict[str, Any] = {
+            "game_id": target,
+            "platform": str(meta.get("platform") or "pc").strip().lower() or "pc",
+            "emulator": str(meta.get("emulator") or "").strip(),
+            "author": author,
+            "launch_args": str(profile.get("launch_args") or ""),
+            "emulator_args": str(profile.get("emulator_args") or ""),
+            "env": shared_env,
+            "proton_tool": str(profile.get("proton_tool") or game_profiles.DEFAULT_PROTON_TOOL),
+            "notes": clean_notes,
+        }
+        base, device_id = await self.profile_share_context()
+        try:
+            remote = await profile_share_client.share_profile(payload, device_id, base_url=base)
+        except asyncio.CancelledError:
+            raise
+        except profile_share_client.ProfileShareError as exc:
+            raise ValueError(str(exc) or "共享启动配置校验失败") from exc
+        except community_client.CommunityBannedError as exc:
+            raise ValueError(str(exc) or COMMUNITY_BANNED_MESSAGE) from exc
+        except Exception as exc:
+            config.logger.warning("分享启动配置失败 game=%s: %s", target, exc)
+            remote = None
+        if not isinstance(remote, dict):
+            raise ValueError("共享配置服务不可用，请稍后重试")
+        return {
+            "id": str(remote.get("id") or ""),
+            "status": str(remote.get("status") or "pending"),
+            "message": str(remote.get("message") or "已提交审核"),
+            "game_id": target,
+            "shared_env_keys": list(shared_env.keys()),
+            "author": str(remote.get("author") or author),
+        }
+
+    async def list_shared_game_profiles(self, game_id: str, platform: str = "") -> Dict[str, Any]:
+        """读取某游戏的共享启动配置列表；服务不可用返回离线空列表（不抛异常）。"""
+        target = str(game_id or "").strip()
+        if not target:
+            raise ValueError("game_id is empty")
+        platform_key = str(platform or "").strip().lower()
+        offline: Dict[str, Any] = {
+            "items": [],
+            "total": 0,
+            "source": "server",
+            "offline": True,
+            "message": "共享配置服务不可用",
+        }
+        try:
+            base, device_id = await self.profile_share_context()
+        except ValueError:
+            return dict(offline)
+        try:
+            remote = await profile_share_client.fetch_game_profiles(
+                target,
+                base_url=base,
+                platform=platform_key,
+            )
+        except asyncio.CancelledError:
+            raise
+        except community_client.CommunityBannedError:
+            # 读列表被 403 时按“服务不可用”处理，不阻塞页面展示。
+            return dict(offline)
+        except Exception as exc:
+            config.logger.warning("读取共享启动配置失败 game=%s: %s", target, exc)
+            remote = None
+        if not isinstance(remote, dict):
+            return dict(offline)
+        items: List[Dict[str, Any]] = []
+        for raw_item in list(remote.get("items") or []):
+            view = self._shared_profile_view(raw_item, target)
+            if view is not None:
+                items.append(view)
+        total = max(self._community_safe_int(remote.get("total")), len(items))
+        # 注意：只返回白名单字段视图，不透传 device_id 等服务端内部字段。
+        return {
+            "items": items,
+            "total": total,
+            "source": "server",
+            "offline": False,
+        }
+
+    async def apply_shared_game_profile(
+        self,
+        game_id: str,
+        profile_id: str,
+        *,
+        env_keys: Any = None,
+    ) -> Dict[str, Any]:
+        """把一条共享配置应用到本机；默认不应用 env，需显式 ``env_keys``。"""
+        target = str(game_id or "").strip()
+        shared_id = str(profile_id or "").strip()
+        if not target:
+            raise ValueError("game_id is empty")
+        if not shared_id:
+            raise ValueError("profile_id is empty")
+        meta = self._profile_game_meta(target)
+        local_platform = str(meta.get("platform") or "pc").strip().lower() or "pc"
+        local_emulator = str(meta.get("emulator") or "").strip()
+        try:
+            base, device_id = await self.profile_share_context()
+        except ValueError as exc:
+            raise ValueError("网络不可用，请稍后重试") from exc
+        try:
+            remote = await profile_share_client.fetch_shared_profile(shared_id, base_url=base)
+        except asyncio.CancelledError:
+            raise
+        except community_client.CommunityBannedError as exc:
+            raise ValueError(str(exc) or COMMUNITY_BANNED_MESSAGE) from exc
+        except Exception as exc:
+            config.logger.warning("读取共享启动配置失败 id=%s: %s", shared_id, exc)
+            remote = None
+        if not isinstance(remote, dict):
+            raise ValueError("共享配置不存在或网络不可用，请稍后重试")
+
+        remote_game_id = str(remote.get("game_id") or "").strip()
+        if remote_game_id != target:
+            raise ValueError("共享配置与当前游戏不匹配")
+        remote_platform = str(remote.get("platform") or "").strip().lower()
+        # 服务端配置缺少 platform 时按本机平台为准（服务端契约保证该字段存在）。
+        if remote_platform and remote_platform != local_platform:
+            raise ValueError(
+                f"共享配置平台不匹配（配置为 {remote_platform}，本机为 {local_platform}）"
+            )
+        remote_emulator = str(remote.get("emulator") or "").strip()
+        if remote_emulator and local_emulator and remote_emulator.lower() != local_emulator.lower():
+            raise ValueError(
+                f"共享配置的模拟器与当前安装不一致（配置为 {remote_emulator}，本机为 {local_emulator}）"
+            )
+
+        shared = game_profiles.normalize_profile(remote, target)
+        # 共享配置的 env 只保留安全 key；只有用户显式选择时才写入本机。
+        # env_keys=None 表示“不应用 env”：保持本机已有 env 不变，避免把共享
+        # profile 的环境变量（即使安全）自动带进本机启动脚本。
+        safe_env = game_profiles.sanitize_env(shared.get("env"))
+        requested = self._profile_share_env_key_list(env_keys)
+        update_kwargs: Dict[str, Any] = {
+            "launch_args": shared["launch_args"],
+            "emulator_args": shared["emulator_args"],
+            "proton_tool": shared["proton_tool"],
+            "notes": shared["notes"],
+        }
+        if requested is not None:
+            update_kwargs["env"] = {
+                key: safe_env[key]
+                for key in requested
+                if key in safe_env and game_profiles.is_safe_env_key(key)
+            }
+        updated = await self.update_game_profile(target, **update_kwargs)
+        # 应用成功后 best-effort 上报下载计数；失败不影响已经生效的配置。
+        try:
+            await profile_share_client.download_profile(shared_id, device_id, base_url=base)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            config.logger.warning("共享配置下载计数上报失败 id=%s: %s", shared_id, exc)
+        data = dict(updated) if isinstance(updated, dict) else {}
+        data["shared_profile_id"] = shared_id
+        data["author"] = str(remote.get("author") or "匿名玩家")
+        data["source"] = "server"
+        return data
+
+    async def report_shared_profile(self, profile_id: str, reason: str = "用户举报") -> Dict[str, Any]:
+        """举报一条共享配置（仅远端；失败抛 ValueError）。"""
+        target = str(profile_id or "").strip()
+        if not target:
+            raise ValueError("profile_id is empty")
+        clean_reason = " ".join(str(reason or "").split())[:200] or "用户举报"
+        try:
+            base, device_id = await self.profile_share_context()
+        except ValueError as exc:
+            raise ValueError("网络不可用，请稍后重试") from exc
+        try:
+            remote = await profile_share_client.report_profile(
+                target,
+                device_id,
+                clean_reason,
+                base_url=base,
+            )
+        except asyncio.CancelledError:
+            raise
+        except community_client.CommunityBannedError as exc:
+            raise ValueError(str(exc) or COMMUNITY_BANNED_MESSAGE) from exc
+        except Exception as exc:
+            config.logger.warning("举报共享启动配置失败 id=%s: %s", target, exc)
+            remote = None
+        if not isinstance(remote, dict):
+            raise ValueError("举报失败，请稍后重试")
+        return {
+            "profile_id": target,
+            "reported": True,
+            "message": str(remote.get("message") or "举报成功"),
+            "duplicate": bool(remote.get("duplicate", False)),
+            "source": "server",
+            "offline": False,
+        }
 
     def _community_store_path(self) -> str:
         return os.path.join(config.DECKY_SEND_DIR, "community.json")

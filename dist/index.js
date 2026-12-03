@@ -461,6 +461,53 @@ const EN_MISSING = {
     "可选，仅保存在本机": "Optional, stored on this device only",
     "将清除本游戏的启动参数、Proton 工具、模拟器参数、环境变量与备注，是否继续？": "This will clear this game's launch arguments, Proton tool, emulator arguments, environment variables, and notes. Continue?",
     "3DS CIA 游戏没有独立启动脚本，暂不支持应用启动参数": "3DS CIA games have no standalone launch script, so launch arguments cannot be applied yet",
+    "分享到社区": "Share to Community",
+    "社区配置": "Community Profiles",
+    "收起社区配置": "Hide Community Profiles",
+    "分享启动配置": "Share Launch Configuration",
+    "无": "None",
+    "环境变量（选择要分享的 key）": "Environment Variables (select keys to share)",
+    "不要分享账号/token/绝对路径": "Do not share account/token/absolute-path variables",
+    "本机没有环境变量": "No environment variables on this device",
+    "分享说明": "Share Note",
+    "可选，最多 500 字": "Optional, up to 500 characters",
+    "关闭": "Close",
+    "提交审核": "Submit for Review",
+    "提交中...": "Submitting...",
+    "已提交，等待管理员审核": "Submitted, waiting for admin review",
+    "已提交等待审核": "Submitted, waiting for review",
+    "分享编号": "Share ID",
+    "再分享": "Share Again",
+    "提交分享超时": "Sharing timed out",
+    "提交分享失败": "Failed to submit share",
+    "先保存本机配置": "Save your local profile first",
+    "先保存本机配置后再分享": "Save your local profile before sharing",
+    "读取社区配置超时": "Loading community profiles timed out",
+    "读取社区配置失败": "Failed to load community profiles",
+    "读取社区配置中...": "Loading community profiles...",
+    "共享配置服务不可用": "Shared profile service unavailable",
+    "暂无已审核配置": "No approved profiles yet",
+    "社区配置可能包含设备相关参数，请预览后应用。": "Community profiles may contain device-specific parameters; preview before applying.",
+    "作者": "Author",
+    "更新时间": "Updated",
+    "下载量": "Downloads",
+    "预览": "Preview",
+    "应用": "Apply",
+    "举报中...": "Reporting...",
+    "平台不匹配，无法应用": "Platform mismatch; cannot apply",
+    "平台不匹配": "Platform mismatch",
+    "举报配置？": "Report this profile?",
+    "举报配置": "Report Profile",
+    "举报会提交给管理员审核，请勿滥用。": "Reports are sent to moderators for review. Please do not abuse them.",
+    "配置已应用": "Profile applied",
+    "应用失败": "Failed to apply",
+    "应用共享配置超时": "Applying the shared profile timed out",
+    "预览社区配置": "Preview Community Profile",
+    "选择要应用的环境变量 key": "Environment variable keys to apply",
+    "默认不应用环境变量，如需应用请勾选对应 key": "Environment variables are not applied by default; check the keys to apply",
+    "应用后可能覆盖本机对应字段，PC 需重启 Steam 生效": "Applying may overwrite the corresponding local fields; on PC, restart Steam for changes to take effect",
+    "应用后可能覆盖本机字段": "Applying may overwrite local fields",
+    "应用此配置": "Apply This Profile",
 };
 
 // @ts-nocheck
@@ -1158,6 +1205,10 @@ const batchInstallTianyiGames = callable("batch_install_tianyi_games");
 const getTianyiGameProfile = callable("get_tianyi_game_profile");
 const updateTianyiGameProfile = callable("update_tianyi_game_profile");
 const resetTianyiGameProfile = callable("reset_tianyi_game_profile");
+const shareTianyiGameProfile = callable("share_tianyi_game_profile");
+const listTianyiSharedProfiles = callable("list_tianyi_shared_profiles");
+const applyTianyiSharedProfile = callable("apply_tianyi_shared_profile");
+const reportTianyiSharedProfile = callable("report_tianyi_shared_profile");
 const PANEL_REQUEST_TIMEOUT_MS = 6000;
 const PANEL_POLL_MODE_ACTIVE = "active";
 const PANEL_POLL_MODE_IDLE = "idle";
@@ -4635,6 +4686,153 @@ function gameProfileParseEnvText(text) {
     }
     return { ok: true, line: "", env: env };
 }
+function sharedProfilePlatformLabel(platform, emulator) {
+    const base = String(platform || "pc").trim().toUpperCase() || "PC";
+    const emulatorName = String(emulator || "").trim();
+    return emulatorName ? `${base} · ${emulatorName}` : base;
+}
+function sharedProfileMismatch(currentPlatform, currentEmulator, item) {
+    const profilePlatform = String(item?.platform || "").trim().toLowerCase();
+    const basePlatform = String(currentPlatform || "pc").trim().toLowerCase() || "pc";
+    if (profilePlatform && profilePlatform !== basePlatform)
+        return true;
+    const profileEmulator = String(item?.emulator || "").trim().toLowerCase();
+    const baseEmulator = String(currentEmulator || "").trim().toLowerCase();
+    return Boolean(profileEmulator && baseEmulator && profileEmulator !== baseEmulator);
+}
+function sharedProfileUpdatedText(value) {
+    const raw = String(value === undefined || value === null ? "" : value).trim();
+    if (!raw)
+        return "";
+    const numeric = /^\d+$/.test(raw) ? Number(raw) : NaN;
+    if (Number.isFinite(numeric) && numeric > 0) {
+        const stamp = numeric < 100000000000 ? numeric * 1000 : numeric;
+        const date = new Date(stamp);
+        if (!Number.isNaN(date.getTime())) {
+            const pad = (input) => String(input).padStart(2, "0");
+            return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+        }
+    }
+    return raw.replace("T", " ").replace(/\.\d+Z?$/, "").replace(/Z$/, "");
+}
+function gameProfileEnvKeys(env) {
+    if (!env || typeof env !== "object")
+        return [];
+    return Object.keys(env).map((key) => String(key || "").trim()).filter(Boolean).sort();
+}
+function ShareGameProfileModal(props) {
+    const rootRef = SP_REACT.useRef(null);
+    useI18nRoot(rootRef);
+    const env = props.env && typeof props.env === "object" ? props.env : {};
+    const envKeys = gameProfileEnvKeys(env);
+    const isPc = String(props.platform || "pc").trim().toLowerCase() === "pc";
+    const [selectedKeys, setSelectedKeys] = SP_REACT.useState([]);
+    const [noteDraft, setNoteDraft] = SP_REACT.useState("");
+    const [submitting, setSubmitting] = SP_REACT.useState(false);
+    const [shared, setShared] = SP_REACT.useState(null);
+    const envCheckboxComponent = DFL.DialogCheckbox || DFL.ToggleField;
+    const toggleEnvKey = SP_REACT.useCallback((key) => {
+        if (submitting || shared)
+            return;
+        setSelectedKeys((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key]);
+    }, [shared, submitting]);
+    const onClose = SP_REACT.useCallback(() => {
+        if (typeof props.onClose === "function")
+            props.onClose();
+    }, [props.onClose]);
+    const onSubmit = SP_REACT.useCallback(async () => {
+        if (submitting || shared)
+            return;
+        setSubmitting(true);
+        try {
+            const result = await withTimeout(shareTianyiGameProfile({
+                game_id: String(props.gameId || ""),
+                include_env: selectedKeys.length > 0,
+                env_keys: selectedKeys.map((key) => String(key)),
+                notes: String(noteDraft || "").slice(0, 500),
+            }), 20000, "提交分享超时");
+            if (result.status !== "success" || !result.data)
+                throw new Error(result.message || "提交分享失败");
+            setShared(result.data);
+            toaster.toast({ title: "freedeckCY", body: "已提交，等待管理员审核" });
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setSubmitting(false);
+        }
+    }, [noteDraft, props.gameId, selectedKeys, shared, submitting]);
+    const onShareAgain = SP_REACT.useCallback(() => {
+        setShared(null);
+        setSelectedKeys([]);
+        setNoteDraft("");
+    }, []);
+    const summaryRows = [
+        ["游戏", String(props.gameTitle || props.gameId || "")],
+        ["平台", sharedProfilePlatformLabel(props.platform, props.emulator)],
+        ["启动参数", String(props.launchArgs || "")],
+    ];
+    if (isPc) {
+        summaryRows.push(["Proton 工具", String(props.protonTool || "")]);
+    }
+    else {
+        summaryRows.push(["模拟器参数", String(props.emulatorArgs || "")]);
+    }
+    summaryRows.push(["备注", String(props.notes || "")]);
+    const summaryView = _local_SP_JSX.jsx("div", { className: "fdc-share-summary", children: summaryRows.map((row) => _local_SP_JSX.jsxs("div", { className: "fdc-share-row", children: [_local_SP_JSX.jsx("span", { className: "fdc-share-label", children: row[0] }), row[1] ? _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", className: "fdc-share-value", children: row[1] }) : _local_SP_JSX.jsx("span", { className: "fdc-share-value", children: "无" })] }, `share_summary_${row[0]}`)) });
+    const envView = envKeys.length ? (_local_SP_JSX.jsxs("div", { className: "fdc-share-env-block", children: [_local_SP_JSX.jsx("div", { className: "fdc-share-section-title", children: "环境变量（选择要分享的 key）" }), _local_SP_JSX.jsx(DFL.Focusable, { className: "fdc-share-env", "flow-children": "column", children: envKeys.map((key) => _local_SP_JSX.jsx(envCheckboxComponent, { label: key, checked: selectedKeys.includes(key), controlled: envCheckboxComponent === DFL.DialogCheckbox ? true : undefined, disabled: submitting || Boolean(shared), onChange: () => toggleEnvKey(key) }, `share_env_${key}`)) }), _local_SP_JSX.jsx("div", { className: "fdc-share-hint", children: "不要分享账号/token/绝对路径" })] })) : (_local_SP_JSX.jsx("div", { className: "fdc-share-hint", children: "本机没有环境变量" }));
+    const actionStyle = { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" };
+    const formView = _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [summaryView, envView, _local_SP_JSX.jsx(DFL.Focusable, { "flow-children": "column", children: _local_SP_JSX.jsx(DFL.TextField, { label: "分享说明", description: "可选，最多 500 字", value: noteDraft, disabled: submitting, onChange: (event) => setNoteDraft(getTextFieldValue(event).slice(0, 500)) }) }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-share-actions", "flow-children": "row", style: actionStyle, children: [_local_SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, disabled: submitting, children: "关闭" }), _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onSubmit(), disabled: submitting, children: submitting ? "提交中..." : "提交审核" })] })] });
+    const successView = shared ? (_local_SP_JSX.jsxs("div", { className: "fdc-share-success", children: [_local_SP_JSX.jsx("div", { className: "fdc-share-success-title", children: "已提交，等待管理员审核" }), _local_SP_JSX.jsxs("div", { className: "fdc-share-row", children: [_local_SP_JSX.jsx("span", { className: "fdc-share-label", children: "分享编号" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", className: "fdc-share-value", children: String(shared.id === undefined || shared.id === null ? "-" : shared.id) })] }), shared.message ? (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-share-value", children: String(shared.message) })) : null, _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-share-actions", "flow-children": "row", style: actionStyle, children: [_local_SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, children: "关闭" }), _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onShareAgain, children: "再分享" })] })] })) : null;
+    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-share-modal", "flow-children": "column", children: shared ? successView : formView }));
+}
+function SharedProfilePreviewModal(props) {
+    const rootRef = SP_REACT.useRef(null);
+    useI18nRoot(rootRef);
+    const item = props.item || {};
+    const env = item.env && typeof item.env === "object" ? item.env : {};
+    const envKeys = gameProfileEnvKeys(env);
+    const mismatch = sharedProfileMismatch(props.currentPlatform, props.currentEmulator, item);
+    const envCheckboxComponent = DFL.DialogCheckbox || DFL.ToggleField;
+    const [selectedKeys, setSelectedKeys] = SP_REACT.useState([]);
+    const [submitting, setSubmitting] = SP_REACT.useState(false);
+    const toggleEnvKey = SP_REACT.useCallback((key) => {
+        if (submitting)
+            return;
+        setSelectedKeys((current) => current.includes(key) ? current.filter((entry) => entry !== key) : [...current, key]);
+    }, [submitting]);
+    const onClose = SP_REACT.useCallback(() => {
+        if (typeof props.onClose === "function")
+            props.onClose();
+    }, [props.onClose]);
+    const onApply = SP_REACT.useCallback(async () => {
+        if (submitting || mismatch)
+            return;
+        if (typeof props.onApply !== "function")
+            return;
+        setSubmitting(true);
+        try {
+            const applied = await props.onApply(selectedKeys.map((key) => String(key)));
+            if (applied) {
+                onClose();
+                return;
+            }
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setSubmitting(false);
+        }
+    }, [mismatch, onClose, props.onApply, selectedKeys, submitting]);
+    const envText = envKeys.map((key) => `${key}=${env[key] === undefined || env[key] === null ? "" : String(env[key])}`).join("\n");
+    const updatedText = sharedProfileUpdatedText(item.updated_at);
+    const lineView = (label, value) => _local_SP_JSX.jsxs("div", { className: "fdc-shared-line", children: [_local_SP_JSX.jsx("span", { className: "fdc-shared-label", children: label }), value ? _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", className: "fdc-shared-value", children: value }) : _local_SP_JSX.jsx("span", { className: "fdc-shared-value", children: "无" })] });
+    const envApplyView = envKeys.length ? (_local_SP_JSX.jsxs("div", { className: "fdc-share-env-block", children: [_local_SP_JSX.jsx("div", { className: "fdc-share-section-title", children: "选择要应用的环境变量 key" }), _local_SP_JSX.jsx(DFL.Focusable, { className: "fdc-share-env", "flow-children": "column", children: envKeys.map((key) => _local_SP_JSX.jsx(envCheckboxComponent, { label: key, checked: selectedKeys.includes(key), controlled: envCheckboxComponent === DFL.DialogCheckbox ? true : undefined, disabled: submitting, onChange: () => toggleEnvKey(key) }, `apply_env_${key}`)) }), _local_SP_JSX.jsx("div", { className: "fdc-share-hint", children: "默认不应用环境变量，如需应用请勾选对应 key" })] })) : null;
+    const actionStyle = { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" };
+    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-shared-preview", "flow-children": "column", children: [_local_SP_JSX.jsxs("div", { className: "fdc-shared-head", children: [_local_SP_JSX.jsx("span", { className: "fdc-shared-label", children: "作者" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: String(item.author || "-") }), _local_SP_JSX.jsx("span", { className: "fdc-shared-platform", children: sharedProfilePlatformLabel(item.platform, item.emulator) })] }), _local_SP_JSX.jsxs("div", { className: "fdc-shared-meta", children: [updatedText ? _local_SP_JSX.jsx("span", { children: `更新时间 ${updatedText}` }) : null, _local_SP_JSX.jsx("span", { children: `下载量 ${Math.max(0, Number(item.downloads || 0))}` })] }), lineView("启动参数", String(item.launch_args || "").trim()), lineView("模拟器参数", String(item.emulator_args || "").trim()), lineView("Proton 工具", String(item.proton_tool || "").trim()), lineView("环境变量", envText), lineView("备注", String(item.notes || "").trim()), _local_SP_JSX.jsx("div", { className: "fdc-share-hint", children: "应用后可能覆盖本机对应字段，PC 需重启 Steam 生效" }), _local_SP_JSX.jsx("div", { className: "fdc-share-hint", children: "社区配置可能包含设备相关参数，请预览后应用" }), envApplyView, mismatch ? (_local_SP_JSX.jsx("div", { className: "fdc-shared-note", children: "平台不匹配，无法应用" })) : null, _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-share-actions", "flow-children": "row", style: actionStyle, children: [_local_SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, disabled: submitting, children: "关闭" }), _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onApply(), disabled: submitting || mismatch, children: submitting ? "应用中..." : "应用此配置" })] })] }));
+}
 function GameLaunchProfileSection({ item, installed }) {
     const gameId = String(item?.game_id || "").trim();
     const itemPlatform = String(item?.platform || "pc").trim().toLowerCase() || "pc";
@@ -4648,6 +4846,13 @@ function GameLaunchProfileSection({ item, installed }) {
     const [emulatorArgs, setEmulatorArgs] = SP_REACT.useState("");
     const [envText, setEnvText] = SP_REACT.useState("");
     const [notes, setNotes] = SP_REACT.useState("");
+    const [sharedOpen, setSharedOpen] = SP_REACT.useState(false);
+    const [sharedLoading, setSharedLoading] = SP_REACT.useState(false);
+    const [sharedError, setSharedError] = SP_REACT.useState("");
+    const [sharedOffline, setSharedOffline] = SP_REACT.useState(false);
+    const [sharedItems, setSharedItems] = SP_REACT.useState([]);
+    const [sharedBusyId, setSharedBusyId] = SP_REACT.useState("");
+    const [reportBusyId, setReportBusyId] = SP_REACT.useState("");
     const applyProfileData = SP_REACT.useCallback((data) => {
         if (!data)
             return;
@@ -4695,6 +4900,7 @@ function GameLaunchProfileSection({ item, installed }) {
     const busy = loading || saving || resetting;
     const isInstalled = profile ? Boolean(profile.installed) : Boolean(installed);
     const applied = Boolean(profile?.applied);
+    const hasLocalProfile = Boolean(profile && profile.has_profile);
     const onSave = SP_REACT.useCallback(async () => {
         if (busy || !gameId)
             return;
@@ -4766,6 +4972,167 @@ function GameLaunchProfileSection({ item, installed }) {
             onCancel: () => { },
         }));
     }, [busy, doReset, gameId]);
+    const loadSharedProfiles = SP_REACT.useCallback(async () => {
+        if (!gameId) {
+            setSharedError("读取社区配置失败");
+            return;
+        }
+        setSharedLoading(true);
+        setSharedError("");
+        try {
+            const result = await withTimeout(listTianyiSharedProfiles({ game_id: gameId, platform: dataPlatform }), 15000, "读取社区配置超时");
+            if (!result || result.status !== "success" || !result.data)
+                throw new Error((result && result.message) || "读取社区配置失败");
+            const data = result.data || {};
+            setSharedItems(Array.isArray(data.items) ? data.items : []);
+            setSharedOffline(Boolean(data.offline));
+        }
+        catch (err) {
+            setSharedError(errorText(err));
+            setSharedOffline(true);
+        }
+        finally {
+            setSharedLoading(false);
+        }
+    }, [dataPlatform, gameId]);
+    const applySharedProfile = SP_REACT.useCallback(async (sharedItem, envKeys) => {
+        const profileId = String(sharedItem?.id || "").trim();
+        if (!profileId || sharedBusyId)
+            return false;
+        if (sharedProfileMismatch(dataPlatform, dataEmulator, sharedItem)) {
+            toaster.toast({ title: "freedeckCY", body: "平台不匹配，无法应用" });
+            return false;
+        }
+        setSharedBusyId(profileId);
+        try {
+            const result = await withTimeout(applyTianyiSharedProfile({
+                game_id: gameId,
+                profile_id: profileId,
+                env_keys: Array.isArray(envKeys) ? envKeys.map((key) => String(key)) : [],
+            }), 20000, "应用共享配置超时");
+            if (!result || result.status !== "success" || !result.data)
+                throw new Error((result && result.message) || "应用失败");
+            applyProfileData(result.data);
+            toaster.toast({ title: "freedeckCY", body: "配置已应用" });
+            if (result.data.requires_steam_restart)
+                toaster.toast({ title: "freedeckCY", body: "需要重启 Steam 生效" });
+            return true;
+        }
+        catch (err) {
+            toastError(err);
+            return false;
+        }
+        finally {
+            setSharedBusyId("");
+        }
+    }, [applyProfileData, dataEmulator, dataPlatform, gameId, sharedBusyId]);
+    const submitSharedReport = SP_REACT.useCallback(async (sharedItem) => {
+        const profileId = String(sharedItem?.id || "").trim();
+        if (!profileId || reportBusyId)
+            return;
+        setReportBusyId(profileId);
+        try {
+            const result = await withTimeout(reportTianyiSharedProfile({ profile_id: profileId, reason: "用户举报" }), 15000, "举报超时");
+            if (result && result.status === "error")
+                throw new Error(result.message || "举报失败");
+            toaster.toast({ title: "freedeckCY", body: "已收到举报" });
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setReportBusyId("");
+        }
+    }, [reportBusyId]);
+    const onReportSharedProfile = SP_REACT.useCallback((sharedItem) => {
+        if (reportBusyId)
+            return;
+        DFL.showModal(_local_SP_JSX.jsx(DFL.ConfirmModal, {
+            strTitle: translateString("举报配置？"),
+            strDescription: translateString("举报会提交给管理员审核，请勿滥用。"),
+            strOKButtonText: translateString("举报"),
+            strCancelButtonText: translateString("取消"),
+            onOK: () => {
+                void submitSharedReport(sharedItem);
+            },
+            onCancel: () => { },
+        }));
+    }, [reportBusyId, submitSharedReport]);
+    const onPreviewSharedProfile = SP_REACT.useCallback((sharedItem) => {
+        let modal = null;
+        try {
+            modal = DFL.showModal(_local_SP_JSX.jsx(SharedProfilePreviewModal, {
+                item: sharedItem,
+                gameId: gameId,
+                currentPlatform: dataPlatform,
+                currentEmulator: dataEmulator,
+                onApply: (envKeys) => applySharedProfile(sharedItem, envKeys),
+                onClose: () => {
+                    try {
+                        modal?.Close();
+                    }
+                    catch {
+                        // 忽略关闭失败。
+                    }
+                },
+            }), undefined, {
+                strTitle: translateString("预览社区配置"),
+                bNeverPopOut: true,
+                fnOnClose: () => {
+                    modal = null;
+                },
+            });
+        }
+        catch (err) {
+            toastError(err);
+        }
+    }, [applySharedProfile, dataEmulator, dataPlatform, gameId]);
+    const onShareProfile = SP_REACT.useCallback(() => {
+        if (!hasLocalProfile) {
+            toaster.toast({ title: "freedeckCY", body: "先保存本机配置" });
+            return;
+        }
+        let modal = null;
+        const data = profile || {};
+        try {
+            modal = DFL.showModal(_local_SP_JSX.jsx(ShareGameProfileModal, {
+                gameTitle: String(item?.title || ""),
+                gameId: gameId,
+                platform: dataPlatform,
+                emulator: dataEmulator,
+                launchArgs: String(data.launch_args || ""),
+                emulatorArgs: String(data.emulator_args || ""),
+                protonTool: String(data.proton_tool || "auto"),
+                notes: String(data.notes || ""),
+                env: data.env && typeof data.env === "object" ? data.env : {},
+                onClose: () => {
+                    try {
+                        modal?.Close();
+                    }
+                    catch {
+                        // 忽略关闭失败。
+                    }
+                },
+            }), undefined, {
+                strTitle: translateString("分享启动配置"),
+                bNeverPopOut: true,
+                fnOnClose: () => {
+                    modal = null;
+                },
+            });
+        }
+        catch (err) {
+            toastError(err);
+        }
+    }, [dataEmulator, dataPlatform, gameId, hasLocalProfile, item, profile]);
+    const onToggleSharedProfiles = SP_REACT.useCallback(() => {
+        if (sharedLoading)
+            return;
+        const next = !sharedOpen;
+        setSharedOpen(next);
+        if (next)
+            void loadSharedProfiles();
+    }, [loadSharedProfiles, sharedLoading, sharedOpen]);
     let statusText = "";
     let statusColor = "#b9c0cc";
     if (error) {
@@ -4794,7 +5161,50 @@ function GameLaunchProfileSection({ item, installed }) {
         }
     }
     const controlsDisabled = loading || saving || resetting || !gameId || (Boolean(error) && !profile);
-    return (_local_SP_JSX.jsx("div", { className: "fdc-detail-section fdc-launch-profile", children: _local_SP_JSX.jsxs(DFL.PanelSection, { title: "启动配置", children: [_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "为本游戏单独设置启动参数、Proton 工具与模拟器参数；保存后按安装状态应用。" }) }), loading ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.8 }, children: "读取启动配置中..." }) })) : null, isPc ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "启动参数", description: "PC 启动参数，追加在启动命令之后", placeholder: "例如 -windowed -novid", value: launchArgs, disabled: busy, onChange: (event) => setLaunchArgs(getTextFieldValue(event)) }) })) : null, isPc ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "Proton 工具", description: "auto 为自动检测；none 表示不写 Proton 映射", placeholder: "auto / experimental / GE-Proton9-xx / none", value: protonTool, disabled: busy, onChange: (event) => setProtonTool(getTextFieldValue(event)) }) })) : null, showEmulatorArgs ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "模拟器参数", description: "模拟器额外参数，追加在启动命令中", placeholder: "例如 -fullscreen", value: emulatorArgs, disabled: busy, onChange: (event) => setEmulatorArgs(getTextFieldValue(event)) }) })) : null, showEnvField ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "环境变量", description: "每行一个 KEY=VALUE；仅对模拟器游戏生效", placeholder: "KEY=VALUE，每行一个", value: envText, disabled: busy, onChange: (event) => setEnvText(getTextFieldValue(event)) }) })) : null, _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "备注", description: "可选，仅保存在本机", placeholder: "可选，仅保存在本机", value: notes, disabled: busy, onChange: (event) => setNotes(getTextFieldValue(event)) }) }), _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center" }, children: [_local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onSave(), disabled: controlsDisabled, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: saving ? "保存中..." : "保存配置" }), _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onReset, disabled: controlsDisabled, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: resetting ? "恢复中..." : "恢复默认配置" }), error ? (_local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void load(), disabled: busy, style: { width: "auto", minWidth: "90px", flex: "0 0 auto" }, children: "重试" })) : null] }) }), statusText ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: statusColor, wordBreak: "break-word" }, children: statusText }) })) : null] }) }));
+    const sharedCardView = (sharedItem) => {
+        const profileId = String(sharedItem?.id || "");
+        const mismatch = sharedProfileMismatch(dataPlatform, dataEmulator, sharedItem);
+        const launchArgsText = String(sharedItem?.launch_args || "").trim();
+        const emulatorArgsText = String(sharedItem?.emulator_args || "").trim();
+        const protonText = String(sharedItem?.proton_tool || "").trim();
+        const notesText = String(sharedItem?.notes || "").trim();
+        const updatedText = sharedProfileUpdatedText(sharedItem?.updated_at);
+        return (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { className: "fdc-shared-card", children: [
+                    _local_SP_JSX.jsxs("div", { className: "fdc-shared-head", children: [
+                            _local_SP_JSX.jsx("span", { className: "fdc-shared-label", children: "作者" }),
+                            _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: String(sharedItem?.author || "-") }),
+                            _local_SP_JSX.jsx("span", { className: "fdc-shared-platform", children: sharedProfilePlatformLabel(sharedItem?.platform, sharedItem?.emulator) }),
+                        ] }),
+                    _local_SP_JSX.jsxs("div", { className: "fdc-shared-meta", children: [
+                            updatedText ? (_local_SP_JSX.jsx("span", { children: `更新时间 ${updatedText}` })) : null,
+                            _local_SP_JSX.jsx("span", { children: `下载量 ${Math.max(0, Number(sharedItem?.downloads || 0))}` }),
+                        ] }),
+                    notesText ? (_local_SP_JSX.jsxs("div", { className: "fdc-shared-line", children: [_local_SP_JSX.jsx("span", { className: "fdc-shared-label", children: "备注" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", className: "fdc-shared-value", children: notesText })] })) : null,
+                    protonText ? (_local_SP_JSX.jsxs("div", { className: "fdc-shared-line", children: [_local_SP_JSX.jsx("span", { className: "fdc-shared-label", children: "Proton 工具" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", className: "fdc-shared-value", children: protonText })] })) : null,
+                    launchArgsText ? (_local_SP_JSX.jsxs("div", { className: "fdc-shared-line", children: [_local_SP_JSX.jsx("span", { className: "fdc-shared-label", children: "启动参数" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", className: "fdc-shared-value", children: launchArgsText })] })) : null,
+                    emulatorArgsText ? (_local_SP_JSX.jsxs("div", { className: "fdc-shared-line", children: [_local_SP_JSX.jsx("span", { className: "fdc-shared-label", children: "模拟器参数" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", className: "fdc-shared-value", children: emulatorArgsText })] })) : null,
+                    mismatch ? (_local_SP_JSX.jsx("div", { className: "fdc-shared-note", children: "平台不匹配，无法应用" })) : null,
+                    _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-shared-actions", "flow-children": "row", children: [
+                            _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => onPreviewSharedProfile(sharedItem), disabled: Boolean(sharedBusyId), children: "预览" }),
+                            _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void applySharedProfile(sharedItem, []), disabled: Boolean(sharedBusyId) || mismatch, children: sharedBusyId === profileId ? "应用中..." : "应用" }),
+                            _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => onReportSharedProfile(sharedItem), disabled: Boolean(reportBusyId), children: reportBusyId === profileId ? "举报中..." : "举报" }),
+                        ] }),
+                ] }) }, `shared_${profileId}`));
+    };
+    const sharedSection = sharedOpen ? (_local_SP_JSX.jsx("div", { className: "fdc-shared-section", children: _local_SP_JSX.jsxs(DFL.PanelSection, { title: "社区配置", children: [
+                _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "社区配置可能包含设备相关参数，请预览后应用。" }) }),
+                _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center" }, children: [
+                            _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadSharedProfiles(), disabled: sharedLoading, style: { width: "auto", minWidth: "90px", flex: "0 0 auto" }, children: sharedLoading ? "刷新中..." : "刷新" }),
+                        ] }) }),
+                sharedLoading ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.8 }, children: "读取社区配置中..." }) })) : null,
+                !sharedLoading && (sharedError || sharedOffline) ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" }, children: [
+                            _local_SP_JSX.jsx("span", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffd479" }, children: "共享配置服务不可用" }),
+                            _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadSharedProfiles(), disabled: sharedLoading, style: { width: "auto", minWidth: "90px", flex: "0 0 auto" }, children: "重试" }),
+                        ] }) })) : null,
+                !sharedLoading && !sharedError && !sharedOffline && sharedItems.length === 0 ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { className: "fdc-shared-empty", children: "暂无已审核配置" }) })) : null,
+                !sharedLoading && !sharedError ? sharedItems.map((sharedItem) => sharedCardView(sharedItem)) : null,
+            ] }) })) : null;
+    return (_local_SP_JSX.jsx("div", { className: "fdc-detail-section fdc-launch-profile", children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [_local_SP_JSX.jsxs(DFL.PanelSection, { title: "启动配置", children: [_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "为本游戏单独设置启动参数、Proton 工具与模拟器参数；保存后按安装状态应用。" }) }), loading ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.8 }, children: "读取启动配置中..." }) })) : null, isPc ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "启动参数", description: "PC 启动参数，追加在启动命令之后", placeholder: "例如 -windowed -novid", value: launchArgs, disabled: busy, onChange: (event) => setLaunchArgs(getTextFieldValue(event)) }) })) : null, isPc ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "Proton 工具", description: "auto 为自动检测；none 表示不写 Proton 映射", placeholder: "auto / experimental / GE-Proton9-xx / none", value: protonTool, disabled: busy, onChange: (event) => setProtonTool(getTextFieldValue(event)) }) })) : null, showEmulatorArgs ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "模拟器参数", description: "模拟器额外参数，追加在启动命令中", placeholder: "例如 -fullscreen", value: emulatorArgs, disabled: busy, onChange: (event) => setEmulatorArgs(getTextFieldValue(event)) }) })) : null, showEnvField ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "环境变量", description: "每行一个 KEY=VALUE；仅对模拟器游戏生效", placeholder: "KEY=VALUE，每行一个", value: envText, disabled: busy, onChange: (event) => setEnvText(getTextFieldValue(event)) }) })) : null, _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "备注", description: "可选，仅保存在本机", placeholder: "可选，仅保存在本机", value: notes, disabled: busy, onChange: (event) => setNotes(getTextFieldValue(event)) }) }), _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" }, children: [_local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onSave(), disabled: controlsDisabled, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: saving ? "保存中..." : "保存配置" }), _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onReset, disabled: controlsDisabled, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: resetting ? "恢复中..." : "恢复默认配置" }), _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onShareProfile, disabled: controlsDisabled || !hasLocalProfile, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: "分享到社区" }), _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onToggleSharedProfiles, disabled: controlsDisabled, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: sharedOpen ? "收起社区配置" : "社区配置" }), error ? (_local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void load(), disabled: busy, style: { width: "auto", minWidth: "90px", flex: "0 0 auto" }, children: "重试" })) : null] }) }), !loading && !error && !hasLocalProfile ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75 }, children: "先保存本机配置后再分享" }) })) : null, statusText ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: statusColor, wordBreak: "break-word" }, children: statusText }) })) : null] }), sharedSection] }) }));
 }
 function GameDetailModal(props) {
     const [imageFailed, setImageFailed] = SP_REACT.useState(false);
@@ -5015,6 +5425,32 @@ const LIBRARY_CSS = `
 .fdc-secondary-button { width: auto; min-width: 90px; min-height: 44px; border-radius: 10px; }
 @media (max-height: 600px) { .fdc-detail-scroll { padding: 14px 16px 8px; } .fdc-detail-top { grid-template-columns: 112px minmax(0, 1fr); gap: 12px; } .fdc-detail-poster { width: 112px; } .fdc-detail-title { font-size: 22px; } .fdc-detail-section { margin-top: 8px; } .fdc-detail-section-title { margin-bottom: 5px; } .fdc-detail-description { display: none; } .fdc-source { padding: 8px 11px !important; min-height: 0 !important; } .fdc-source-check { margin-top: 3px; } }
 @media (max-width: 760px) { .fdc-topbar { flex-wrap: wrap; } .fdc-heading { order: 2; width: 100%; flex: 1 1 100%; } .fdc-tabs { order: 3; } .fdc-detail-top { grid-template-columns: 128px minmax(0, 1fr); } .fdc-detail-poster { width: 128px; } .fdc-grid { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 13px; } }
+.fdc-shared-section { margin-top: 2px; }
+.fdc-share-modal, .fdc-shared-preview { display: flex; flex-direction: column; gap: 8px; width: min(560px, 88vw); padding: 4px 2px 8px; color: #eaf2fa; font-size: 12px; }
+.fdc-share-summary { display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; border: 1px solid rgba(255,255,255,0.10); border-radius: 10px; background: rgba(255,255,255,0.04); }
+.fdc-share-row { display: flex; gap: 8px; line-height: 1.5; align-items: flex-start; }
+.fdc-share-label { flex: 0 0 auto; min-width: 64px; color: #9eacbb; }
+.fdc-share-value { flex: 1 1 auto; min-width: 0; word-break: break-word; white-space: pre-wrap; }
+.fdc-share-env-block { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
+.fdc-share-section-title { font-size: 11px; font-weight: 800; color: #dbe8f4; }
+.fdc-share-env { display: flex; flex-direction: column; gap: 2px; }
+.fdc-share-hint { font-size: 11px; line-height: 1.45; color: #ffd479; }
+.fdc-share-actions { width: 100%; }
+.fdc-share-actions button { width: auto !important; min-width: 96px !important; flex: 0 0 auto; }
+.fdc-share-success { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid rgba(101,214,192,0.45); border-radius: 10px; background: rgba(101,214,192,0.12); color: #eafff8; }
+.fdc-share-success-title { font-size: 13px; font-weight: 800; }
+.fdc-shared-card { display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; border: 1px solid rgba(255,255,255,0.10); border-radius: 10px; background: rgba(255,255,255,0.04); }
+.fdc-shared-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; color: #eaf2fa; }
+.fdc-shared-head .fdc-shared-label { font-weight: 400; }
+.fdc-shared-label { flex: 0 0 auto; color: #9eacbb; }
+.fdc-shared-platform { padding: 1px 7px; border-radius: 999px; font-size: 9px; font-weight: 800; color: #d6e2ee; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); }
+.fdc-shared-meta { display: flex; flex-wrap: wrap; gap: 10px; font-size: 10px; color: #9eacbb; }
+.fdc-shared-line { display: flex; gap: 8px; font-size: 11px; line-height: 1.45; color: #cfdbe6; word-break: break-word; }
+.fdc-shared-value { flex: 1 1 auto; min-width: 0; white-space: pre-wrap; word-break: break-word; }
+.fdc-shared-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.fdc-shared-actions button { width: auto !important; min-width: 84px !important; flex: 0 0 auto; padding: 5px 10px !important; font-size: 11px !important; }
+.fdc-shared-note { font-size: 11px; line-height: 1.45; color: #ffb4a8; }
+.fdc-shared-empty { padding: 10px 2px; font-size: 11px; color: #9eacbb; }
 @media (prefers-reduced-motion: reduce) { .fdc-card, .fdc-skeleton { transition: none; animation: none; } }
 `;
 function LibrarySkeletonCard(props) {

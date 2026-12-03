@@ -144,6 +144,43 @@ def parse_env(value: Any) -> Dict[str, str]:
     return env
 
 
+# ---------------------------------------------------------------------------
+# 共享配置安全校验
+# ---------------------------------------------------------------------------
+#
+# 共享启动配置服务端（Web 1.10.0）会过滤危险环境变量；插件端在“分享前”和
+# “应用共享配置前”必须再做一次同样规则的校验，避免旧版服务端或异常响应把
+# 危险变量写进本机启动脚本。规则：
+#   - 精确拒绝 PATH/HOME/USER/SHELL/IFS/BASH_ENV/ENV；
+#   - 拒绝 LD_/PYTHON/STEAM_COMPAT_/PROTON_/WINE/XDG_ 前缀。
+# 前缀均按大写不区分大小写匹配（Linux env key 区分大小写，但拒绝更严格更安全）。
+
+DANGEROUS_ENV_KEYS = frozenset({"PATH", "HOME", "USER", "SHELL", "IFS", "BASH_ENV", "ENV"})
+DANGEROUS_ENV_PREFIXES = ("LD_", "PYTHON", "STEAM_COMPAT_", "PROTON_", "WINE", "XDG_")
+
+
+def is_dangerous_env_key(key: Any) -> bool:
+    """危险/非法环境变量 key 返回 True。"""
+    text = str(key or "").strip()
+    if not text:
+        return True
+    normalized = text.upper()
+    if normalized in DANGEROUS_ENV_KEYS:
+        return True
+    return any(normalized.startswith(prefix) for prefix in DANGEROUS_ENV_PREFIXES)
+
+
+def is_safe_env_key(key: Any) -> bool:
+    """可安全分享/应用的环境变量 key。"""
+    return bool(_normalize_env_key(key)) and not is_dangerous_env_key(key)
+
+
+def sanitize_env(value: Any) -> Dict[str, str]:
+    """解析 env（dict / ``A=1`` 文本）并剔除危险变量，保留可分享的安全 key。"""
+    parsed = parse_env(value)
+    return {key: item for key, item in parsed.items() if is_safe_env_key(key)}
+
+
 def normalize_proton_tool(value: Any) -> str:
     """规范化 Proton 工具：空/auto/none/skip/disabled 或 ``[A-Za-z0-9._-]+``。"""
     text = str(value or "").strip()

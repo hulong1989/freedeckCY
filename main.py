@@ -659,6 +659,85 @@ class Plugin:
         except Exception as exc:
             return {"status": "error", "message": str(exc), "data": {}}
 
+    async def share_tianyi_game_profile(
+        self,
+        payload=None,
+        game_id: str = "",
+        include_env=False,
+        env_keys=None,
+        notes: str = "",
+    ) -> dict:
+        """分享本机启动配置到共享服务端（默认不带 env，需显式选择）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                include_env = payload.get("include_env", include_env)
+                env_keys = payload.get("env_keys", env_keys)
+                notes = str(payload.get("notes", notes) or "")
+            data = await self._get_tianyi_service().share_game_profile(
+                game_id,
+                include_env=include_env,
+                env_keys=env_keys,
+                notes=notes,
+            )
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def list_tianyi_shared_profiles(
+        self,
+        payload=None,
+        game_id: str = "",
+        platform: str = "",
+    ) -> dict:
+        """读取某游戏的共享启动配置列表；服务不可用时返回离线空列表。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                platform = str(payload.get("platform", platform) or "")
+            data = await self._get_tianyi_service().list_shared_game_profiles(game_id, platform)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def apply_tianyi_shared_profile(
+        self,
+        payload=None,
+        game_id: str = "",
+        profile_id: str = "",
+        env_keys=None,
+    ) -> dict:
+        """应用一条共享启动配置；env 默认不应用，需显式传 env_keys。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                profile_id = str(payload.get("profile_id", profile_id) or "")
+                env_keys = payload.get("env_keys", env_keys)
+            data = await self._get_tianyi_service().apply_shared_game_profile(
+                game_id,
+                profile_id,
+                env_keys=env_keys,
+            )
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def report_tianyi_shared_profile(
+        self,
+        payload=None,
+        profile_id: str = "",
+        reason: str = "用户举报",
+    ) -> dict:
+        """举报一条共享启动配置（仅远端）。"""
+        try:
+            if isinstance(payload, dict):
+                profile_id = str(payload.get("profile_id", profile_id) or "")
+                reason = str(payload.get("reason", reason) or "用户举报")
+            data = await self._get_tianyi_service().report_shared_profile(profile_id, reason)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
     async def get_tianyi_storage_options(self) -> dict:
         """下载/安装目录可选的存储位置（内置 + SD 卡）。"""
         try:
