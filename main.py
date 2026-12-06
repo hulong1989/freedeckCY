@@ -1847,3 +1847,132 @@ class Plugin:
             return self._feature_ok(data)
         except Exception as exc:
             return self._feature_error(exc)
+
+    # ------------------- 加载器生命周期：备份 / 原生 Mod / 卸载 / 目录 -------------------
+
+    async def list_tianyi_game_mod_loader_backups(
+        self, payload=None, game_id: str = ""
+    ) -> dict:
+        """列出加载器安装时备份的被覆盖文件。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().list_game_mod_loader_backups(game_id)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def restore_tianyi_game_mod_loader_backup(
+        self,
+        payload=None,
+        game_id: str = "",
+        backup_id: str = "",
+        loader_kind: str = "",
+    ) -> dict:
+        """恢复一个加载器安装备份（还原被覆盖的游戏文件）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                backup_id = str(
+                    payload.get("backup_id", payload.get("id", backup_id)) or ""
+                )
+                loader_kind = str(payload.get("loader_kind", loader_kind) or "")
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().restore_game_mod_loader_backup(
+                game_id=game_id,
+                backup_id=backup_id,
+                loader_kind=loader_kind,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def scan_tianyi_game_native_mods(
+        self, payload=None, game_id: str = "", loader_kind: str = ""
+    ) -> dict:
+        """扫描加载器原生 Mod 目录（loader_kind 为空时自动检测）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                loader_kind = str(payload.get("loader_kind", loader_kind) or "")
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().scan_game_native_mods(
+                game_id=game_id,
+                loader_kind=loader_kind,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def set_tianyi_game_native_mod_enabled(
+        self,
+        payload=None,
+        game_id: str = "",
+        loader_kind: str = "",
+        mod_path: str = "",
+        enabled: bool = True,
+    ) -> dict:
+        """启用/禁用加载器原生 Mod（不经过 mod_manager 部署）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                loader_kind = str(payload.get("loader_kind", loader_kind) or "")
+                mod_path = str(payload.get("mod_path", mod_path) or "")
+                enabled = payload.get("enabled", enabled)
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().set_game_native_mod_enabled(
+                game_id=game_id,
+                loader_kind=loader_kind,
+                mod_path=mod_path,
+                enabled=self._feature_bool(enabled, True),
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def uninstall_tianyi_game_mod_loader(
+        self,
+        payload=None,
+        game_id: str = "",
+        loader_kind: str = "",
+        remove_mods: bool = False,
+    ) -> dict:
+        """卸载 Mod 加载器自身文件（默认保留原生 Mod 目录）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                loader_kind = str(payload.get("loader_kind", loader_kind) or "")
+                remove_mods = payload.get("remove_mods", remove_mods)
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().uninstall_game_mod_loader(
+                game_id=game_id,
+                loader_kind=loader_kind,
+                remove_mods=self._feature_bool(remove_mods, False),
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def open_tianyi_game_loader_folder(
+        self, payload=None, game_id: str = "", loader_kind: str = ""
+    ) -> dict:
+        """用系统文件管理器打开加载器原生 Mod 目录（不存在时先创建）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                loader_kind = str(payload.get("loader_kind", loader_kind) or "")
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().open_game_loader_folder(
+                game_id=game_id,
+                loader_kind=loader_kind,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)

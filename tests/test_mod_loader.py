@@ -10,6 +10,11 @@
 - set_native_mod_enabled：BepInEx / MelonLoader 的 .dll ↔ .dll.disabled、
   SMAPI / MelonLoader 的 Mods ↔ Mods.disabled、ReShade/SKSE 不支持、路径安全；
 - remove_loader：默认保留 Mod、remove_mods 全删、各加载器卸载、幂等、错误路径；
+- list_loader_backups：字段 / 排序 / 只读 / 符号链接与损坏备份跳过；
+- restore_loader_backup：真实安装备份往返恢复、覆盖 / 新建、非法 ID / 越界 /
+  符号链接、备份保留可重复恢复、回滚、loader_kind 提示；
+- scan_native_mods：各加载器原生启停状态识别、ReShade 不支持、只读、符号链接；
+- uninstall_loader：默认保留 / remove_mods 删除、幂等、错误路径；
 - 所有公开返回值 JSON-safe；模块不联网、不执行加载器、只新建源目录之外的文件。
 
 全部使用 pytest tmp_path：不联网、不触碰用户真实目录。
@@ -21,6 +26,7 @@ import inspect as py_inspect
 import json
 import os
 import stat
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -1306,3 +1312,683 @@ def test_functions_accept_symlinked_game_root(tmp_path: Path):
     info = ml.detect_loader(linked)
     assert info["mod_dir"] == str(linked / "BepInEx" / "plugins")
     assert_json_safe(info)
+
+
+# ===========================================================================
+# 10. list_loader_backups：安装备份只读浏览
+# ===========================================================================
+
+
+def make_backup(game: Path, backup_id: str, files: dict) -> Path:
+    """在 game/.freedeckcy-loader-backup/<backup_id>/ 下按 files 建备份。"""
+    return build(Path(game) / ml.BACKUP_DIR_NAME / backup_id, files)
+
+
+def try_symlink(target, link) -> bool:
+    """尝试创建符号链接；平台不支持时返回 False（调用方 skip）。"""
+    try:
+        Path(link).symlink_to(target)
+        return True
+    except (OSError, NotImplementedError):
+        return False
+
+
+def test_list_loader_backups_without_dir(game: Path):
+    info = ml.list_loader_backups(game)
+    assert info == {"items": [], "total": 0, "backup_dir": "", "warnings": []}
+    assert_json_safe(info)
+
+
+def test_list_loader_backups_missing_game_root_raises(tmp_path: Path):
+    with pytest.raises(ml.ModLoaderError):
+        ml.list_loader_backups(tmp_path / "not-here")
+    path = tmp_path / "game.bin"
+    path.write_bytes(b"x")
+    with pytest.raises(ml.ModLoaderError):
+        ml.list_loader_backups(path)
+
+
+def test_list_loader_backups_fields_and_order(game: Path):
+    make_backup(game, "20260101-010101", {"a.dll": b"a", "b.dll": b"bb"})
+    make_backup(game, "20260103-030303", {"c.dll": b"ccc"})
+    make_backup(game, "20260102-020202", {"d.dll": b"dddd"})
+    info = ml.list_loader_backups(game)
+    assert info["total"] == 3
+    assert [item["id"] for item in info["items"]] == [
+        "20260103-030303",
+        "20260102-020202",
+        "20260101-010101",
+    ]
+    newest = info["items"][0]
+    assert newest["path"] == str(game / ml.BACKUP_DIR_NAME / "20260103-030303")
+    assert newest["files"] == ["c.dll"]
+    assert newest["file_count"] == 1
+    assert newest["size_bytes"] == 3
+    assert newest["created_at"] == "2026-01-03T03:03:03"
+    datetime.fromisoformat(newest["created_at"])
+    again = ml.list_loader_backups(game)
+    assert again["items"][2]["files"] == ["a.dll", "b.dll"]
+    assert again["items"][2]["size_bytes"] == 3
+    assert info["backup_dir"] == str(game / ml.BACKUP_DIR_NAME)
+    assert_json_safe(info)
+
+
+def test_list_loader_backups_from_real_install(game: Path, mod_root: Path):
+    build(game, {"winhttp.dll": b"OLD"})
+    first = ml.install_loader(game, "beplinex", beplinex_source(mod_root))
+    assert first["backup_dir"]
+    (game / "winhttp.dll").write_bytes(b"NEWER")
+    second = ml.install_loader(game, "beplinex", beplinex_source(mod_root))
+    assert second["backup_dir"]
+    assert second["backup_dir"] != first["backup_dir"]
+
+    info = ml.list_loader_backups(game)
+    assert info["total"] == 2
+    ids = [item["id"] for item in info["items"]]
+    assert ids[0] == Path(second["backup_dir"]).name
+    assert ids[1] == Path(first["backup_dir"]).name
+    for item in info["items"]:
+        assert item["loader_kind"] == "beplinex"
+        assert "winhttp.dll" in item["files"]
+        assert item["size_bytes"] == sum(
+            (Path(item["path"]) / rel).stat().st_size for rel in item["files"]
+        )
+    # 恢复最旧备份里的旧 winhttp.dll
+    result = ml.restore_loader_backup(game, ids[1])
+    assert read_bytes(game / "winhttp.dll") == b"OLD"
+    assert result["restored_files"] == ["winhttp.dll"]
+
+
+def test_list_loader_backups_skips_empty_broken_and_loose(game: Path, tmp_path: Path):
+    make_backup(game, "20260101-000000", {})
+    broken = make_backup(game, "20260102-000000", {})
+    secret = tmp_path / "secret.dll"
+    secret.write_bytes(b"SECRET")
+    if not try_symlink(secret, broken / "link.dll"):
+        pytest.skip("当前平台不支持创建符号链接")
+    build(game, {ml.BACKUP_DIR_NAME + "/loose.txt": "x"})
+    info = ml.list_loader_backups(game)
+    assert info["items"] == []
+    assert info["total"] == 0
+    joined = "\n".join(info["warnings"])
+    assert "20260101-000000" in joined
+    assert "20260102-000000" in joined
+    assert "loose.txt" in joined
+    assert "SECRET" not in json.dumps(info)
+
+
+def test_list_loader_backups_skips_symlinked_backup(game: Path, tmp_path: Path):
+    outside = tmp_path / "outside-backup"
+    build(outside, {"evil.dll": b"SECRET"})
+    backup_root = game / ml.BACKUP_DIR_NAME
+    backup_root.mkdir(parents=True)
+    if not try_symlink(outside, backup_root / "20260101-000000"):
+        pytest.skip("当前平台不支持创建符号链接")
+    info = ml.list_loader_backups(game)
+    assert info["items"] == []
+    assert info["warnings"]
+    assert "SECRET" not in json.dumps(info)
+
+
+def test_list_loader_backups_symlinked_root_is_graceful(game: Path, tmp_path: Path):
+    outside = tmp_path / "outside-root"
+    build(outside, {"20260101-000000/winhttp.dll": b"x"})
+    if not try_symlink(outside, game / ml.BACKUP_DIR_NAME):
+        pytest.skip("当前平台不支持创建符号链接")
+    info = ml.list_loader_backups(game)
+    assert info["items"] == []
+    assert info["total"] == 0
+    assert info["warnings"]
+    assert info["backup_dir"] == str(game / ml.BACKUP_DIR_NAME)
+
+
+def test_list_loader_backups_hidden_entries(game: Path):
+    make_backup(game, "20260101-000000", {".doorstop_version": b"v", "a.dll": b"a"})
+    backup_root = game / ml.BACKUP_DIR_NAME
+    (backup_root / ".DS_Store").write_bytes(b"junk")
+    (backup_root / ".hidden-backup").mkdir()
+    info = ml.list_loader_backups(game)
+    assert info["total"] == 1
+    assert info["items"][0]["files"] == [".doorstop_version", "a.dll"]
+
+
+def test_list_loader_backups_loader_kind_inference(game: Path):
+    make_backup(game, "20260101-000000", {"MelonLoader/MelonLoader.dll": b"x"})
+    make_backup(game, "20260102-000000", {"StardewModdingAPI": b"x"})
+    make_backup(game, "20260103-000000", {"game.exe": b"x"})
+    by_id = {item["id"]: item for item in ml.list_loader_backups(game)["items"]}
+    assert by_id["20260101-000000"]["loader_kind"] == "melonloader"
+    assert by_id["20260102-000000"]["loader_kind"] == "smapi"
+    assert by_id["20260103-000000"]["loader_kind"] == ""
+
+
+def test_list_loader_backups_is_read_only(game: Path):
+    make_backup(game, "20260101-000000", {"a.dll": b"a"})
+    before = snapshot(game)
+    ml.list_loader_backups(game)
+    assert snapshot(game) == before
+
+
+# ===========================================================================
+# 11. restore_loader_backup：安全恢复
+# ===========================================================================
+
+
+def test_restore_roundtrip_and_repeatable(game: Path, mod_root: Path):
+    build(game, {"winhttp.dll": b"OLD"})
+    install = ml.install_loader(game, "beplinex", beplinex_source(mod_root))
+    backup_dir = Path(install["backup_dir"])
+    backup_id = backup_dir.name
+    backup_snapshot = snapshot(backup_dir)
+    (game / "winhttp.dll").write_bytes(b"REPLACED")
+
+    result = ml.restore_loader_backup(game, backup_id)
+    assert result["backup_id"] == backup_id
+    assert result["restored_files"] == ["winhttp.dll"]
+    assert result["backup_dir"] == install["backup_dir"]
+    assert result["loader_kind"] == "beplinex"
+    assert read_bytes(game / "winhttp.dll") == b"OLD"
+    assert snapshot(backup_dir) == backup_snapshot  # 备份目录保留且未被改动
+    assert_json_safe(result)
+
+    again = ml.restore_loader_backup(game, backup_id, loader_kind="beplinex")
+    assert again["restored_files"] == ["winhttp.dll"]
+    assert read_bytes(game / "winhttp.dll") == b"OLD"
+    assert not again["warnings"]
+    assert ml.list_loader_backups(game)["total"] == 1
+
+
+def test_restore_overwrites_and_creates(game: Path):
+    make_backup(
+        game,
+        "20260101-000000",
+        {"BepInEx/plugins/MyMod.dll": b"MOD", "winhttp.dll": b"BACKUP"},
+    )
+    build(game, {"winhttp.dll": b"CURRENT"})
+    result = ml.restore_loader_backup(game, "20260101-000000")
+    assert result["restored_files"] == [
+        "BepInEx/plugins/MyMod.dll",
+        "winhttp.dll",
+    ]
+    assert read_bytes(game / "winhttp.dll") == b"BACKUP"
+    assert read_bytes(game / "BepInEx" / "plugins" / "MyMod.dll") == b"MOD"
+    assert result["warnings"] == []
+
+
+@pytest.mark.parametrize(
+    "bad_id",
+    [
+        "",
+        "   ",
+        ".",
+        "..",
+        ".hidden",
+        "a/b",
+        "a\\b",
+        "/abs/path",
+        "C:\\evil",
+        "x\x00y",
+        "a" * 101,
+    ],
+)
+def test_restore_rejects_unsafe_backup_id(game: Path, bad_id: str):
+    make_backup(game, "20260101-000000", {"winhttp.dll": b"OK"})
+    with pytest.raises(ml.ModLoaderError):
+        ml.restore_loader_backup(game, bad_id)
+    assert not (game / "winhttp.dll").exists()
+
+
+def test_restore_missing_backup_raises(game: Path):
+    make_backup(game, "20260101-000000", {"a.dll": b"a"})
+    with pytest.raises(ml.ModLoaderError):
+        ml.restore_loader_backup(game, "20200101-000000")
+
+
+def test_restore_empty_backup_raises(game: Path):
+    make_backup(game, "20260101-000000", {})
+    with pytest.raises(ml.ModLoaderError):
+        ml.restore_loader_backup(game, "20260101-000000")
+
+
+def test_restore_missing_game_root_raises(tmp_path: Path):
+    with pytest.raises(ml.ModLoaderError):
+        ml.restore_loader_backup(tmp_path / "not-here", "20260101-000000")
+
+
+def test_restore_symlinked_root_raises(game: Path, tmp_path: Path):
+    outside = tmp_path / "outside-root"
+    build(outside, {"20260101-000000/winhttp.dll": b"x"})
+    if not try_symlink(outside, game / ml.BACKUP_DIR_NAME):
+        pytest.skip("当前平台不支持创建符号链接")
+    with pytest.raises(ml.ModLoaderError):
+        ml.restore_loader_backup(game, "20260101-000000")
+
+
+def test_restore_symlinked_backup_dir_raises(game: Path, tmp_path: Path):
+    outside = tmp_path / "outside-backup"
+    build(outside, {"winhttp.dll": b"x"})
+    backup_root = game / ml.BACKUP_DIR_NAME
+    backup_root.mkdir(parents=True)
+    if not try_symlink(outside, backup_root / "20260101-000000"):
+        pytest.skip("当前平台不支持创建符号链接")
+    with pytest.raises(ml.ModLoaderError):
+        ml.restore_loader_backup(game, "20260101-000000")
+    assert not (game / "winhttp.dll").exists()
+
+
+def test_restore_skips_symlink_entries(game: Path, tmp_path: Path):
+    secret = tmp_path / "secret.txt"
+    secret.write_bytes(b"SECRET")
+    backup_dir = make_backup(game, "20260101-000000", {"winhttp.dll": b"OK"})
+    if not try_symlink(secret, backup_dir / "evil.dll"):
+        pytest.skip("当前平台不支持创建符号链接")
+    result = ml.restore_loader_backup(game, "20260101-000000")
+    assert result["restored_files"] == ["winhttp.dll"]
+    assert result["warnings"]
+    assert not (game / "evil.dll").exists()
+    assert read_bytes(game / "winhttp.dll") == b"OK"
+
+
+def test_restore_refuses_backup_dir_target(game: Path):
+    make_backup(
+        game,
+        "20260101-000000",
+        {ml.BACKUP_DIR_NAME + "/evil.dll": b"x"},
+    )
+    with pytest.raises(ml.ModLoaderError):
+        ml.restore_loader_backup(game, "20260101-000000")
+    assert not (game / ml.BACKUP_DIR_NAME / "evil.dll").exists()
+
+
+def test_restore_target_occupied_by_dir_has_no_side_effect(game: Path):
+    make_backup(game, "20260101-000000", {"a.dll": b"A", "zz.dll": b"Z"})
+    (game / "zz.dll").mkdir(parents=True)
+    with pytest.raises(ml.ModLoaderError):
+        ml.restore_loader_backup(game, "20260101-000000")
+    assert not (game / "a.dll").exists()
+    assert (game / "zz.dll").is_dir()
+
+
+def test_restore_rejects_symlink_ancestor_target(game: Path, tmp_path: Path):
+    make_backup(
+        game,
+        "20260101-000000",
+        {"BepInEx/core/BepInEx.dll": b"X", "a.dll": b"A"},
+    )
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    if not try_symlink(outside, game / "BepInEx"):
+        pytest.skip("当前平台不支持创建符号链接")
+    before = snapshot(game)
+    with pytest.raises(ml.ModLoaderError):
+        ml.restore_loader_backup(game, "20260101-000000")
+    assert not (game / "a.dll").exists()
+    assert list(outside.iterdir()) == []
+    assert snapshot(game) == before
+
+
+def test_restore_rejects_symlinked_target_file(game: Path, tmp_path: Path):
+    make_backup(game, "20260101-000000", {"a.dll": b"A"})
+    outside = tmp_path / "outside.dll"
+    outside.write_bytes(b"OUTSIDE")
+    if not try_symlink(outside, game / "a.dll"):
+        pytest.skip("当前平台不支持创建符号链接")
+    with pytest.raises(ml.ModLoaderError):
+        ml.restore_loader_backup(game, "20260101-000000")
+    assert read_bytes(outside) == b"OUTSIDE"
+    assert (game / "a.dll").is_symlink()
+
+
+def test_restore_rollback_on_copy_failure(game: Path, monkeypatch):
+    make_backup(game, "20260101-000000", {"a.dll": b"BACKUP-A", "b.dll": b"BACKUP-B"})
+    build(game, {"a.dll": b"CURRENT-A"})
+    original = ml._copy_regular_file
+
+    def failing_copy(src, dst):
+        if str(dst).endswith("b.dll"):
+            raise OSError("模拟复制失败")
+        return original(src, dst)
+
+    monkeypatch.setattr(ml, "_copy_regular_file", failing_copy)
+    with pytest.raises(OSError):
+        ml.restore_loader_backup(game, "20260101-000000")
+    # 已覆盖的 a.dll 回滚到恢复前内容，新建的 b.dll 被清理
+    assert read_bytes(game / "a.dll") == b"CURRENT-A"
+    assert not (game / "b.dll").exists()
+    # 备份本身不受影响
+    assert read_bytes(game / ml.BACKUP_DIR_NAME / "20260101-000000" / "a.dll") == b"BACKUP-A"
+
+
+def test_restore_loader_kind_hint(game: Path):
+    make_backup(game, "20260101-000000", {"winhttp.dll": b"BACKUP"})
+    # 传入合法 kind：不接受推断歧义
+    result = ml.restore_loader_backup(game, "20260101-000000", loader_kind="beplinex")
+    assert result["loader_kind"] == "beplinex"
+    assert result["warnings"] == []
+    # 与推断不一致：仅 warning，不阻止恢复
+    result = ml.restore_loader_backup(game, "20260101-000000", loader_kind="melonloader")
+    assert result["loader_kind"] == "melonloader"
+    assert result["warnings"]
+    assert read_bytes(game / "winhttp.dll") == b"BACKUP"
+    # 未知 kind 直接报错
+    with pytest.raises(ml.ModLoaderError):
+        ml.restore_loader_backup(game, "20260101-000000", loader_kind="nope")
+
+
+# ===========================================================================
+# 12. scan_native_mods：原生 Mod 只读扫描
+# ===========================================================================
+
+
+def test_scan_native_mods_beplinex_states(game: Path):
+    build(
+        game,
+        {
+            "BepInEx/plugins/Enabled.dll": b"E",
+            "BepInEx/plugins/Disabled.dll.disabled": b"DD",
+            "BepInEx/plugins/ModDir/mod.dll": b"12345",
+            "BepInEx/plugins/notes.txt": "not a mod",
+            "BepInEx/plugins/.DS_Store": b"junk",
+            "BepInEx/plugins.disabled/OffDir/x.dll": b"zz",
+        },
+    )
+    info = ml.scan_native_mods(game, "beplinex")
+    assert info["supported"] is True
+    assert info["loader_kind"] == "beplinex"
+    assert info["loader_name"] == "BepInEx"
+    assert info["mod_dir"] == str(game / "BepInEx" / "plugins")
+    by_path = {item["path"]: item for item in info["items"]}
+    assert set(by_path) == {
+        "BepInEx/plugins/Enabled.dll",
+        "BepInEx/plugins/Disabled.dll.disabled",
+        "BepInEx/plugins/ModDir",
+        "BepInEx/plugins.disabled/OffDir",
+    }
+    assert by_path["BepInEx/plugins/Enabled.dll"]["enabled"] is True
+    assert by_path["BepInEx/plugins/Enabled.dll"]["kind"] == "file"
+    assert by_path["BepInEx/plugins/Enabled.dll"]["is_dir"] is False
+    assert by_path["BepInEx/plugins/Enabled.dll"]["size_bytes"] == 1
+    disabled = by_path["BepInEx/plugins/Disabled.dll.disabled"]
+    assert disabled["enabled"] is False
+    assert disabled["name"] == "Disabled.dll"
+    mod_dir = by_path["BepInEx/plugins/ModDir"]
+    assert mod_dir["kind"] == "dir" and mod_dir["is_dir"] is True
+    assert mod_dir["enabled"] is True
+    assert mod_dir["size_bytes"] == 5
+    assert by_path["BepInEx/plugins.disabled/OffDir"]["enabled"] is False
+    assert by_path["BepInEx/plugins/Enabled.dll"]["abs_path"] == str(
+        game / "BepInEx" / "plugins" / "Enabled.dll"
+    )
+    assert info["enabled_count"] == 2
+    assert info["disabled_count"] == 2
+    assert info["warnings"] == []
+    assert_json_safe(info)
+
+
+def test_scan_native_mods_melonloader_layouts(game: Path):
+    build(
+        game,
+        {
+            "Mods/Enabled.dll": b"1",
+            "Mods/Disabled.dll.disabled": b"2",
+            "Mods/ModDir/mod.dll": b"3",
+            "Mods.disabled/OffDir/mod.dll": b"4",
+            "MelonLoader/Mods/AliasDir/x.dll": b"5",
+            "MelonLoader/Mods.disabled/AliasOff/y.dll": b"6",
+        },
+    )
+    info = ml.scan_native_mods(game, "melonloader")
+    assert info["mod_dir"] == str(game / "Mods")
+    by_path = {item["path"]: item for item in info["items"]}
+    assert set(by_path) == {
+        "Mods/Enabled.dll",
+        "Mods/Disabled.dll.disabled",
+        "Mods/ModDir",
+        "Mods.disabled/OffDir",
+        "MelonLoader/Mods/AliasDir",
+        "MelonLoader/Mods.disabled/AliasOff",
+    }
+    assert by_path["Mods/Enabled.dll"]["enabled"] is True
+    assert by_path["Mods/Disabled.dll.disabled"]["enabled"] is False
+    assert by_path["Mods/ModDir"]["enabled"] is True
+    assert by_path["Mods.disabled/OffDir"]["enabled"] is False
+    assert by_path["MelonLoader/Mods/AliasDir"]["enabled"] is True
+    assert by_path["MelonLoader/Mods.disabled/AliasOff"]["enabled"] is False
+    assert info["enabled_count"] == 3
+    assert info["disabled_count"] == 3
+    assert_json_safe(info)
+
+
+def test_scan_native_mods_smapi_dirs_only(game: Path):
+    build(
+        game,
+        {
+            "Mods/ModA/manifest.json": "{}",
+            "Mods/ModB/manifest.json": "{}",
+            "Mods/readme.txt": "not a mod",
+            "Mods.disabled/OffMod/manifest.json": "{}",
+        },
+    )
+    info = ml.scan_native_mods(game, "smapi")
+    assert info["supported"] is True
+    assert info["mod_dir"] == str(game / "Mods")
+    assert [item["path"] for item in info["items"]] == [
+        "Mods/ModA",
+        "Mods/ModB",
+        "Mods.disabled/OffMod",
+    ]
+    assert all(item["kind"] == "dir" for item in info["items"])
+    assert [item["enabled"] for item in info["items"]] == [True, True, False]
+    assert [item["name"] for item in info["items"]] == ["ModA", "ModB", "OffMod"]
+    assert_json_safe(info)
+
+
+def test_scan_native_mods_skse_plugins(game: Path):
+    build(
+        game,
+        {
+            "Data/SKSE/Plugins/foo.dll": b"F",
+            "Data/SKSE/Plugins/bar.dll.disabled": b"B",
+            "Data/SKSE/Plugins/SubDir/x.dll": b"S",
+        },
+    )
+    info = ml.scan_native_mods(game, "skse")
+    assert info["supported"] is True
+    assert info["mod_dir"] == str(game / "Data" / "SKSE" / "Plugins")
+    by_path = {item["path"]: item for item in info["items"]}
+    assert set(by_path) == {
+        "Data/SKSE/Plugins/foo.dll",
+        "Data/SKSE/Plugins/bar.dll.disabled",
+        "Data/SKSE/Plugins/SubDir",
+    }
+    assert by_path["Data/SKSE/Plugins/foo.dll"]["enabled"] is True
+    assert by_path["Data/SKSE/Plugins/bar.dll.disabled"]["enabled"] is False
+    assert by_path["Data/SKSE/Plugins/SubDir"]["enabled"] is True
+    assert_json_safe(info)
+
+
+def test_scan_native_mods_reshade_unsupported(game: Path):
+    info = ml.scan_native_mods(game, "reshade")
+    assert info["supported"] is False
+    assert info["items"] == []
+    assert info["mod_dir"] == ""
+    assert info["loader_kind"] == "reshade"
+    assert info["message"]
+    assert_json_safe(info)
+
+
+def test_scan_native_mods_unknown_or_missing_raises(game: Path, tmp_path: Path):
+    with pytest.raises(ml.ModLoaderError):
+        ml.scan_native_mods(game, "definitely-not-a-loader")
+    with pytest.raises(ml.ModLoaderError):
+        ml.scan_native_mods(game, "")
+    with pytest.raises(ml.ModLoaderError):
+        ml.scan_native_mods(tmp_path / "not-here", "beplinex")
+
+
+def test_scan_native_mods_not_installed_is_graceful(game: Path):
+    expected_mod_dirs = {
+        "beplinex": game / "BepInEx" / "plugins",
+        "melonloader": game / "Mods",
+        "smapi": game / "Mods",
+        "skse": game / "Data" / "SKSE" / "Plugins",
+    }
+    for kind, expected in expected_mod_dirs.items():
+        info = ml.scan_native_mods(game, kind)
+        assert info["supported"] is True
+        assert info["items"] == []
+        assert info["mod_dir"] == str(expected)
+        assert info["message"]
+        assert info["supported"] is True
+        assert_json_safe(info)
+
+
+def test_scan_native_mods_is_read_only(game: Path):
+    build(game, {"Mods/MyMod/manifest.json": "{}"})
+    before = snapshot(game)
+    ml.scan_native_mods(game, "melonloader")
+    ml.scan_native_mods(game, "smapi")
+    assert snapshot(game) == before
+
+
+def test_scan_native_mods_skips_symlinks(game: Path, tmp_path: Path):
+    build(game, {"Mods/RealMod/manifest.json": "{}"})
+    secret = tmp_path / "secret.dll"
+    secret.write_bytes(b"SECRET")
+    if not try_symlink(secret, game / "Mods" / "Evil.dll"):
+        pytest.skip("当前平台不支持创建符号链接")
+    outside_dir = tmp_path / "outside-mods"
+    build(outside_dir, {"EvilMod/manifest.json": "{}"})
+    if not try_symlink(outside_dir, game / "Mods.disabled"):
+        pytest.skip("当前平台不支持创建符号链接")
+    info = ml.scan_native_mods(game, "smapi")
+    assert [item["name"] for item in info["items"]] == ["RealMod"]
+    assert info["warnings"]
+    assert_json_safe(info)
+
+
+def test_scan_native_mods_dir_size_ignores_symlinks(game: Path, tmp_path: Path):
+    build(
+        game,
+        {
+            "Mods/ModA/manifest.json": "{}",
+            "Mods/ModA/sub/mod.dll": b"12345",
+        },
+    )
+    big = tmp_path / "big.bin"
+    big.write_bytes(b"x" * 4096)
+    if not try_symlink(big, game / "Mods" / "ModA" / "big.bin"):
+        pytest.skip("当前平台不支持创建符号链接")
+    info = ml.scan_native_mods(game, "melonloader")
+    item = next(item for item in info["items"] if item["name"] == "ModA")
+    assert item["size_bytes"] == 2 + 5
+
+
+# ===========================================================================
+# 13. uninstall_loader：卸载包装
+# ===========================================================================
+
+
+def test_uninstall_loader_default_keeps_mods(game: Path, mod_root: Path):
+    ml.install_loader(game, "beplinex", beplinex_source(mod_root))
+    build(game, {"BepInEx/plugins/MyMod.dll": b"M"})
+    result = ml.uninstall_loader(game, "beplinex")
+    assert result["loader_kind"] == "beplinex"
+    assert "BepInEx/core" in result["removed"]
+    assert "winhttp.dll" in result["removed"]
+    assert result["kept_mods"] == ["BepInEx/plugins"]
+    assert result["remove_mods"] is False
+    assert result["installed"] is False
+    assert (game / "BepInEx" / "plugins" / "MyMod.dll").is_file()
+    assert not (game / "winhttp.dll").exists()
+    assert_json_safe(result)
+
+
+def test_uninstall_loader_remove_mods(game: Path, mod_root: Path):
+    ml.install_loader(game, "beplinex", beplinex_source(mod_root))
+    build(game, {"BepInEx/plugins/MyMod.dll": b"M"})
+    result = ml.uninstall_loader(game, "beplinex", remove_mods=True)
+    assert result["remove_mods"] is True
+    assert result["kept_mods"] == []
+    assert "BepInEx/plugins" in result["removed"]
+    assert not (game / "BepInEx").exists()
+    assert_json_safe(result)
+
+
+def test_uninstall_loader_smapi_keeps_mods(game: Path, mod_root: Path):
+    ml.install_loader(game, "smapi", smapi_source(mod_root))
+    build(game, {"Mods/MyMod/manifest.json": "{}"})
+    result = ml.uninstall_loader(game, "smapi")
+    assert result["loader_kind"] == "smapi"
+    assert result["kept_mods"] == ["Mods"]
+    assert (game / "Mods" / "MyMod" / "manifest.json").is_file()
+    assert not (game / "StardewModdingAPI").exists()
+    assert result["installed"] is False
+
+
+def test_uninstall_loader_not_installed_idempotent(game: Path):
+    build(game, {"Mods/MyMod/manifest.json": "{}"})
+    result = ml.uninstall_loader(game, "smapi")
+    assert result["removed"] == []
+    assert result["kept_mods"] == ["Mods"]
+    assert result["installed"] is False
+    assert "无需移除" in result["message"]
+    assert (game / "Mods" / "MyMod").is_dir()
+    assert_json_safe(result)
+
+
+def test_uninstall_loader_errors(game: Path, tmp_path: Path):
+    with pytest.raises(ml.ModLoaderError):
+        ml.uninstall_loader(game, "definitely-not-a-loader")
+    with pytest.raises(ml.ModLoaderError):
+        ml.uninstall_loader(game, "")
+    with pytest.raises(ml.ModLoaderError):
+        ml.uninstall_loader(tmp_path / "not-here", "beplinex")
+
+
+# ===========================================================================
+# 14. 新 API 契约 / JSON-safety
+# ===========================================================================
+
+
+def test_new_public_api_contract():
+    for name in (
+        "list_loader_backups",
+        "restore_loader_backup",
+        "scan_native_mods",
+        "uninstall_loader",
+    ):
+        assert name in ml.__all__, name
+        assert callable(getattr(ml, name))
+
+    restore_params = py_inspect.signature(ml.restore_loader_backup).parameters
+    assert list(restore_params) == ["game_root", "backup_id", "loader_kind"]
+    assert (
+        restore_params["loader_kind"].kind is py_inspect.Parameter.KEYWORD_ONLY
+    )
+    assert restore_params["loader_kind"].default == ""
+
+    uninstall_params = py_inspect.signature(ml.uninstall_loader).parameters
+    assert list(uninstall_params) == ["game_root", "loader_kind", "remove_mods"]
+    assert uninstall_params["remove_mods"].kind is py_inspect.Parameter.KEYWORD_ONLY
+    assert uninstall_params["remove_mods"].default is False
+
+
+def test_new_api_callable_via_getattr(tmp_path: Path):
+    root = tmp_path / "game"
+    root.mkdir()
+    assert getattr(ml, "list_loader_backups")(root)["total"] == 0
+    for kind in ("beplinex", "melonloader", "smapi", "skse", "reshade"):
+        assert getattr(ml, "scan_native_mods")(root, kind)["loader_kind"] == kind
+    assert getattr(ml, "uninstall_loader")(root, "beplinex")["removed"] == []
+
+
+def test_new_api_json_safe_on_empty_game(tmp_path: Path):
+    root = tmp_path / "game"
+    root.mkdir()
+    assert_json_safe(ml.list_loader_backups(root))
+    for kind in ("beplinex", "melonloader", "smapi", "skse", "reshade"):
+        assert_json_safe(ml.scan_native_mods(root, kind))
+    assert_json_safe(ml.uninstall_loader(root, "beplinex"))
+    make_backup(root, "20260101-000000", {"winhttp.dll": b"x"})
+    assert_json_safe(ml.restore_loader_backup(root, "20260101-000000"))

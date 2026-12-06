@@ -14,7 +14,16 @@
 - ``set_native_mod_enabled``：直接启停加载器原生 Mod（BepInEx/MelonLoader 的
   ``.dll`` ↔ ``.dll.disabled``，SMAPI/MelonLoader 的 ``Mods/<name>`` ↔
   ``Mods.disabled/<name>``）；ReShade / SKSE 不支持，返回 ``False``；
-- ``remove_loader``：只卸载加载器自身的标记文件 / 目录，默认保留 Mod 目录。
+- ``remove_loader``：只卸载加载器自身的标记文件 / 目录，默认保留 Mod 目录；
+- ``list_loader_backups``：只读列出 ``.freedeckcy-loader-backup/`` 下的安装备份
+  （文件清单 / 大小 / 时间 / 推断的加载器类型），跳过符号链接与损坏备份；
+- ``restore_loader_backup``：把一个安装备份安全恢复回游戏目录（覆盖前校验、
+  失败 best effort 回滚；备份目录保留，可重复恢复）；
+- ``scan_native_mods``：只读扫描加载器原生 Mod 目录，识别现有启用 / 禁用状态
+  （``.dll`` ↔ ``.dll.disabled``、``Mods`` ↔ ``Mods.disabled``）；
+  ReShade 不支持原生扫描（``supported=False``）；
+- ``uninstall_loader``：``remove_loader`` 的便捷包装，返回
+  ``{removed, kept_mods, message}``，默认保留 Mod 目录。
 
 安全边界
 --------
@@ -35,7 +44,11 @@
         install_loader(game_root, info["recommended"], "/home/deck/Downloads/SMAPI")
     mod_info = classify_loader_files("/home/deck/Downloads/MyMod", "smapi")
     set_native_mod_enabled(game_root, "smapi", "Mods/MyMod", False)
-    remove_loader(game_root, "smapi")            # 默认保留 Mods/
+    backups = list_loader_backups(game_root)
+    if backups["items"]:
+        restore_loader_backup(game_root, backups["items"][0]["id"])
+    scan_native_mods(game_root, "smapi")         # 只读扫描 Mods/ 与 Mods.disabled/
+    uninstall_loader(game_root, "smapi")         # 默认保留 Mods/
 """
 
 from __future__ import annotations
@@ -62,10 +75,14 @@ __all__ = [
     "BACKUP_DIR_NAME",
     "detect_loader",
     "install_loader",
+    "list_loader_backups",
     "loader_mod_dir",
     "classify_loader_files",
+    "restore_loader_backup",
+    "scan_native_mods",
     "set_native_mod_enabled",
     "remove_loader",
+    "uninstall_loader",
 ]
 
 # ---------------------------------------------------------------------------
@@ -88,6 +105,9 @@ MAX_NAME = 100
 """展示名 / 版本号的最大长度。"""
 
 MAX_PATH_LEN = 4096
+
+MAX_NATIVE_MOD_ITEMS = 5000
+"""``scan_native_mods`` 单次最多返回的原生 Mod 条目数（防误选巨大目录）。"""
 
 
 # ---------------------------------------------------------------------------
@@ -1920,3 +1940,715 @@ def remove_loader(
             "message": message,
             "warnings": warnings,
         }
+
+
+# ---------------------------------------------------------------------------
+# 公开：安装备份浏览 / 恢复
+# ---------------------------------------------------------------------------
+#
+# ``install_loader`` 把被覆盖的加载器文件备份到
+# ``<game_root>/.freedeckcy-loader-backup/<timestamp>/``，目录名即备份 ID。
+# 下面两个 API 让上层 UI 能列出并恢复这些备份；全部相对路径均为 POSIX 风格，
+# 返回值 JSON-safe。
+
+_BACKUP_ID_RE = re.compile(r"^(\d{8}-\d{6})(?:-(\d+))?$")
+"""备份目录名（``YYYYmmdd-HHMMSS``，同秒重复时带 ``-N`` 后缀）。"""
+
+
+def _backup_created(name: str, path: str) -> Tuple[float, str]:
+    """返回备份的 (排序时间戳, 本地 ISO 时间字符串)。
+
+    优先从目录名解析（install_loader 生成的目录名就是本地时间），
+    解析失败时退化为目录 mtime；都失败时返回 ``(0.0, "")``。
+    """
+    match = _BACKUP_ID_RE.match(name)
+    if match:
+        try:
+            parsed = time.strptime(match.group(1), "%Y%m%d-%H%M%S")
+            stamp = time.mktime(parsed)
+            return stamp, time.strftime("%Y-%m-%dT%H:%M:%S", parsed)
+        except (OverflowError, OSError, ValueError):
+            pass
+    try:
+        stamp = os.path.getmtime(path)
+    except OSError:
+        stamp = 0.0
+    try:
+        return stamp, time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(stamp))
+    except (OverflowError, OSError, ValueError):  # pragma: no cover - 平台时间异常
+        return 0.0, ""
+
+
+def _scan_backup_files(backup_dir: str) -> Tuple[List[Tuple[str, int]], List[str]]:
+    """只读扫描一个备份目录，返回 ``([(相对 POSIX 路径, 字节数)], warnings)``。
+
+    不跟随符号链接，跳过非普通文件与非法路径；单个备份文件数 / 总字节数
+    超过安装上限时视为损坏备份（返回空清单，由调用方跳过）。
+    """
+    files: List[Tuple[str, int]] = []
+    warnings: List[str] = []
+    total_bytes = 0
+    for dirpath, dirnames, filenames in os.walk(
+        backup_dir, topdown=True, followlinks=False
+    ):
+        dirnames.sort()
+        filenames.sort()
+        for dirname in list(dirnames):
+            full_path = os.path.join(dirpath, dirname)
+            if os.path.islink(full_path):
+                dirnames.remove(dirname)
+                warnings.append(
+                    "跳过备份中的符号链接目录: %s"
+                    % _short_text(_relative_to(backup_dir, full_path), 200)
+                )
+        for filename in filenames:
+            full_path = os.path.join(dirpath, filename)
+            rel_raw = _relative_to(backup_dir, full_path)
+            if os.path.islink(full_path):
+                warnings.append(
+                    "跳过备份中的符号链接: %s" % _short_text(rel_raw, 200)
+                )
+                continue
+            try:
+                info = os.lstat(full_path)
+            except OSError:
+                warnings.append(
+                    "跳过无法读取的备份文件: %s" % _short_text(rel_raw, 200)
+                )
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                warnings.append(
+                    "跳过备份中的非普通文件: %s" % _short_text(rel_raw, 200)
+                )
+                continue
+            try:
+                rel = _normalize_relpath(rel_raw)
+            except ModLoaderError:
+                warnings.append(
+                    "跳过备份中的非法路径: %r" % _short_text(rel_raw, 200)
+                )
+                continue
+            files.append((rel, int(info.st_size)))
+            total_bytes += int(info.st_size)
+            if len(files) > MAX_SOURCE_FILES or total_bytes > MAX_SOURCE_BYTES:
+                warnings.append(
+                    "备份文件数 / 总大小超过上限，视为损坏备份: %s"
+                    % _short_text(os.path.basename(backup_dir), 200)
+                )
+                return [], warnings
+    files.sort(key=lambda item: item[0])
+    return files, warnings
+
+
+def _infer_backup_loader_kind(rels: Iterable[str]) -> str:
+    """根据备份文件的路径归属推断加载器类型；无法推断返回空串。"""
+    rel_list = list(rels)
+    best_kind = ""
+    best_score = 0
+    for kind in _CANONICAL_ORDER:
+        score = 0
+        for rel in rel_list:
+            try:
+                if _is_owned_install_path(kind, rel):
+                    score += 1
+            except (KeyError, ValueError):  # pragma: no cover - 防御
+                continue
+        if score > best_score:
+            best_kind, best_score = kind, score
+    return best_kind
+
+
+def list_loader_backups(game_root: Any) -> Dict[str, Any]:
+    """只读列出游戏目录下的加载器安装备份，按创建时间新→旧排序。
+
+    扫描 ``<game_root>/.freedeckcy-loader-backup/`` 的单层子目录（目录名即
+    ``id``）；不跟随符号链接，损坏 / 空备份会跳过并写入 ``warnings``。
+
+    返回::
+
+        {"items": [{"id": "20261206-123456",
+                    "path": "<backup_dir 绝对路径>",
+                    "created_at": "2026-12-06T12:34:56",   # 本地时间 ISO
+                    "files": ["winhttp.dll", ...],          # 相对备份目录
+                    "file_count": 1,
+                    "size_bytes": 123,
+                    "loader_kind": "beplinex" | ""}],
+         "total": 1,
+         "backup_dir": "<game_root>/.freedeckcy-loader-backup" | "",
+         "warnings": ["..."]}
+
+    ``game_root`` 不存在 / 不是目录时抛 ``ModLoaderError``；备份根目录不存在时
+    返回空列表（幂等，不报错）。函数只读，不创建 / 修改任何文件。
+    """
+    root = _require_game_root(game_root)
+    display_root = _game_root_display(game_root)
+    backup_root = os.path.join(root, BACKUP_DIR_NAME)
+    display_backup_root = _join_rel(display_root, BACKUP_DIR_NAME)
+    warnings: List[str] = []
+    if not os.path.lexists(backup_root):
+        return {
+            "items": [],
+            "total": 0,
+            "backup_dir": "",
+            "warnings": warnings,
+        }
+    if os.path.islink(backup_root) or not os.path.isdir(backup_root):
+        warnings.append(
+            "备份根目录不是普通目录（可能是符号链接），已跳过: %s" % BACKUP_DIR_NAME
+        )
+        return {
+            "items": [],
+            "total": 0,
+            "backup_dir": display_backup_root,
+            "warnings": warnings,
+        }
+    try:
+        with os.scandir(backup_root) as iterator:
+            entries = sorted(iterator, key=lambda entry: entry.name)
+    except OSError as exc:
+        warnings.append("无法读取备份目录: %s" % exc)
+        return {
+            "items": [],
+            "total": 0,
+            "backup_dir": display_backup_root,
+            "warnings": warnings,
+        }
+
+    staged: List[Tuple[float, str, Dict[str, Any]]] = []
+    for entry in entries:
+        name = entry.name
+        if not name or name.startswith("."):
+            # 跳过隐藏项（.DS_Store / 未来可能出现的内部暂存目录）。
+            continue
+        entry_path = entry.path
+        try:
+            is_link = entry.is_symlink()
+            is_dir = entry.is_dir(follow_symlinks=False)
+        except OSError:
+            warnings.append("跳过无法读取的备份项: %s" % _short_text(name, 200))
+            continue
+        if is_link:
+            warnings.append("跳过符号链接备份: %s" % _short_text(name, 200))
+            continue
+        if not is_dir:
+            warnings.append("跳过非目录备份项: %s" % _short_text(name, 200))
+            continue
+        files, file_warnings = _scan_backup_files(entry_path)
+        warnings.extend(
+            "%s: %s" % (_short_text(name, 100), item) for item in file_warnings
+        )
+        if not files:
+            warnings.append("跳过空或损坏的备份: %s" % _short_text(name, 200))
+            continue
+        stamp, created_at = _backup_created(name, entry_path)
+        rels = [rel for rel, _size in files]
+        size_bytes = sum(size for _rel, size in files)
+        staged.append(
+            (
+                stamp,
+                name,
+                {
+                    "id": name,
+                    "path": _join_rel(display_backup_root, name),
+                    "created_at": created_at,
+                    "files": rels,
+                    "file_count": len(rels),
+                    "size_bytes": int(size_bytes),
+                    "loader_kind": _infer_backup_loader_kind(rels),
+                },
+            )
+        )
+    staged.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    items = [item for _stamp, _name, item in staged]
+    logger.info(
+        "list_loader_backups root=%s backups=%d warnings=%d",
+        root,
+        len(items),
+        len(warnings),
+    )
+    return {
+        "items": items,
+        "total": len(items),
+        "backup_dir": display_backup_root,
+        "warnings": warnings,
+    }
+
+
+def _normalize_backup_id(value: Any) -> str:
+    """校验备份 ID：必须是不含路径分隔符的单层目录名，且不能是隐藏目录。"""
+    text = _as_text(value)
+    if not text or not text.strip():
+        raise ModLoaderError("backup_id 不能为空")
+    text = text.strip()
+    if text in (".", "..") or text.startswith("."):
+        raise ModLoaderError("非法备份 ID: %r" % text)
+    if _CONTROL_RE.search(text) or "\\" in text:
+        raise ModLoaderError("非法备份 ID（含控制字符或反斜杠）: %r" % text)
+    if os.path.isabs(text) or (len(text) >= 2 and text[1] == ":"):
+        raise ModLoaderError("非法备份 ID（不允许绝对路径）: %r" % text)
+    if (
+        "/" in text
+        or os.sep in text
+        or (os.altsep is not None and os.altsep in text)
+        or os.path.basename(text) != text
+    ):
+        raise ModLoaderError("非法备份 ID（不允许路径分隔符）: %r" % text)
+    if len(text) > MAX_NAME:
+        raise ModLoaderError("备份 ID 过长（最多 %d 字符）" % MAX_NAME)
+    return text
+
+
+def restore_loader_backup(
+    game_root: Any,
+    backup_id: Any,
+    *,
+    loader_kind: str = "",
+) -> Dict[str, Any]:
+    """把一个安装备份安全恢复回游戏目录。
+
+    - ``backup_id`` 必须单层（如 ``"20261206-123456"``）；绝对路径、``..``、
+      隐藏目录、含分隔符的 ID 一律拒绝；
+    - 备份根 / 备份目录必须是 ``game_root`` 内的普通目录（拒绝符号链接与
+      越界 realpath）；备份中的符号链接 / 特殊文件跳过并 warning；
+    - 所有目标相对路径先用 ``_safe_target`` 预检（拒绝符号链接祖先、越界、
+      目标被目录占用），预检全部通过后才开始复制；
+    - 复制中途失败时 best effort 回滚：已覆盖文件用临时副本还原，新建文件删除；
+    - 覆盖目标前不额外备份（安装时的备份目录本身会**保留**，可重复恢复 /
+      幂等）；返回的 ``restored_files`` 是相对 ``game_root`` 的 POSIX 路径；
+    - 只写 ``game_root`` 内的文件，不联网、不执行任何文件。
+
+    返回::
+
+        {"backup_id": "20261206-123456",
+         "restored_files": ["winhttp.dll", ...],
+         "backup_dir": "<game_root>/.freedeckcy-loader-backup/20261206-123456",
+         "loader_kind": "beplinex" | "",
+         "message": "...",
+         "warnings": [...]}
+
+    ``loader_kind`` 为空时自动从备份文件推断；传入时必须是指定加载器标识，
+    与推断结果不一致仅记 warning（不阻止恢复）。
+    """
+    with _LOCK:
+        root = _require_game_root(game_root)
+        display_root = _game_root_display(game_root)
+        bid = _normalize_backup_id(backup_id)
+        backup_root = os.path.join(root, BACKUP_DIR_NAME)
+        display_backup_root = _join_rel(display_root, BACKUP_DIR_NAME)
+        if not os.path.lexists(backup_root):
+            raise ModLoaderError("备份目录不存在: %s" % BACKUP_DIR_NAME)
+        if os.path.islink(backup_root) or not os.path.isdir(backup_root):
+            raise ModLoaderError(
+                "备份根目录不是普通目录（可能是符号链接），拒绝恢复: %s"
+                % BACKUP_DIR_NAME
+            )
+        backup_root_real = os.path.realpath(backup_root)
+        if not _is_within(root, backup_root_real):
+            raise ModLoaderError("备份根目录越界: %s" % BACKUP_DIR_NAME)
+
+        backup_dir = os.path.join(backup_root, bid)
+        if not os.path.lexists(backup_dir):
+            raise ModLoaderError("备份不存在: %s" % bid)
+        if os.path.islink(backup_dir) or not os.path.isdir(backup_dir):
+            raise ModLoaderError("备份不是普通目录，拒绝恢复: %s" % bid)
+        backup_real = os.path.realpath(backup_dir)
+        if not _is_within(backup_root_real, backup_real):
+            raise ModLoaderError("备份路径越界: %s" % bid)
+
+        files, warnings = _scan_backup_files(backup_real)
+        if not files:
+            raise ModLoaderError("备份为空或已损坏，无法恢复: %s" % bid)
+        rels = [rel for rel, _size in files]
+
+        inferred = _infer_backup_loader_kind(rels)
+        kind = ""
+        hint = _as_text(loader_kind).strip()
+        if hint:
+            kind = _normalize_kind(loader_kind)
+            if inferred and inferred != kind:
+                warnings.append(
+                    "备份推断类型为 %s，与传入的 %s 不一致，仍按传入类型恢复"
+                    % (inferred, kind)
+                )
+        elif inferred:
+            kind = inferred
+
+        # ---- 预检：全部目标路径安全，且不会被目录占用 --------------------
+        plans: List[Tuple[str, str, str]] = []
+        for rel, _size in files:
+            if rel == BACKUP_DIR_NAME or rel.startswith(BACKUP_DIR_NAME + "/"):
+                raise ModLoaderError("拒绝把备份恢复到备份目录内: %s" % rel)
+            dest = _safe_target(root, rel)
+            if os.path.isdir(dest):
+                raise ModLoaderError("恢复目标被目录占用，拒绝覆盖: %s" % rel)
+            plans.append((rel, _join_rel(backup_real, rel), dest))
+
+        # ---- 复制（失败 best effort 回滚） ------------------------------
+        stash_root = tempfile.mkdtemp(prefix=_TMP_PREFIX, dir=root)
+        overwritten: List[Tuple[str, str]] = []
+        created: List[str] = []
+        try:
+            for rel, source_path, dest in plans:
+                if os.path.lexists(dest):
+                    stash_path = os.path.join(stash_root, *rel.split("/"))
+                    _copy_regular_file(dest, stash_path)
+                    overwritten.append((dest, stash_path))
+                else:
+                    created.append(dest)
+                _copy_regular_file(source_path, dest)
+        except BaseException:
+            for dest, stash_path in reversed(overwritten):
+                try:
+                    _copy_regular_file(stash_path, dest)
+                except (OSError, ModLoaderError) as exc:
+                    warnings.append(
+                        "回滚失败 %s: %s"
+                        % (_short_text(_relative_to(root, dest), 200), exc)
+                    )
+            for dest in reversed(created):
+                try:
+                    if os.path.lexists(dest) and not os.path.isdir(dest):
+                        os.unlink(dest)
+                except OSError:
+                    warnings.append(
+                        "回滚删除失败: %s"
+                        % _short_text(_relative_to(root, dest), 200)
+                    )
+            raise
+        finally:
+            shutil.rmtree(stash_root, ignore_errors=True)
+
+        restored_files = sorted(rels)
+        display_backup_dir = _join_rel(display_backup_root, bid)
+        message = "已从备份 %s 恢复 %d 个文件" % (bid, len(restored_files))
+        if kind:
+            message += "（%s）" % LOADERS[kind]["display_name"]
+        logger.info(
+            "restore_loader_backup id=%s kind=%s files=%d",
+            bid,
+            kind,
+            len(restored_files),
+        )
+        return {
+            "backup_id": bid,
+            "restored_files": restored_files,
+            "backup_dir": display_backup_dir,
+            "loader_kind": kind,
+            "message": message,
+            "warnings": warnings,
+        }
+
+
+# ---------------------------------------------------------------------------
+# 公开：原生 Mod 扫描（只读）
+# ---------------------------------------------------------------------------
+
+_NATIVE_DLL_SUFFIXES = (".dll", ".dll.disabled")
+
+
+def _recursive_size(path: str) -> int:
+    """目录内普通文件字节和（不跟随符号链接，读取失败的文件跳过）。"""
+    total = 0
+    for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
+        dirnames[:] = sorted(
+            name
+            for name in dirnames
+            if not os.path.islink(os.path.join(dirpath, name))
+        )
+        for filename in filenames:
+            full_path = os.path.join(dirpath, filename)
+            try:
+                if os.path.islink(full_path):
+                    continue
+                info = os.lstat(full_path)
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                total += int(info.st_size)
+    return total
+
+
+def _native_scan_dirs(kind: str) -> List[Tuple[str, str]]:
+    """返回该加载器需要扫描的 (Mod 目录, 禁用目录) 组合（均为相对 game_root）。"""
+    if kind == "skse":
+        return [("Data/SKSE/Plugins", "")]
+    pairs: List[Tuple[str, str]] = []
+    for mod_dir, disabled_dir in _toggle_dir_pairs(kind):
+        if mod_dir:
+            pairs.append((mod_dir, disabled_dir or ""))
+    return pairs
+
+
+def _native_item_allowed(kind: str, is_dir: bool, name: str) -> bool:
+    """原生扫描的条目过滤：BepInEx/MelonLoader/SKSE 收目录与 DLL；SMAPI 只收目录。"""
+    if is_dir:
+        # SMAPI / MelonLoader 支持目录式 Mod；BepInEx / SKSE 的目录也视为一组 Mod。
+        return True
+    if kind == "smapi":
+        return False
+    lowered = name.lower()
+    return lowered.endswith(_NATIVE_DLL_SUFFIXES)
+
+
+def _scan_native_dir(
+    root: str,
+    display_root: str,
+    kind: str,
+    scan_rel: str,
+    enabled: bool,
+    items: List[Dict[str, Any]],
+    warnings: List[str],
+) -> bool:
+    """扫描一个 Mod 目录并把条目追加到 ``items``；返回是否因数量上限被截断。"""
+    scan_abs = _join_rel(root, scan_rel)
+    if not os.path.lexists(scan_abs):
+        return False
+    if os.path.islink(scan_abs):
+        warnings.append("跳过符号链接 Mod 目录: %s" % scan_rel)
+        return False
+    if not os.path.isdir(scan_abs):
+        warnings.append("Mod 目录被非目录占用: %s" % scan_rel)
+        return False
+    try:
+        with os.scandir(scan_abs) as iterator:
+            entries = sorted(iterator, key=lambda entry: entry.name)
+    except OSError as exc:
+        warnings.append("无法读取 Mod 目录 %s: %s" % (scan_rel, exc))
+        return False
+    for entry in entries:
+        name = entry.name
+        if not name or name.startswith("."):
+            # .DS_Store / 隐藏文件不是 Mod。
+            continue
+        try:
+            if entry.is_symlink():
+                warnings.append(
+                    "跳过符号链接 Mod 条目: %s/%s"
+                    % (scan_rel, _short_text(name, 200))
+                )
+                continue
+            is_dir = entry.is_dir(follow_symlinks=False)
+        except OSError:
+            warnings.append(
+                "跳过无法读取的 Mod 条目: %s/%s"
+                % (scan_rel, _short_text(name, 200))
+            )
+            continue
+        if not _native_item_allowed(kind, is_dir, name):
+            continue
+        rel = scan_rel + "/" + name
+        try:
+            rel = _normalize_relpath(rel)
+        except ModLoaderError:
+            warnings.append(
+                "跳过非法 Mod 路径: %s/%s" % (scan_rel, _short_text(name, 200))
+            )
+            continue
+        if is_dir:
+            size_bytes = _recursive_size(entry.path)
+        else:
+            try:
+                info = os.lstat(entry.path)
+            except OSError:
+                warnings.append(
+                    "跳过无法读取的 Mod: %s/%s"
+                    % (scan_rel, _short_text(name, 200))
+                )
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                warnings.append(
+                    "跳过非普通文件 Mod: %s/%s"
+                    % (scan_rel, _short_text(name, 200))
+                )
+                continue
+            size_bytes = int(info.st_size)
+        is_disabled_suffix = (not is_dir) and name.lower().endswith(
+            ".disabled"
+        )
+        display_name = (
+            name[: -len(".disabled")] if is_disabled_suffix else name
+        )
+        items.append(
+            {
+                "name": display_name,
+                "path": rel,
+                "abs_path": _join_rel(display_root, rel),
+                "kind": "dir" if is_dir else "file",
+                "enabled": bool(enabled and not is_disabled_suffix),
+                "size_bytes": int(size_bytes),
+                "is_dir": bool(is_dir),
+            }
+        )
+        if len(items) >= MAX_NATIVE_MOD_ITEMS:
+            warnings.append(
+                "原生 Mod 数量超过上限 %d，已截断" % MAX_NATIVE_MOD_ITEMS
+            )
+            return True
+    return False
+
+
+def scan_native_mods(game_root: Any, loader_kind: Any) -> Dict[str, Any]:
+    """只读扫描加载器原生 Mod 目录，识别启用 / 禁用状态。
+
+    各加载器的扫描范围与启停约定：
+
+    - BepInEx：``BepInEx/plugins`` 中的目录与 ``.dll``（``plugins.disabled``
+      里的目录视为禁用；``*.dll.disabled`` 视为禁用文件）；
+    - MelonLoader：``Mods`` 中的目录与 ``.dll``（``Mods.disabled`` /
+      ``MelonLoader/Mods`` 等布局同样识别）；
+    - SMAPI：``Mods`` 的子目录（``Mods.disabled`` 中为禁用）；
+    - SKSE：``Data/SKSE/Plugins`` 中的目录与 ``.dll``（无原生禁用约定）；
+    - ReShade：不支持原生 Mod 扫描，返回 ``supported=False``、空 ``items``。
+
+    返回::
+
+        {"loader_kind": "beplinex",
+         "loader_name": "BepInEx",
+         "mod_dir": "<game_root>/BepInEx/plugins",   # 绝对路径
+         "supported": True,
+         "items": [{"name": "MyMod.dll",          # 显示名（去掉 .disabled）
+                    "path": "BepInEx/plugins/MyMod.dll",  # 相对 game_root
+                    "abs_path": "<绝对路径>",
+                    "kind": "file" | "dir",
+                    "is_dir": False,
+                    "enabled": True,
+                    "size_bytes": 123}],
+         "enabled_count": 1,
+         "disabled_count": 5,
+         "message": "...",
+         "warnings": [...]}
+
+    - ``path`` 是相对 ``game_root`` 的 POSIX 路径（禁用条目也会带上
+      ``Mods.disabled`` / ``.disabled`` 真实路径），可直接回传给
+      ``set_native_mod_enabled``；``abs_path`` 是绝对路径；
+    - 目录的 ``size_bytes`` 是递归普通文件字节和；符号链接不跟随、不计数；
+    - 加载器未安装 / Mod 目录不存在时是幂等的：``supported=True``、``items=[]``；
+    - 只读，不创建 / 修改任何文件；未知加载器抛 ``ModLoaderError``。
+    """
+    root = _require_game_root(game_root)
+    kind = _normalize_kind(loader_kind)
+    display_root = _game_root_display(game_root)
+    spec = LOADERS[kind]
+    if kind == "reshade":
+        return {
+            "loader_kind": kind,
+            "loader_name": spec["display_name"],
+            "mod_dir": "",
+            "supported": False,
+            "items": [],
+            "enabled_count": 0,
+            "disabled_count": 0,
+            "message": "ReShade 不支持原生 Mod 启停扫描",
+            "warnings": [],
+        }
+
+    pairs = _native_scan_dirs(kind)
+    items: List[Dict[str, Any]] = []
+    warnings: List[str] = []
+    scanned_dirs = 0
+    truncated = False
+    for mod_dir, disabled_dir in pairs:
+        for scan_rel, enabled in ((mod_dir, True), (disabled_dir, False)):
+            if not scan_rel:
+                continue
+            if not os.path.lexists(_join_rel(root, scan_rel)):
+                continue
+            scanned_dirs += 1
+            if _scan_native_dir(
+                root, display_root, kind, scan_rel, enabled, items, warnings
+            ):
+                truncated = True
+                break
+        if truncated:
+            break
+
+    items.sort(key=lambda item: (item["name"].lower(), item["path"]))
+    enabled_count = sum(1 for item in items if item["enabled"])
+    disabled_count = len(items) - enabled_count
+    primary = pairs[0][0] if pairs else ""
+    mod_dir_text = _join_rel(display_root, primary) if primary else ""
+    if items:
+        message = "在 %s 中找到 %d 个 Mod（启用 %d / 禁用 %d）" % (
+            primary,
+            len(items),
+            enabled_count,
+            disabled_count,
+        )
+    elif scanned_dirs:
+        message = "%s 目录为空或没有可识别的 Mod" % primary
+    else:
+        message = "未找到 %s 的原生 Mod 目录（可能未安装加载器）" % spec[
+            "display_name"
+        ]
+    logger.info(
+        "scan_native_mods kind=%s items=%d enabled=%d",
+        kind,
+        len(items),
+        enabled_count,
+    )
+    return {
+        "loader_kind": kind,
+        "loader_name": spec["display_name"],
+        "mod_dir": mod_dir_text,
+        "supported": True,
+        "items": items,
+        "enabled_count": enabled_count,
+        "disabled_count": disabled_count,
+        "message": message,
+        "warnings": warnings,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 公开：卸载加载器（remove_loader 的便捷包装）
+# ---------------------------------------------------------------------------
+
+
+def uninstall_loader(
+    game_root: Any,
+    loader_kind: Any,
+    *,
+    remove_mods: bool = False,
+) -> Dict[str, Any]:
+    """卸载加载器（``remove_loader`` 的便捷包装），默认保留 Mod 目录。
+
+    - ``removed`` / ``kept_mods`` 都是相对 ``game_root`` 的 POSIX 路径列表；
+      ``kept_mods`` 即 ``remove_loader`` 返回的 ``kept``（默认卸载时保留的
+      原生 Mod 目录）；
+    - ``remove_mods=True`` 时一并删除原生 Mod 目录（含用户 Mod），否则保留；
+    - 加载器未安装时幂等：``removed=[]``，不报错；
+    - 未知加载器 / 非法游戏目录抛 ``ModLoaderError``；
+    - 只做本地文件删除，不联网、不执行任何文件。
+
+    返回::
+
+        {"loader_kind": "smapi",
+         "removed": ["StardewModdingAPI", "smapi-internal", ...],
+         "kept_mods": ["Mods"],
+         "remove_mods": False,
+         "installed": False,          # 卸载后是否仍检测到该加载器
+         "message": "...",
+         "warnings": [...]}
+    """
+    with _LOCK:
+        root = _require_game_root(game_root)
+        kind = _normalize_kind(loader_kind)
+        result = remove_loader(root, kind, remove_mods=remove_mods)
+    removed = list(result.get("removed", []))
+    kept_mods = list(result.get("kept", []))
+    message = result.get("message", "")
+    logger.info(
+        "uninstall_loader kind=%s removed=%d kept_mods=%d",
+        kind,
+        len(removed),
+        len(kept_mods),
+    )
+    return {
+        "loader_kind": kind,
+        "removed": removed,
+        "kept_mods": kept_mods,
+        "remove_mods": bool(result.get("remove_mods", remove_mods)),
+        "installed": bool(result.get("installed", False)),
+        "message": message,
+        "warnings": list(result.get("warnings", [])),
+    }

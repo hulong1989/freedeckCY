@@ -15460,6 +15460,300 @@ class TianyiService(UpdateFlowMixin):
         result["game_root"] = game_root
         return result
 
+    async def _resolve_game_loader_kind(
+        self,
+        record: Any,
+        game_id: str,
+        game_root: str,
+        loader_kind: Any,
+    ) -> str:
+        """解析游戏要操作的加载器：显式 loader_kind 优先，否则用检测推荐 / 已安装。"""
+        kind_text = str(loader_kind or "").strip()
+        if kind_text:
+            return kind_text
+        module = self._mod_loader_module()
+        title = str(getattr(record, "game_title", "") or "")
+        appid, _appid_source = self._mod_game_appid_with_source(record, game_id)
+        data = await self._call_mod_core(
+            module,
+            "检测 Mod 加载器",
+            "detect_loader",
+            game_root,
+            game_title=title,
+            appid=appid,
+            label="Mod 加载器",
+        )
+        result = self._mod_result(data)
+        recommended = str(result.get("recommended") or "").strip()
+        if recommended:
+            return recommended
+        for item in result.get("installed") or []:
+            installed = str(item or "").strip()
+            if installed:
+                return installed
+        raise ValueError("未能确定 Mod 加载器，请先安装加载器或指定 loader_kind")
+
+    def _game_native_mod_display_path(
+        self, game_root: str, loader_kind: Any, mod_path: Any
+    ) -> str:
+        """把用户传入的原生 Mod 路径归一化为可读绝对路径（仅用于展示）。"""
+        text = str(mod_path or "").strip()
+        if not text:
+            return ""
+        expanded = os.path.expanduser(text)
+        if os.path.isabs(expanded):
+            return os.path.abspath(expanded)
+        normalized = expanded.replace("\\", "/").strip("/")
+        if not normalized or normalized in {".", ".."} or ".." in normalized.split("/"):
+            return text
+        direct = os.path.join(game_root, *normalized.split("/"))
+        if os.path.lexists(direct) or os.path.lexists(direct + ".disabled"):
+            return direct
+        module = self._mod_loader_module()
+        try:
+            mod_dir = module.loader_mod_dir(game_root, loader_kind)
+            mod_dir_rel = os.path.relpath(mod_dir, game_root).replace(os.sep, "/")
+        except (OSError, ValueError):
+            return direct
+        parts = normalized.split("/")
+        prefix_parts = [
+            part for part in mod_dir_rel.split("/") if part and part != "."
+        ]
+        # 用户可能已经带了原生 Mod 目录前缀（如 Mods/MyMod），也可能只给 Mod 名。
+        if prefix_parts and parts[: len(prefix_parts)] == prefix_parts:
+            parts = parts[len(prefix_parts) :]
+        if not parts:
+            return mod_dir
+        candidate = os.path.join(mod_dir, *parts)
+        if os.path.lexists(candidate) or os.path.lexists(candidate + ".disabled"):
+            return candidate
+        return candidate
+
+    async def list_game_mod_loader_backups(self, game_id: str) -> Dict[str, Any]:
+        """列出游戏目录下的加载器安装备份（``.freedeckcy-loader-backup``）。"""
+        _record, target, game_root = self._require_installed_game_record(game_id)
+        module = self._mod_loader_module()
+        data = await self._call_mod_core(
+            module,
+            "读取加载器备份",
+            "list_loader_backups",
+            game_root,
+            label="Mod 加载器",
+        )
+        result = self._mod_result(data)
+        items = result.get("items")
+        result["items"] = (
+            [dict(item) for item in items if isinstance(item, Mapping)]
+            if isinstance(items, list)
+            else []
+        )
+        try:
+            total = int(result.get("total") or 0)
+        except (TypeError, ValueError):
+            total = len(result["items"])
+        result["total"] = max(0, total)
+        result["game_id"] = target
+        result["game_root"] = game_root
+        if not result["message"]:
+            result["message"] = (
+                f"共有 {result['total']} 个加载器备份"
+                if result["total"]
+                else "暂无加载器备份"
+            )
+        return result
+
+    async def restore_game_mod_loader_backup(
+        self, game_id: str, backup_id: str = "", loader_kind: str = ""
+    ) -> Dict[str, Any]:
+        """恢复一个加载器安装备份（把被覆盖的游戏文件还原）。"""
+        _record, target, game_root = self._require_installed_game_record(game_id)
+        backup_text = str(backup_id or "").strip()
+        if not backup_text:
+            raise ValueError("backup_id 不能为空")
+        module = self._mod_loader_module()
+        data = await self._call_mod_core(
+            module,
+            "恢复加载器备份",
+            "restore_loader_backup",
+            game_root,
+            backup_text,
+            loader_kind=str(loader_kind or "").strip(),
+            label="Mod 加载器",
+        )
+        result = self._mod_result(data)
+        result["backup_id"] = str(result.get("backup_id") or backup_text)
+        files = result.get("restored_files")
+        result["restored_files"] = (
+            [str(item) for item in files] if isinstance(files, list) else []
+        )
+        result["game_id"] = target
+        result["game_root"] = game_root
+        if not result["message"]:
+            result["message"] = f"已恢复 {len(result['restored_files'])} 个文件"
+        return result
+
+    async def scan_game_native_mods(
+        self, game_id: str, loader_kind: str = ""
+    ) -> Dict[str, Any]:
+        """扫描加载器原生 Mod 目录（loader_kind 为空时用检测推荐 / 已安装）。"""
+        record, target, game_root = self._require_installed_game_record(game_id)
+        kind = await self._resolve_game_loader_kind(
+            record, target, game_root, loader_kind
+        )
+        module = self._mod_loader_module()
+        data = await self._call_mod_core(
+            module,
+            "扫描原生 Mod",
+            "scan_native_mods",
+            game_root,
+            kind,
+            label="Mod 加载器",
+        )
+        result = self._mod_result(data)
+        result["loader_kind"] = str(result.get("loader_kind") or kind)
+        items = result.get("items")
+        result["items"] = (
+            [dict(item) for item in items if isinstance(item, Mapping)]
+            if isinstance(items, list)
+            else []
+        )
+        result["supported"] = bool(result.get("supported"))
+        result["game_id"] = target
+        result["game_root"] = game_root
+        if not result["message"]:
+            result["message"] = (
+                f"发现 {len(result['items'])} 个原生 Mod"
+                if result["items"]
+                else "未发现原生 Mod"
+            )
+        return result
+
+    async def set_game_native_mod_enabled(
+        self,
+        game_id: str,
+        loader_kind: str = "",
+        mod_path: str = "",
+        enabled: bool = True,
+    ) -> Dict[str, Any]:
+        """启用/禁用加载器原生 Mod（不经过 mod_manager 部署）。"""
+        _record, target, game_root = self._require_installed_game_record(game_id)
+        kind_text = str(loader_kind or "").strip()
+        if not kind_text:
+            raise ValueError("loader_kind 不能为空，例如 beplinex / smapi")
+        path_text = str(mod_path or "").strip()
+        if not path_text:
+            raise ValueError("mod_path 不能为空")
+        want_enabled = self._mod_bool(enabled, True)
+        module = self._mod_loader_module()
+        data = await self._call_mod_core(
+            module,
+            "切换原生 Mod 启用状态",
+            "set_native_mod_enabled",
+            game_root,
+            kind_text,
+            path_text,
+            want_enabled,
+            label="Mod 加载器",
+        )
+        changed = bool(data)
+        display_path = self._game_native_mod_display_path(
+            game_root, kind_text, path_text
+        )
+        if changed:
+            message = f"已{'启用' if want_enabled else '禁用'} {display_path or path_text}"
+        else:
+            message = "该加载器不支持原生 Mod 启停"
+        return {
+            "changed": changed,
+            "path": display_path,
+            "enabled": want_enabled,
+            "loader_kind": kind_text,
+            "game_id": target,
+            "game_root": game_root,
+            "message": message,
+        }
+
+    async def uninstall_game_mod_loader(
+        self,
+        game_id: str,
+        loader_kind: str = "",
+        remove_mods: bool = False,
+    ) -> Dict[str, Any]:
+        """卸载 Mod 加载器自身文件（默认保留原生 Mod 目录）。"""
+        _record, target, game_root = self._require_installed_game_record(game_id)
+        kind_text = str(loader_kind or "").strip()
+        if not kind_text:
+            raise ValueError("loader_kind 不能为空，例如 beplinex / smapi")
+        want_mods = self._mod_bool(remove_mods, False)
+        module = self._mod_loader_module()
+        data = await self._call_mod_core(
+            module,
+            "卸载 Mod 加载器",
+            "uninstall_loader",
+            game_root,
+            kind_text,
+            remove_mods=want_mods,
+            label="Mod 加载器",
+        )
+        result = self._mod_result(data)
+        removed = result.get("removed")
+        result["removed"] = (
+            [str(item) for item in removed] if isinstance(removed, list) else []
+        )
+        kept_mods = result.get("kept_mods")
+        result["kept_mods"] = (
+            [str(item) for item in kept_mods] if isinstance(kept_mods, list) else []
+        )
+        result["loader_kind"] = str(result.get("loader_kind") or kind_text)
+        result["remove_mods"] = want_mods
+        result["game_id"] = target
+        result["game_root"] = game_root
+        if not result["message"]:
+            result["message"] = (
+                f"已卸载加载器（删除 {len(result['removed'])} 项）"
+                if result["removed"]
+                else "未检测到该加载器，无需卸载"
+            )
+        return result
+
+    async def open_game_loader_folder(
+        self, game_id: str, loader_kind: str = ""
+    ) -> Dict[str, Any]:
+        """用系统文件管理器打开加载器原生 Mod 目录（不存在时先创建）。"""
+        record, target, game_root = self._require_installed_game_record(game_id)
+        kind = await self._resolve_game_loader_kind(
+            record, target, game_root, loader_kind
+        )
+        module = self._mod_loader_module()
+        try:
+            folder = await asyncio.to_thread(module.loader_mod_dir, game_root, kind)
+        except ValueError as exc:
+            raise ValueError(str(exc) or "加载器 Mod 目录不可用") from exc
+        root_real = os.path.realpath(game_root)
+        folder_real = os.path.realpath(folder)
+        try:
+            inside = os.path.commonpath([root_real, folder_real]) == root_real
+        except ValueError:
+            inside = False
+        if not inside:
+            raise ValueError("加载器 Mod 目录越界，已拒绝打开")
+        if os.path.islink(folder):
+            raise ValueError("加载器 Mod 目录不能是符号链接")
+        if os.path.lexists(folder) and not os.path.isdir(folder):
+            raise ValueError("加载器 Mod 目录被文件占用，无法打开")
+        try:
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+        except OSError as exc:
+            raise ValueError(f"创建加载器 Mod 目录失败：{exc}") from exc
+        await asyncio.to_thread(_launch_external, folder)
+        return {
+            "game_id": target,
+            "loader_kind": kind,
+            "path": folder,
+            "opened": True,
+            "message": f"已打开 {kind} 的 Mod 目录",
+        }
+
     async def get_game_mod_dependencies(self, game_id: str) -> Dict[str, Any]:
         """读取已安装 Mod 元数据并校验依赖（缺失 / 版本不满足 / 循环依赖）。"""
         _record, target, game_root = self._require_installed_game_record(game_id)
