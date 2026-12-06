@@ -866,6 +866,29 @@ const EN_MISSING = {
     "该加载器不支持原生 Mod 启停": "This loader does not support toggling native mods",
     "当前加载器：": "Current loader: ",
     "大小：": "Size: ",
+    // 游戏详情 Mod：从链接安装（Thunderstore 页面 / 直链 zip）
+    "从链接安装": "Install from Link",
+    "Mod 链接": "Mod Link",
+    "仅支持 https 的 Thunderstore 页面链接或直链 zip；不会自动搜索或抓取。": "Only https Thunderstore page links or direct zip links are supported; no automatic search or scraping.",
+    "仅支持 https 的 Thunderstore 页面链接或直链 zip；不会自动搜索或抓取，请只安装可信来源。": "Only https Thunderstore page links or direct zip links are supported; no automatic search or scraping. Only install trusted sources.",
+    "正在下载并安装 Mod...": "Downloading and installing the mod...",
+    "从链接安装失败：": "Install from link failed: ",
+    "请输入 Mod 链接": "Enter a Mod link",
+    "仅支持 https 链接（例如 https://thunderstore.io/package/...）": "Only https links are supported (e.g. https://thunderstore.io/package/...)",
+    "链接格式无效，请检查后重试": "Invalid link format; check it and try again",
+    "从链接安装 Mod 超时": "Installing the mod from the link timed out",
+    "从链接安装 Mod 失败": "Failed to install the mod from the link",
+    "已从链接安装 Mod：": "Mod installed from link: ",
+    "已从链接安装 Mod": "Mod installed from link",
+    "确认从链接安装 Mod？": "Install Mod from Link?",
+    "将从该链接下载 Mod 压缩包并写入游戏目录；不会自动搜索或抓取其他内容。": "The Mod archive will be downloaded from this link and written into the game folder; nothing else is searched or fetched automatically.",
+    "仅支持 https 的 Thunderstore 页面链接或直链 zip；请只安装可信来源。": "Only https Thunderstore page links or direct zip links are supported; only install trusted sources.",
+    "识别为：": "Detected as: ",
+    "Thunderstore 页面": "Thunderstore page",
+    "直链 zip": "Direct zip",
+    "来源：": "Source: ",
+    "下载文件：": "Downloaded file: ",
+    "Mod 可能包含可执行代码或覆盖游戏文件，请只安装来源可信的 Mod。": "Mods may contain executable code or overwrite game files; only install mods from trusted sources.",
 };
 
 // @ts-nocheck
@@ -1583,6 +1606,7 @@ const getTianyiEmulatorRepairPlan = callable("get_tianyi_emulator_repair_plan");
 const getTianyiPlaytimeStats = callable("get_tianyi_playtime_stats");
 const listTianyiGameMods = callable("list_tianyi_game_mods");
 const installTianyiGameMod = callable("install_tianyi_game_mod");
+const installTianyiGameModFromUrl = callable("install_tianyi_game_mod_from_url");
 const setTianyiGameModEnabled = callable("set_tianyi_game_mod_enabled");
 const setTianyiGameModPriority = callable("set_tianyi_game_mod_priority");
 const uninstallTianyiGameMod = callable("uninstall_tianyi_game_mod");
@@ -6597,6 +6621,115 @@ function normalizeGameModProfiles(value) {
     }
     return names;
 }
+// ---------------------------------------------------------------
+// 从链接安装：source 契约是对象；本地安装历史上出现过字符串（appid_source /
+// 本地路径），语义不同，统一只接受对象，避免把本地路径当来源展示。
+// ---------------------------------------------------------------
+function normalizeGameModSource(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+        return null;
+    const kind = String(value.kind || "").trim().toLowerCase();
+    const url = String(value.url || "").trim();
+    const pageUrl = String(value.page_url || value.pageUrl || "").trim();
+    const namespace = String(value.namespace || "").trim();
+    const name = String(value.name || "").trim();
+    const version = String(value.version || "").trim();
+    const community = String(value.community || "").trim();
+    const sha256 = String(value.sha256 || "").trim();
+    const rawDownloadedAt = Number(value.downloaded_at);
+    const downloadedAt = Number.isFinite(rawDownloadedAt) && rawDownloadedAt > 0 ? Math.floor(rawDownloadedAt) : 0;
+    if (!kind && !url && !pageUrl && !namespace && !name && !community)
+        return null;
+    return {
+        kind: kind,
+        url: url,
+        page_url: pageUrl,
+        namespace: namespace,
+        name: name,
+        version: version,
+        community: community,
+        sha256: sha256,
+        downloaded_at: downloadedAt,
+    };
+}
+function normalizeGameModDownload(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+        return null;
+    const sizeBytes = Math.max(0, Number(value.size_bytes || 0) || 0);
+    const sha256 = String(value.sha256 || "").trim();
+    const filename = String(value.filename || "").trim();
+    if (!filename && !sha256 && sizeBytes <= 0)
+        return null;
+    return { size_bytes: sizeBytes, sha256: sha256, filename: filename };
+}
+function gameModUrlHost(rawUrl) {
+    const text = String(rawUrl || "").trim();
+    if (!text)
+        return "";
+    try {
+        return String(new URL(text).hostname || "").trim().toLowerCase();
+    }
+    catch {
+        return "";
+    }
+}
+function gameModIsThunderstoreUrl(rawUrl) {
+    const host = gameModUrlHost(rawUrl);
+    return host.includes("thunderstore.io") || host.includes("thunderstore.gg");
+}
+function gameModSourceLabel(source) {
+    if (!source)
+        return "";
+    const kind = String(source.kind || "").trim().toLowerCase();
+    if (kind === "thunderstore") {
+        const identity = [source.namespace, source.name].filter(Boolean).join("/");
+        const parts = ["Thunderstore"];
+        if (identity)
+            parts.push(identity);
+        else if (source.community)
+            parts.push(source.community);
+        if (source.version)
+            parts.push(source.version);
+        return parts.join(" · ");
+    }
+    const host = gameModUrlHost(source.url) || gameModUrlHost(source.page_url);
+    if (host)
+        return host;
+    return String(source.kind || "").trim();
+}
+// 前端只做「空 / https / 基本格式」预校验；后端仍会完整校验 URL 安全性。
+function validateGameModSourceUrl(rawValue) {
+    const value = String(rawValue || "").trim();
+    if (!value)
+        return { ok: false, value: "", error: "请输入 Mod 链接" };
+    if (!/^https:\/\//i.test(value))
+        return { ok: false, value: value, error: "仅支持 https 链接（例如 https://thunderstore.io/package/...）" };
+    let parsed = null;
+    try {
+        parsed = new URL(value);
+    }
+    catch {
+        parsed = null;
+    }
+    if (!parsed || parsed.protocol !== "https:" || !parsed.hostname)
+        return { ok: false, value: value, error: "链接格式无效，请检查后重试" };
+    return { ok: true, value: value, error: "" };
+}
+function gameModUrlKindText(rawUrl) {
+    if (gameModIsThunderstoreUrl(rawUrl))
+        return "Thunderstore 页面";
+    const text = String(rawUrl || "").trim();
+    let pathname = "";
+    try {
+        pathname = String(new URL(text).pathname || "").toLowerCase();
+    }
+    catch {
+        pathname = "";
+    }
+    if (pathname.endsWith(".zip"))
+        return "直链 zip";
+    return "";
+}
 function normalizeGameModItems(value) {
     const list = Array.isArray(value) ? value : [];
     const items = [];
@@ -6627,6 +6760,7 @@ function normalizeGameModItems(value) {
             confidence: Number.isFinite(rawConfidence) ? Math.max(0, Math.min(1, rawConfidence)) : -1,
             warnings: normalizeGameModWarnings(entry.warnings !== undefined ? entry.warnings : metadata.warnings),
             dependencies: normalizeGameModDependencyList(entry.dependencies !== undefined ? entry.dependencies : metadata.dependencies),
+            source: normalizeGameModSource(entry.source),
         });
     }
     items.sort((left, right) => {
@@ -6987,6 +7121,13 @@ function normalizeGameModInstallResult(value) {
         dependencySource = metadata.dependencies;
     else if (mod.dependencies !== undefined)
         dependencySource = mod.dependencies;
+    // 后端把「来源解析 / 依赖校验」告警放在 data.warnings（top-level），
+    // 与 metadata.warnings 合并展示，避免 URL 安装的来源告警丢失。
+    const warnings = normalizeGameModWarnings(metadata.warnings !== undefined ? metadata.warnings : mod.warnings);
+    for (const item of normalizeGameModWarnings(data.warnings)) {
+        if (!warnings.includes(item))
+            warnings.push(item);
+    }
     return {
         name: String(metadata.name || mod.name || "").trim(),
         version: String(metadata.version || mod.version || "").trim(),
@@ -6995,9 +7136,13 @@ function normalizeGameModInstallResult(value) {
         loader: String(metadata.loader || mod.loader || "").trim(),
         kind: String(metadata.kind || mod.kind || "").trim(),
         confidence: Number.isFinite(rawConfidence) ? Math.max(0, Math.min(1, rawConfidence)) : -1,
-        warnings: normalizeGameModWarnings(metadata.warnings !== undefined ? metadata.warnings : mod.warnings),
+        warnings: warnings,
         dependencies: normalizeGameModDependencyList(dependencySource),
         dependencyReport: dependencyReport,
+        // 从链接安装新增：来源 / 下载包信息 / 后端固定安全提示；本机安装时为空。
+        source: normalizeGameModSource(data.source) || normalizeGameModSource(mod.source),
+        download: normalizeGameModDownload(data.download),
+        warning: String(data.warning || "").trim(),
     };
 }
 function gameModDependencyIssueRows(report, modNameOf, keyPrefix, limit) {
@@ -7101,6 +7246,12 @@ function GameModSection({ item, installed }) {
     const [updateBusy, setUpdateBusy] = SP_REACT.useState(false);
     const [folderBusy, setFolderBusy] = SP_REACT.useState(false);
     const [installResult, setInstallResult] = SP_REACT.useState(null);
+    // 从链接安装（Thunderstore 页面 / 直链 zip）：输入区开关、草稿、忙碌与错误。
+    const [urlInstallOpen, setUrlInstallOpen] = SP_REACT.useState(false);
+    const [urlDraft, setUrlDraft] = SP_REACT.useState("");
+    const [urlBusy, setUrlBusy] = SP_REACT.useState(false);
+    const [urlValidation, setUrlValidation] = SP_REACT.useState("");
+    const [urlError, setUrlError] = SP_REACT.useState("");
     const load = SP_REACT.useCallback(async () => {
         if (!gameId) {
             setLoading(false);
@@ -7239,7 +7390,7 @@ function GameModSection({ item, installed }) {
     const gameRoot = data ? data.game_root : "";
     const backendMessage = data ? data.message : "";
     const canManage = Boolean(gameId) && Boolean(installed);
-    const actionBusy = loading || Boolean(busyKey) || addBusy || Boolean(profileBusy);
+    const actionBusy = loading || Boolean(busyKey) || addBusy || urlBusy || Boolean(profileBusy);
     const modNameById = (modId) => {
         const id = String(modId || "").trim();
         if (!id)
@@ -7614,7 +7765,7 @@ function GameModSection({ item, installed }) {
     }, [load, loadBackups, loadDependencies, loadLoader, loadNativeMods, refreshGameModUpdate]);
     const doInstallMod = SP_REACT.useCallback(async (sourcePath) => {
         const path = String(sourcePath || "").trim();
-        if (!gameId || !installed || !path || addBusy)
+        if (!gameId || !installed || !path || addBusy || urlBusy)
             return;
         setAddBusy(true);
         setMessage("");
@@ -7643,9 +7794,9 @@ function GameModSection({ item, installed }) {
         finally {
             setAddBusy(false);
         }
-    }, [addBusy, gameId, installed, load, loadDependencies]);
+    }, [addBusy, gameId, installed, load, loadDependencies, urlBusy]);
     const onAddMod = SP_REACT.useCallback(async () => {
-        if (!gameId || !installed || addBusy || busyKey)
+        if (!gameId || !installed || addBusy || busyKey || urlBusy)
             return;
         let picked = null;
         setAddBusy(true);
@@ -7675,7 +7826,89 @@ function GameModSection({ item, installed }) {
         finally {
             setAddBusy(false);
         }
-    }, [addBusy, busyKey, doInstallMod, gameId, installed]);
+    }, [addBusy, busyKey, doInstallMod, gameId, installed, urlBusy]);
+    const onToggleUrlInstall = SP_REACT.useCallback(() => {
+        if (urlBusy || addBusy)
+            return;
+        setUrlInstallOpen((value) => !value);
+        setUrlValidation("");
+        setUrlError("");
+    }, [addBusy, urlBusy]);
+    const onCancelUrlInstall = SP_REACT.useCallback(() => {
+        if (urlBusy)
+            return;
+        setUrlInstallOpen(false);
+        setUrlValidation("");
+        setUrlError("");
+    }, [urlBusy]);
+    const doInstallModFromUrl = SP_REACT.useCallback(async (modUrl) => {
+        const value = String(modUrl || "").trim();
+        if (!gameId || !installed || !value || urlBusy || addBusy)
+            return;
+        setUrlBusy(true);
+        setUrlValidation("");
+        setUrlError("");
+        setMessage("");
+        setWarning("");
+        setInstallResult(null);
+        try {
+            const result = // 后端下载总超时 300s，再叠加解压 / 安装时间；前端等待窗口要更长，避免提前显示超时。
+             await withTimeout(installTianyiGameModFromUrl({ game_id: gameId, url: value }), 360000, "从链接安装 Mod 超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "从链接安装 Mod 失败");
+            const payload = (result.data && typeof result.data === "object") ? result.data : {};
+            const normalizedResult = normalizeGameModInstallResult(payload);
+            setInstallResult(normalizedResult);
+            const installedName = normalizedResult.name || String((payload.mod && payload.mod.name) || "").trim();
+            const successText = installedName ? `已从链接安装 Mod：${installedName}` : "已从链接安装 Mod";
+            // 安全提示（data.warning）在安装结果卡内展示，这里不再重复占用全局 warning 行。
+            setMessage(successText);
+            toaster.toast({ title: "freedeckCY", body: successText });
+            setUrlDraft("");
+            setUrlInstallOpen(false);
+            await load();
+            void loadDependencies();
+        }
+        catch (err) {
+            // 契约要求失败 toast 原样错误；输入区内同时保留错误，便于没有 toast 的场景排查。
+            setUrlError(errorText(err));
+            toastError(err);
+        }
+        finally {
+            setUrlBusy(false);
+        }
+    }, [addBusy, gameId, installed, load, loadDependencies, urlBusy]);
+    const confirmInstallModFromUrl = SP_REACT.useCallback(() => {
+        if (!gameId || !installed || urlBusy || addBusy)
+            return;
+        const checked = validateGameModSourceUrl(urlDraft);
+        if (!checked.ok) {
+            setUrlValidation(checked.error);
+            setUrlError("");
+            return;
+        }
+        setUrlValidation("");
+        setUrlError("");
+        const kindText = gameModUrlKindText(checked.value);
+        const descriptionParts = [
+            translateString("将从该链接下载 Mod 压缩包并写入游戏目录；不会自动搜索或抓取其他内容。"),
+            translateString("仅支持 https 的 Thunderstore 页面链接或直链 zip；请只安装可信来源。"),
+            translateString("Mod 可能包含 DLL / 可执行代码，会写入游戏目录并可能覆盖原文件；被覆盖的原文件会先备份。请只安装可信来源。"),
+        ];
+        if (kindText)
+            descriptionParts.push(translateString("识别为：") + translateString(kindText));
+        descriptionParts.push(checked.value);
+        DFL.showModal(_local_SP_JSX.jsx(DFL.ConfirmModal, {
+            strTitle: translateString("确认从链接安装 Mod？"),
+            strDescription: descriptionParts.join("\n"),
+            strOKButtonText: translateString("继续安装"),
+            strCancelButtonText: translateString("取消"),
+            onOK: () => {
+                void doInstallModFromUrl(checked.value);
+            },
+            onCancel: () => { },
+        }));
+    }, [addBusy, doInstallModFromUrl, gameId, installed, urlBusy, urlDraft]);
     const onToggleMod = SP_REACT.useCallback(async (mod, enabled) => {
         const modId = String(mod?.id || "").trim();
         if (!gameId || !modId || busyKey || addBusy || Boolean(profileBusy))
@@ -7923,6 +8156,12 @@ function GameModSection({ item, installed }) {
             const name = dependencyNameById(dependency.id);
             return dependency.version ? `${name} ${dependency.version}` : name;
         }).filter(Boolean).join(" / ");
+        // 从链接安装会带 source / download / warning；本机安装没有这些字段。
+        const resultSource = installResult.source || null;
+        const resultSourceLabel = gameModSourceLabel(resultSource);
+        const resultSourceUrl = resultSource ? (resultSource.url || resultSource.page_url || "") : "";
+        const resultDownload = installResult.download || null;
+        const resultWarning = String(installResult.warning || "").trim();
         installResultRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", fontWeight: 700, color: "#9fe6a8" }, children: "安装结果" }) }, "game_mod_install_result_title"));
         installResultRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { className: "fdc-mod-install-result", style: { ...cardStyle, border: "1px solid rgba(101,214,192,0.30)" }, children: [
                     _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", minWidth: 0 }, children: [
@@ -7936,12 +8175,25 @@ function GameModSection({ item, installed }) {
                             _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "作者：" }),
                             _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: installResult.author }),
                         ] })) : null,
+                    resultSourceLabel ? (_local_SP_JSX.jsxs("div", { className: "fdc-mod-install-source", style: { display: "flex", flexWrap: "wrap", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.5 }, children: [
+                            _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "来源：" }),
+                            _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: resultSourceLabel }),
+                            resultSourceUrl ? (_local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-all", opacity: 0.62 }, children: resultSourceUrl })) : null,
+                        ] })) : null,
+                    resultDownload ? (_local_SP_JSX.jsxs("div", { className: "fdc-mod-install-download", style: { display: "flex", flexWrap: "wrap", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.5 }, children: [
+                            _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "下载文件：" }),
+                            _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-all" }, children: [resultDownload.filename, resultDownload.size_bytes > 0 ? ` (${formatBytesText(resultDownload.size_bytes)})` : ""].filter(Boolean).join(" ") }),
+                            resultDownload.sha256 ? (_local_SP_JSX.jsxs("span", { style: { minWidth: 0, opacity: 0.62 }, children: ["SHA256 ", _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { wordBreak: "break-all" }, children: resultDownload.sha256 })] })) : null,
+                        ] })) : null,
                     installResult.description ? (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.86, wordBreak: "break-word", display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }, children: installResult.description })) : null,
                     resultDependencyLabel ? (_local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.5 }, children: [
                             _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "依赖：" }),
                             _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: resultDependencyLabel }),
                         ] })) : null,
                     installResult.warnings.length > 0 ? (_local_SP_JSX.jsx("div", { style: { display: "flex", flexDirection: "column", gap: "2px" }, children: installResult.warnings.slice(0, 3).map((item, index) => (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: warnTextStyle, children: `• ${item}` }, `game_mod_install_warning_${index}`))) })) : null,
+                    // 后端固定安全提示（非用户数据）按普通文案渲染，EN 模式由 i18n 扫描翻译；
+                    // 本机安装的同一提示已在状态行展示，避免重复。
+                    resultWarning && resultWarning !== warning ? (_local_SP_JSX.jsx("div", { style: warnTextStyle, children: resultWarning })) : null,
                     installResult.dependencyReport ? (_local_SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "2px", fontSize: "11px", lineHeight: 1.5, color: installResult.dependencyReport.hasErrors ? "#ffb4a8" : "#ffd479" }, children: [
                             _local_SP_JSX.jsx("span", { children: "依赖问题" }),
                             _local_SP_JSX.jsxs("span", { style: { opacity: 0.85, display: "flex", flexWrap: "wrap", gap: "4px" }, children: [_local_SP_JSX.jsx("span", { children: "缺少依赖" }), _local_SP_JSX.jsxs("span", { children: [" ", `${installResult.dependencyReport.missing.length}`, " "] }), _local_SP_JSX.jsx("span", { children: "版本不匹配" }), _local_SP_JSX.jsxs("span", { children: [" ", `${installResult.dependencyReport.mismatched.length}`, " "] }), _local_SP_JSX.jsx("span", { children: "循环依赖" }), _local_SP_JSX.jsxs("span", { children: [" ", `${installResult.dependencyReport.cycles.length}`] })] }),
@@ -7960,6 +8212,11 @@ function GameModSection({ item, installed }) {
             const name = dependencyNameById(dependency.id);
             return dependency.version ? `${name} ${dependency.version}` : name;
         }).filter(Boolean).join(" / ");
+        // 来源（从链接安装才有）：Thunderstore 显示 namespace/name/version，
+        // 直链显示域名；旧版本本地安装的 source 为空则不显示。
+        const modSource = mod.source || null;
+        const modSourceLabel = gameModSourceLabel(modSource);
+        const modSourceUrl = modSource ? (modSource.url || modSource.page_url || "") : "";
         return (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { className: "fdc-mod-item", style: { display: "flex", flexDirection: "column", gap: "5px", width: "100%", padding: "10px 12px", border: "1px solid rgba(255,255,255,0.10)", borderRadius: "10px", background: "rgba(255,255,255,0.04)" }, children: [
                     _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", fontSize: "13px", fontWeight: 700, minWidth: 0 }, children: [
                             _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: mod.name }),
@@ -7976,6 +8233,11 @@ function GameModSection({ item, installed }) {
                             _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: mod.author }),
                         ] })) : null,
                     mod.description ? (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.45, opacity: 0.84, wordBreak: "break-word", display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }, children: mod.description })) : null,
+                    modSourceLabel ? (_local_SP_JSX.jsxs("div", { className: "fdc-mod-source", style: { display: "flex", flexWrap: "wrap", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.45 }, children: [
+                            _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "来源：" }),
+                            _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: modSourceLabel }),
+                            modSourceUrl ? (_local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-all", opacity: 0.62 }, children: modSourceUrl })) : null,
+                        ] })) : null,
                     dependencyLabel ? (_local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.45 }, children: [
                             _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "依赖：" }),
                             _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: dependencyLabel }),
@@ -8346,9 +8608,24 @@ function GameModSection({ item, installed }) {
                         _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: mutedTextStyle, children: "支持 zip / tar / tgz / 7z / rar 压缩包；7z / rar 使用插件内置 7zz 或系统 7z 解压，失败会原样提示错误。" }) }, "game_mod_archive_hint"),
                         _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-toolbar", "flow-children": "row", style: rowStyle, children: [
                                     _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onAddMod(), disabled: !canManage || actionBusy, style: buttonStyle, children: addBusy ? "添加中..." : "添加 Mod" }),
-                                    _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onRefreshAll, disabled: loading || addBusy || Boolean(busyKey) || Boolean(profileBusy), style: buttonStyle, children: loading ? "刷新中..." : "刷新" }),
+                                    _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onToggleUrlInstall, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy, style: buttonStyle, children: "从链接安装" }),
+                                    _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onRefreshAll, disabled: loading || addBusy || urlBusy || Boolean(busyKey) || Boolean(profileBusy), style: buttonStyle, children: loading ? "刷新中..." : "刷新" }),
                                     _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onRestoreVanilla, disabled: !canManage || actionBusy || mods.length === 0, style: buttonStyle, children: "恢复原版" }),
                                 ] }) }),
+                        urlInstallOpen ? (_local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
+                                _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "Mod 链接", description: "仅支持 https 的 Thunderstore 页面链接或直链 zip；不会自动搜索或抓取。", placeholder: "https://thunderstore.io/package/...", value: urlDraft, disabled: !canManage || urlBusy, onChange: (event) => { setUrlDraft(getTextFieldValue(event)); setUrlValidation(""); setUrlError(""); } }) }, "game_mod_url_input"),
+                                _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-url-actions", "flow-children": "row", style: rowStyle, children: [
+                                            _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => confirmInstallModFromUrl(), disabled: !canManage || urlBusy || addBusy, style: buttonStyle, children: urlBusy ? "安装中..." : "安装" }),
+                                            _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onCancelUrlInstall, disabled: urlBusy, style: buttonStyle, children: "取消" }),
+                                            urlBusy ? (_local_SP_JSX.jsx("span", { style: infoTextStyle, children: "正在下载并安装 Mod..." })) : null,
+                                        ] }) }, "game_mod_url_actions"),
+                                _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: infoTextStyle, children: "仅支持 https 的 Thunderstore 页面链接或直链 zip；不会自动搜索或抓取，请只安装可信来源。" }) }, "game_mod_url_hint"),
+                                urlValidation ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: warnTextStyle, children: urlValidation }) }, "game_mod_url_validation")) : null,
+                                urlError ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: [
+                                            _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto" }, children: "从链接安装失败：" }),
+                                            _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0 }, children: urlError }),
+                                        ] }) }, "game_mod_url_error")) : null,
+                            ] })) : null,
                         ...statusRows,
                         ...installResultRows,
                         ...modCards,
