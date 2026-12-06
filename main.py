@@ -1587,3 +1587,189 @@ class Plugin:
             return self._feature_ok(data)
         except Exception as exc:
             return self._feature_error(exc)
+
+    # ------------------- Mod 管理器 -------------------
+
+    async def list_tianyi_game_mods(self, payload=None, game_id: str = "") -> dict:
+        """列出已安装游戏的 Mod、冲突与配置档案。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().list_game_mods(game_id)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def install_tianyi_game_mod(
+        self,
+        payload=None,
+        game_id: str = "",
+        source_path: str = "",
+        name: str = "",
+        version: str = "",
+        priority: int = 100,
+    ) -> dict:
+        """从文件夹或 zip 安装 Mod（默认 priority=100、立即启用）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                source_path = str(payload.get("source_path", source_path) or "")
+                name = str(payload.get("name", name) or "")
+                version = str(payload.get("version", version) or "")
+                priority = payload.get("priority", priority)
+            data = await self._get_tianyi_service().install_game_mod(
+                game_id=game_id,
+                source_path=source_path,
+                name=name,
+                version=version,
+                priority=priority,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def set_tianyi_game_mod_enabled(
+        self,
+        payload=None,
+        game_id: str = "",
+        mod_id: str = "",
+        enabled: bool = True,
+    ) -> dict:
+        """启用/禁用某个 Mod（会重新部署游戏文件）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                mod_id = str(payload.get("mod_id", mod_id) or "")
+                enabled = payload.get("enabled", enabled)
+            data = await self._get_tianyi_service().set_game_mod_enabled(
+                game_id=game_id,
+                mod_id=mod_id,
+                enabled=self._feature_bool(enabled, True),
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def set_tianyi_game_mod_priority(
+        self,
+        payload=None,
+        game_id: str = "",
+        mod_id: str = "",
+        priority: int = 100,
+    ) -> dict:
+        """调整 Mod 优先级（数值越大越优先，冲突时覆盖低优先级）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                mod_id = str(payload.get("mod_id", mod_id) or "")
+                priority = payload.get("priority", priority)
+            data = await self._get_tianyi_service().set_game_mod_priority(
+                game_id=game_id,
+                mod_id=mod_id,
+                priority=priority,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def uninstall_tianyi_game_mod(
+        self,
+        payload=None,
+        game_id: str = "",
+        mod_id: str = "",
+    ) -> dict:
+        """卸载单个 Mod 并还原它覆盖过的游戏原文件。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                mod_id = str(payload.get("mod_id", mod_id) or "")
+            data = await self._get_tianyi_service().uninstall_game_mod(
+                game_id=game_id,
+                mod_id=mod_id,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def restore_tianyi_game_mods_vanilla(self, payload=None, game_id: str = "") -> dict:
+        """停用全部 Mod 并把游戏文件恢复为原版。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().restore_vanilla_game_mods(game_id)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def list_tianyi_game_mod_profiles(self, payload=None, game_id: str = "") -> dict:
+        """列出该游戏保存的 Mod 配置档案。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().list_game_mod_profiles(game_id)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def create_tianyi_game_mod_profile(
+        self,
+        payload=None,
+        game_id: str = "",
+        name: str = "",
+    ) -> dict:
+        """把当前 Mod 启用状态保存为命名配置档案。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                name = str(payload.get("name", name) or "")
+            data = await self._get_tianyi_service().create_game_mod_profile(
+                game_id=game_id,
+                name=name,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def apply_tianyi_game_mod_profile(
+        self,
+        payload=None,
+        game_id: str = "",
+        name: str = "",
+    ) -> dict:
+        """应用一个 Mod 配置档案（重新部署游戏文件）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                name = str(payload.get("name", name) or "")
+            data = await self._get_tianyi_service().apply_game_mod_profile(
+                game_id=game_id,
+                name=name,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def delete_tianyi_game_mod_profile(
+        self,
+        payload=None,
+        game_id: str = "",
+        name: str = "",
+    ) -> dict:
+        """删除一个 Mod 配置档案（不影响已部署文件）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                name = str(payload.get("name", name) or "")
+            data = await self._get_tianyi_service().delete_game_mod_profile(
+                game_id=game_id,
+                name=name,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)

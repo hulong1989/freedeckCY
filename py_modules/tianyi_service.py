@@ -17,6 +17,7 @@ import shlex
 import shutil
 import sqlite3
 import ssl
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -226,6 +227,13 @@ ARCHIVE_SUFFIXES = {
     ".7z",
     ".rar",
 }
+# Mod 管理器：从 zip 安装时的资源上限（与 mod_manager.inspect_source 默认值一致）。
+MOD_ZIP_MAX_FILES = 5000
+MOD_ZIP_MAX_BYTES = 2 * 1024 * 1024 * 1024  # 2GB 解压后总量
+# 7z/rar 需要外部解压工具：明确提示用户转成 zip 或直接选文件夹。
+MOD_UNSUPPORTED_ARCHIVE_SUFFIXES = (".7z", ".rar")
+# 安装 Mod 时附带的固定安全提示（Mod 可覆盖游戏文件或携带可执行代码）。
+MOD_EXECUTABLE_WARNING = "Mod 可能包含可执行代码或覆盖游戏文件，请只安装来源可信的 Mod。"
 CLOUD_SAVE_TASK_STAGES = {
     "idle",
     "scanning",
@@ -14277,6 +14285,335 @@ class TianyiService(UpdateFlowMixin):
             if len(tags) >= 20:
                 break
         return tags
+
+    # ------------------------------------------------------------------
+    # 8) Mod 管理器接线（核心逻辑在 py_modules/mod_manager.py）
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _mod_manager_module() -> Any:
+        """延迟导入 Mod 核心模块。
+
+        核心模块与接线并行开发；这里延迟导入，模块缺失/导入失败时转成可读
+        ValueError，避免拖垮插件其它功能与已有测试。
+        """
+        try:
+            import mod_manager
+        except Exception as exc:
+            raise ValueError("Mod 管理器核心模块不可用") from exc
+        return mod_manager
+
+    async def _mod_manager_call(self, action: str, func_name: str, *args: Any, **kwargs: Any) -> Any:
+        """调用 Mod 核心模块并统一异常语义。
+
+        核心模块是纯同步实现：放到线程里执行避免阻塞事件循环；
+        模块抛出的 ValueError 原样保留可读信息，其余异常补上动作上下文。
+        """
+        module = self._mod_manager_module()
+        func = getattr(module, func_name, None)
+        if not callable(func):
+            raise ValueError(f"Mod 管理器接口不可用：{func_name}")
+        try:
+            value = await asyncio.to_thread(func, *args, **kwargs)
+        except asyncio.CancelledError:
+            raise
+        except ValueError as exc:
+            raise ValueError(str(exc) or f"{action}失败") from exc
+        except Exception as exc:
+            raise ValueError(f"{action}失败：{exc}") from exc
+        return dict(value) if isinstance(value, Mapping) else value
+
+    @staticmethod
+    def _mod_result(value: Any) -> Dict[str, Any]:
+        """把核心模块返回值归一化为 JSON-safe dict。"""
+        if isinstance(value, Mapping):
+            result = dict(value)
+        elif value is None:
+            result = {}
+        else:
+            result = {"value": value}
+        if "message" not in result:
+            result["message"] = ""
+        return result
+
+    def _mods_root(self) -> str:
+        """Mod 管理器根目录：<config.DECKY_SEND_DIR>/mod_manager。"""
+        root = str(getattr(config, "DECKY_SEND_DIR", "") or "").strip()
+        if not root:
+            raise ValueError("插件数据目录不可用，无法管理 Mod")
+        return os.path.join(os.path.expanduser(root), "mod_manager")
+
+    def _require_installed_game_root(self, game_id: str) -> Tuple[str, str]:
+        """游戏必须已安装且安装目录存在，否则抛可读 ValueError。"""
+        target = str(game_id or "").strip()
+        if not target:
+            raise ValueError("game_id is empty")
+        record = self._find_installed_record(game_id=target)
+        install_path = str(getattr(record, "install_path", "") or "").strip() if record is not None else ""
+        if not install_path:
+            raise ValueError("游戏未安装或安装目录不存在")
+        game_root = os.path.realpath(os.path.expanduser(install_path))
+        if not os.path.isdir(game_root):
+            raise ValueError("游戏未安装或安装目录不存在")
+        return target, game_root
+
+    @staticmethod
+    def _mod_priority(value: Any, default: int = 100) -> int:
+        """优先级归一化为整数（默认 100）。"""
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return int(default)
+        if isinstance(value, bool):
+            raise ValueError("priority 必须是整数")
+        try:
+            return int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("priority 必须是整数") from exc
+
+    @staticmethod
+    def _mod_bool(value: Any, default: bool = True) -> bool:
+        """Mod 开关归一化（兼容前端传 "false" 之类的字符串）。"""
+        if isinstance(value, bool):
+            return value
+        if value is None:
+            return default
+        if isinstance(value, (int, float)):
+            return bool(value)
+        text = str(value).strip().lower()
+        if text in {"1", "true", "yes", "on", "y"}:
+            return True
+        if text in {"0", "false", "no", "off", "n", ""}:
+            return False
+        return default
+
+    @staticmethod
+    def _safe_zip_member_name(name: str) -> bool:
+        """校验 zip 内条目名：拒绝绝对路径、盘符与 `..` 越界。"""
+        normalized = str(name or "").replace("\\", "/")
+        if not normalized or normalized.startswith("/"):
+            return False
+        if re.match(r"^[A-Za-z]:", normalized):
+            return False
+        parts = [part for part in normalized.split("/") if part not in {"", "."}]
+        if not parts:
+            return False
+        return ".." not in parts
+
+    def _extract_mod_zip(self, archive_path: str, target_dir: str) -> None:
+        """安全解压 Mod zip：拒绝越界路径/符号链接/超大体积/密文包。"""
+        try:
+            archive = zipfile.ZipFile(archive_path)
+        except zipfile.BadZipFile as exc:
+            raise ValueError("Mod 压缩包无效或已损坏") from exc
+        with archive:
+            infos = archive.infolist()
+            if len(infos) > MOD_ZIP_MAX_FILES:
+                raise ValueError(f"Mod 压缩包文件数超过上限（{MOD_ZIP_MAX_FILES}）")
+            total_bytes = 0
+            for info in infos:
+                name = str(info.filename or "")
+                if not self._safe_zip_member_name(name):
+                    raise ValueError(f"Mod 压缩包包含越界路径，已拒绝：{name[:200]}")
+                mode = (info.external_attr >> 16) & 0o170000
+                if mode == stat.S_IFLNK:
+                    raise ValueError(f"Mod 压缩包包含符号链接，已拒绝：{name[:200]}")
+                total_bytes += max(0, int(info.file_size or 0))
+                if total_bytes > MOD_ZIP_MAX_BYTES:
+                    raise ValueError(
+                        f"Mod 压缩包解压后体积超过上限（{_format_size_bytes(MOD_ZIP_MAX_BYTES)}）"
+                    )
+            try:
+                archive.extractall(target_dir)
+            except ValueError:
+                raise
+            except Exception as exc:
+                raise ValueError(f"解压 Mod 压缩包失败：{exc}") from exc
+        # 再扫一遍解压结果，防止平台差异把链接落成符号链接。
+        self._assert_staging_safe(target_dir)
+
+    def _prepare_mod_source(self, source_path: str) -> Tuple[str, str]:
+        """把 Mod 来源（目录 / zip）变成可安装目录。
+
+        返回 ``(源目录, 临时根目录)``；目录来源的临时根目录为空串，由调用方
+        只在临时根目录非空时清理（用户目录绝不删除）。
+        """
+        raw = str(source_path or "").strip()
+        if not raw:
+            raise ValueError("请选择 Mod 文件夹或 zip 压缩包")
+        path = os.path.realpath(os.path.expanduser(raw))
+        if not os.path.exists(path):
+            raise ValueError("Mod 来源不存在")
+        if os.path.isdir(path):
+            return path, ""
+        if not os.path.isfile(path):
+            raise ValueError("Mod 来源不是有效的文件或目录")
+
+        lowered = path.lower()
+        looks_like_unsupported = any(
+            lowered.endswith(suffix) for suffix in MOD_UNSUPPORTED_ARCHIVE_SUFFIXES
+        )
+        if looks_like_unsupported or looks_like_multi_volume_name(path):
+            raise ValueError("不支持 7z/rar 格式，请解压为 zip 或选择文件夹")
+        if not lowered.endswith(".zip"):
+            raise ValueError("仅支持文件夹或 zip 压缩包，请解压为 zip 或选择文件夹")
+
+        temp_dir = tempfile.mkdtemp(prefix="freedeckcy_mod_")
+        extract_root = os.path.join(temp_dir, "source")
+        try:
+            os.makedirs(extract_root, exist_ok=True)
+            self._extract_mod_zip(path, extract_root)
+            if not os.listdir(extract_root):
+                raise ValueError("Mod 压缩包为空")
+        except Exception:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            raise
+        return extract_root, temp_dir
+
+    async def list_game_mods(self, game_id: str) -> Dict[str, Any]:
+        """列出已安装游戏的全部 Mod、冲突与配置档案。"""
+        target, game_root = self._require_installed_game_root(game_id)
+        data = await self._mod_manager_call(
+            "读取 Mod 列表", "list_mods", self._mods_root(), target, game_root
+        )
+        result = self._mod_result(data)
+        result["game_root"] = game_root
+        return result
+
+    async def install_game_mod(
+        self,
+        game_id: str,
+        source_path: str,
+        name: str = "",
+        version: str = "",
+        priority: int = 100,
+    ) -> Dict[str, Any]:
+        """从文件夹或 zip 安装 Mod（默认 priority=100、立即启用）。"""
+        target, game_root = self._require_installed_game_root(game_id)
+        priority_value = self._mod_priority(priority)
+        source_dir, temp_dir = await asyncio.to_thread(self._prepare_mod_source, source_path)
+        try:
+            data = await self._mod_manager_call(
+                "安装 Mod",
+                "install_from_directory",
+                self._mods_root(),
+                target,
+                game_root,
+                source_dir,
+                name=str(name or ""),
+                version=str(version or ""),
+                priority=priority_value,
+                enabled=True,
+            )
+        finally:
+            if temp_dir:
+                await asyncio.to_thread(shutil.rmtree, temp_dir, ignore_errors=True)
+        result = self._mod_result(data)
+        result["game_root"] = game_root
+        # 明确提示：Mod 可能覆盖游戏文件/携带可执行脚本，只装可信来源。
+        result["warning"] = MOD_EXECUTABLE_WARNING
+        return result
+
+    async def set_game_mod_enabled(
+        self, game_id: str, mod_id: str, enabled: bool = True
+    ) -> Dict[str, Any]:
+        """启用/禁用某个 Mod，并按需重新部署游戏文件。"""
+        target, game_root = self._require_installed_game_root(game_id)
+        normalized_id = str(mod_id or "").strip()
+        if not normalized_id:
+            raise ValueError("mod_id is empty")
+        data = await self._mod_manager_call(
+            "切换 Mod 启用状态",
+            "set_enabled",
+            self._mods_root(),
+            target,
+            game_root,
+            normalized_id,
+            self._mod_bool(enabled, True),
+        )
+        return self._mod_result(data)
+
+    async def set_game_mod_priority(
+        self, game_id: str, mod_id: str, priority: int = 100
+    ) -> Dict[str, Any]:
+        """调整 Mod 优先级（数值越大越优先，冲突时覆盖低优先级）。"""
+        target, game_root = self._require_installed_game_root(game_id)
+        normalized_id = str(mod_id or "").strip()
+        if not normalized_id:
+            raise ValueError("mod_id is empty")
+        data = await self._mod_manager_call(
+            "设置 Mod 优先级",
+            "set_priority",
+            self._mods_root(),
+            target,
+            game_root,
+            normalized_id,
+            self._mod_priority(priority),
+        )
+        return self._mod_result(data)
+
+    async def uninstall_game_mod(self, game_id: str, mod_id: str) -> Dict[str, Any]:
+        """卸载单个 Mod，并还原它覆盖过的游戏原文件。"""
+        target, game_root = self._require_installed_game_root(game_id)
+        normalized_id = str(mod_id or "").strip()
+        if not normalized_id:
+            raise ValueError("mod_id is empty")
+        data = await self._mod_manager_call(
+            "卸载 Mod", "uninstall_mod", self._mods_root(), target, game_root, normalized_id
+        )
+        return self._mod_result(data)
+
+    async def restore_vanilla_game_mods(self, game_id: str) -> Dict[str, Any]:
+        """停用全部 Mod 并把游戏文件恢复为原版。"""
+        target, game_root = self._require_installed_game_root(game_id)
+        data = await self._mod_manager_call(
+            "恢复游戏原版", "restore_vanilla", self._mods_root(), target, game_root
+        )
+        return self._mod_result(data)
+
+    async def list_game_mod_profiles(self, game_id: str) -> Dict[str, Any]:
+        """列出该游戏保存的 Mod 配置档案。"""
+        target, _game_root = self._require_installed_game_root(game_id)
+        data = await self._mod_manager_call(
+            "读取 Mod 配置档案", "list_profiles", self._mods_root(), target
+        )
+        return self._mod_result(data)
+
+    async def create_game_mod_profile(self, game_id: str, name: str = "") -> Dict[str, Any]:
+        """把当前 Mod 启用状态保存为命名配置档案。"""
+        target, _game_root = self._require_installed_game_root(game_id)
+        profile_name = str(name or "").strip()
+        if not profile_name:
+            raise ValueError("配置名称不能为空")
+        data = await self._mod_manager_call(
+            "创建 Mod 配置档案", "create_profile", self._mods_root(), target, profile_name
+        )
+        return self._mod_result(data)
+
+    async def apply_game_mod_profile(self, game_id: str, name: str = "") -> Dict[str, Any]:
+        """应用一个 Mod 配置档案（重新部署游戏文件）。"""
+        target, game_root = self._require_installed_game_root(game_id)
+        profile_name = str(name or "").strip()
+        if not profile_name:
+            raise ValueError("配置名称不能为空")
+        data = await self._mod_manager_call(
+            "应用 Mod 配置档案",
+            "apply_profile",
+            self._mods_root(),
+            target,
+            game_root,
+            profile_name,
+        )
+        return self._mod_result(data)
+
+    async def delete_game_mod_profile(self, game_id: str, name: str = "") -> Dict[str, Any]:
+        """删除一个 Mod 配置档案（不影响已部署文件）。"""
+        target, _game_root = self._require_installed_game_root(game_id)
+        profile_name = str(name or "").strip()
+        if not profile_name:
+            raise ValueError("配置名称不能为空")
+        data = await self._mod_manager_call(
+            "删除 Mod 配置档案", "delete_profile", self._mods_root(), target, profile_name
+        )
+        return self._mod_result(data)
 
     async def rate_shared_game_profile(
         self, profile_id: str = "", rating: Any = 0
