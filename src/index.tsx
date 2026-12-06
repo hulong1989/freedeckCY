@@ -183,6 +183,20 @@ const shareTianyiGameProfile = callable("share_tianyi_game_profile");
 const listTianyiSharedProfiles = callable("list_tianyi_shared_profiles");
 const applyTianyiSharedProfile = callable("apply_tianyi_shared_profile");
 const reportTianyiSharedProfile = callable("report_tianyi_shared_profile");
+const rateTianyiSharedProfile = callable("rate_tianyi_shared_profile");
+const scanTianyiLocalGames = callable("scan_tianyi_local_games");
+const importTianyiLocalGames = callable("import_tianyi_local_games");
+const createTianyiSaveVaultSnapshot = callable("create_tianyi_save_vault_snapshot");
+const listTianyiSaveVault = callable("list_tianyi_save_vault");
+const deleteTianyiSaveVaultSnapshot = callable("delete_tianyi_save_vault_snapshot");
+const buildTianyiSaveVaultRestorePlan = callable("build_tianyi_save_vault_restore_plan");
+const exportTianyiBackup = callable("export_tianyi_backup");
+const inspectTianyiBackup = callable("inspect_tianyi_backup");
+const buildTianyiBackupRestorePlan = callable("build_tianyi_backup_restore_plan");
+const getTianyiDownloadQueue = callable("get_tianyi_download_queue");
+const getTianyiEmulatorHealth = callable("get_tianyi_emulator_health");
+const getTianyiEmulatorRepairPlan = callable("get_tianyi_emulator_repair_plan");
+const getTianyiPlaytimeStats = callable("get_tianyi_playtime_stats");
 const PANEL_REQUEST_TIMEOUT_MS = 6000;
 const PANEL_POLL_MODE_ACTIVE = "active";
 const PANEL_POLL_MODE_IDLE = "idle";
@@ -1408,6 +1422,556 @@ function StorageCleanupSection({ report, busy, message, onScan, onClean }) {
             report && safeGroups.length > 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => onClean(safeGroups), disabled: busy, children: busy ? "处理中..." : "清理可安全删除项" }) })) : null,
         ] }));
 }
+function normalizeLocalImportPlan(result) {
+    const data = (result && result.data && typeof result.data === "object") ? result.data : {};
+    const plan = (data.plan && typeof data.plan === "object") ? data.plan : data;
+    const items = Array.isArray(plan.items) ? plan.items : [];
+    const totals = (plan.totals && typeof plan.totals === "object") ? plan.totals : {};
+    const errors = Array.isArray(plan.errors) ? plan.errors : (Array.isArray(data.errors) ? data.errors : []);
+    return { items: items, totals: totals, errors: errors, truncated: Boolean(plan.truncated || data.truncated) };
+}
+function localImportItemImportable(item) {
+    if (!item || typeof item !== "object")
+        return false;
+    if (item.duplicate)
+        return false;
+    if (item.supported === false)
+        return false;
+    return Boolean(String(item.path || "").trim()) && Boolean(String(item.platform || "").trim());
+}
+function localImportItemPayload(item) {
+    return {
+        path: String(item?.path || ""),
+        title: String(item?.title || ""),
+        platform: String(item?.platform || ""),
+        emulator: String(item?.emulator || ""),
+        matched_game_id: String(item?.matched_game_id || ""),
+        match_confidence: Number(item?.match_confidence || 0),
+        steam_appid: Number(item?.steam_appid || 0),
+        extension: String(item?.extension || ""),
+        size_bytes: Number(item?.size_bytes || 0),
+        archive: Boolean(item?.archive),
+        supported: Boolean(item?.supported),
+        duplicate: Boolean(item?.duplicate),
+    };
+}
+function snapshotReasonLabel(reason) {
+    const key = String(reason || "").trim().toLowerCase();
+    if (!key)
+        return "";
+    if (key === "manual")
+        return "手动创建";
+    if (key === "auto_upload" || key === "auto")
+        return "自动上传";
+    if (key === "restore" || key === "before_restore")
+        return "恢复前";
+    return String(reason || "").trim();
+}
+function formatVaultTimestamp(value) {
+    return sharedProfileUpdatedText(value);
+}
+function TianyiToolsTab() {
+    const [rootsDraft, setRootsDraft] = SP_REACT.useState("");
+    const [scanBusy, setScanBusy] = SP_REACT.useState(false);
+    const [scanError, setScanError] = SP_REACT.useState("");
+    const [scanPlan, setScanPlan] = SP_REACT.useState(null);
+    const [importBusy, setImportBusy] = SP_REACT.useState(false);
+    const [importResult, setImportResult] = SP_REACT.useState(null);
+    const [backupDraft, setBackupDraft] = SP_REACT.useState("");
+    const [exportBusy, setExportBusy] = SP_REACT.useState(false);
+    const [backupBusy, setBackupBusy] = SP_REACT.useState("");
+    const [backupMessage, setBackupMessage] = SP_REACT.useState("");
+    const [backupError, setBackupError] = SP_REACT.useState("");
+    const [backupInfo, setBackupInfo] = SP_REACT.useState(null);
+    const [backupPlan, setBackupPlan] = SP_REACT.useState(null);
+    const [health, setHealth] = SP_REACT.useState(null);
+    const [healthBusy, setHealthBusy] = SP_REACT.useState(false);
+    const [healthError, setHealthError] = SP_REACT.useState("");
+    const [repairPlan, setRepairPlan] = SP_REACT.useState(null);
+    const [repairBusy, setRepairBusy] = SP_REACT.useState(false);
+    const [statsPeriod, setStatsPeriod] = SP_REACT.useState("week");
+    const [stats, setStats] = SP_REACT.useState(null);
+    const [statsBusy, setStatsBusy] = SP_REACT.useState(false);
+    const [statsError, setStatsError] = SP_REACT.useState("");
+    const [queue, setQueue] = SP_REACT.useState(null);
+    const [queueBusy, setQueueBusy] = SP_REACT.useState(false);
+    const [queueError, setQueueError] = SP_REACT.useState("");
+    const runScan = SP_REACT.useCallback(async () => {
+        if (scanBusy || importBusy)
+            return;
+        setScanBusy(true);
+        setScanError("");
+        setImportResult(null);
+        try {
+            const roots = String(rootsDraft || "")
+                .split(/[,，;；\n\r]+/)
+                .map((entry) => String(entry || "").trim())
+                .filter(Boolean);
+            const payload = roots.length > 0 ? { roots: roots, max_depth: 6 } : {};
+            const result = await withTimeout(scanTianyiLocalGames(payload), 120000, "扫描本地游戏超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "扫描本地游戏失败");
+            setScanPlan(normalizeLocalImportPlan(result));
+        }
+        catch (err) {
+            setScanPlan(null);
+            setScanError(errorText(err));
+            toastError(err);
+        }
+        finally {
+            setScanBusy(false);
+        }
+    }, [importBusy, rootsDraft, scanBusy]);
+    const runImport = SP_REACT.useCallback(async () => {
+        if (!scanPlan || importBusy)
+            return;
+        const items = scanPlan.items.filter(localImportItemImportable).map(localImportItemPayload);
+        if (items.length === 0) {
+            toaster.toast({ title: "freedeckCY", body: "没有可导入的文件" });
+            return;
+        }
+        setImportBusy(true);
+        setImportResult(null);
+        try {
+            const result = await withTimeout(importTianyiLocalGames({ items: items }), 180000, "导入本地游戏超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "导入本地游戏失败");
+            const data = (result.data && typeof result.data === "object") ? result.data : {};
+            const countEntries = (value) => Array.isArray(value) ? value.length : Math.max(0, Number(value || 0));
+            const summary = {
+                imported: countEntries(data.imported),
+                skipped: countEntries(data.skipped),
+                errors: countEntries(data.errors),
+            };
+            setImportResult(summary);
+            toaster.toast({ title: "freedeckCY", body: `导入完成：成功 ${summary.imported}，跳过 ${summary.skipped}` });
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setImportBusy(false);
+        }
+    }, [importBusy, scanPlan]);
+    const onConfirmImport = SP_REACT.useCallback(() => {
+        if (importBusy || !scanPlan)
+            return;
+        const importableCount = scanPlan.items.filter(localImportItemImportable).length;
+        if (importableCount === 0) {
+            toaster.toast({ title: "freedeckCY", body: "没有可导入的文件" });
+            return;
+        }
+        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+            strTitle: translateString("确认导入本地游戏"),
+            strDescription: translateString("将导入所有受支持且未重复的文件；重复项与不支持项会自动跳过。"),
+            strOKButtonText: translateString("开始导入"),
+            strCancelButtonText: translateString("取消"),
+            onOK: () => {
+                void runImport();
+            },
+            onCancel: () => { },
+        }));
+    }, [importBusy, runImport, scanPlan]);
+    const runExportBackup = SP_REACT.useCallback(async () => {
+        if (exportBusy || backupBusy)
+            return;
+        setExportBusy(true);
+        setBackupError("");
+        setBackupMessage("");
+        setBackupInfo(null);
+        setBackupPlan(null);
+        try {
+            const outputPath = String(backupDraft || "").trim();
+            const outputPayload = outputPath ? { output_path: outputPath, zip_path: outputPath } : {};
+            const result = await withTimeout(exportTianyiBackup(outputPayload), 120000, "导出备份超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "导出备份失败");
+            const data = (result.data && typeof result.data === "object") ? result.data : {};
+            const pathText = String(data.path || data.zip_path || outputPath || "");
+            if (pathText)
+                setBackupDraft(pathText);
+            const sizeValue = Number(data.size || data.size_bytes || 0);
+            setBackupMessage(`备份已导出：${pathText || "默认位置"} (${sizeValue > 0 ? formatBytesText(sizeValue) : "大小未知"})`);
+            toaster.toast({ title: "freedeckCY", body: "备份已导出" });
+        }
+        catch (err) {
+            setBackupError(errorText(err));
+            toastError(err);
+        }
+        finally {
+            setExportBusy(false);
+        }
+    }, [backupBusy, backupDraft, exportBusy]);
+    const runInspectBackup = SP_REACT.useCallback(async () => {
+        const pathText = String(backupDraft || "").trim();
+        if (!pathText) {
+            setBackupError("请先填写备份包路径，或先导出一次备份");
+            return;
+        }
+        if (backupBusy || exportBusy)
+            return;
+        setBackupBusy("inspect");
+        setBackupError("");
+        setBackupPlan(null);
+        try {
+            const result = await withTimeout(inspectTianyiBackup({ path: pathText, zip_path: pathText }), 60000, "检查备份包超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "检查备份包失败");
+            const raw = (result.data && typeof result.data === "object") ? result.data : {};
+            const bundle = (raw.bundle && typeof raw.bundle === "object") ? raw.bundle : raw;
+            setBackupInfo(bundle);
+            toaster.toast({ title: "freedeckCY", body: "备份包检查通过" });
+        }
+        catch (err) {
+            setBackupError(errorText(err));
+            toastError(err);
+        }
+        finally {
+            setBackupBusy("");
+        }
+    }, [backupBusy, backupDraft, exportBusy]);
+    const runBackupRestorePlan = SP_REACT.useCallback(async () => {
+        const pathText = String(backupDraft || "").trim();
+        if (!pathText) {
+            setBackupError("请先填写备份包路径，或先导出一次备份");
+            return;
+        }
+        if (backupBusy || exportBusy)
+            return;
+        setBackupBusy("plan");
+        setBackupError("");
+        setBackupInfo(null);
+        try {
+            const result = await withTimeout(buildTianyiBackupRestorePlan({ path: pathText, zip_path: pathText }), 60000, "生成备份恢复计划超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "生成备份恢复计划失败");
+            const raw = (result.data && typeof result.data === "object") ? result.data : {};
+            const plan = (raw.plan && typeof raw.plan === "object") ? raw.plan : raw;
+            setBackupPlan(plan);
+            toaster.toast({ title: "freedeckCY", body: "恢复计划已生成（只读）" });
+        }
+        catch (err) {
+            setBackupError(errorText(err));
+            toastError(err);
+        }
+        finally {
+            setBackupBusy("");
+        }
+    }, [backupBusy, backupDraft, exportBusy]);
+    const runHealthCheck = SP_REACT.useCallback(async () => {
+        if (healthBusy)
+            return;
+        setHealthBusy(true);
+        setHealthError("");
+        setRepairPlan(null);
+        try {
+            const result = await withTimeout(getTianyiEmulatorHealth({}), 60000, "检查模拟器环境超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "检查模拟器环境失败");
+            const data = (result.data && typeof result.data === "object") ? result.data : {};
+            const items = Array.isArray(data.items) ? data.items : (Array.isArray(data.platforms) ? data.platforms : []);
+            setHealth({
+                items: items.filter((entry) => entry && typeof entry === "object"),
+                totals: (data.totals && typeof data.totals === "object") ? data.totals : {},
+            });
+        }
+        catch (err) {
+            setHealthError(errorText(err));
+            toastError(err);
+        }
+        finally {
+            setHealthBusy(false);
+        }
+    }, [healthBusy]);
+    const runRepairPlan = SP_REACT.useCallback(async () => {
+        if (repairBusy)
+            return;
+        setRepairBusy(true);
+        try {
+            const result = await withTimeout(getTianyiEmulatorRepairPlan({}), 60000, "生成修复建议超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "生成修复建议失败");
+            const data = (result.data && typeof result.data === "object") ? result.data : {};
+            setRepairPlan((data.plan && typeof data.plan === "object") ? data.plan : data);
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setRepairBusy(false);
+        }
+    }, [repairBusy]);
+    const loadPlaytimeStats = SP_REACT.useCallback(async (period) => {
+        const nextPeriod = period === "month" || period === "all" ? period : "week";
+        setStatsPeriod(nextPeriod);
+        setStatsBusy(true);
+        setStatsError("");
+        try {
+            const result = await withTimeout(getTianyiPlaytimeStats({ period: nextPeriod }), 30000, "读取游玩统计超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "读取游玩统计失败");
+            const data = (result.data && typeof result.data === "object") ? result.data : {};
+            const totals = (data.totals && typeof data.totals === "object")
+                ? data.totals
+                : {
+                    playtime_seconds: Number(data.total_seconds || data.playtime_seconds || 0),
+                    playtime_text: String(data.playtime_text || ""),
+                    games: Number(data.game_count || data.games || 0),
+                    played_games: Number(data.played_games || 0),
+                };
+            const report = (data.report && typeof data.report === "object") ? data.report : null;
+            const perGame = Array.isArray(data.per_game) ? data.per_game : [];
+            const top = (nextPeriod !== "all" && report && Array.isArray(report.most_played))
+                ? report.most_played
+                : (Array.isArray(data.top) ? data.top : (Array.isArray(data.most_played) ? data.most_played : perGame));
+            const recent = Array.isArray(data.recent) ? data.recent : perGame;
+            const periodSeconds = Number(data.period_seconds ?? report?.total_seconds ?? totals.playtime_seconds ?? 0);
+            const gameCount = Number(report?.game_count ?? totals.games ?? totals.played_games ?? 0);
+            setStats({
+                period: nextPeriod,
+                label: String(data.label || ""),
+                totals: totals,
+                periodSeconds: Math.max(0, periodSeconds),
+                gameCount: Math.max(0, gameCount),
+                top: top.filter((row) => row && typeof row === "object").slice(0, 5),
+                recent: recent
+                    .filter((row) => row && typeof row === "object" && Number(row.last_played_at || 0) > 0)
+                    .slice(0, 5),
+            });
+        }
+        catch (err) {
+            setStatsError(errorText(err));
+        }
+        finally {
+            setStatsBusy(false);
+        }
+    }, []);
+    const loadDownloadQueue = SP_REACT.useCallback(async () => {
+        if (queueBusy)
+            return;
+        setQueueBusy(true);
+        setQueueError("");
+        try {
+            const result = await withTimeout(getTianyiDownloadQueue({}), 30000, "读取下载队列超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "读取下载队列失败");
+            const data = (result.data && typeof result.data === "object") ? result.data : {};
+            setQueue({
+                available: Boolean(data.available),
+                message: String(data.message || ""),
+                items: (Array.isArray(data.items) ? data.items : []).filter((entry) => entry && typeof entry === "object").slice(0, 5),
+                stats: (data.stats && typeof data.stats === "object") ? data.stats : {},
+            });
+        }
+        catch (err) {
+            setQueueError(errorText(err));
+        }
+        finally {
+            setQueueBusy(false);
+        }
+    }, [queueBusy]);
+    SP_REACT.useEffect(() => {
+        void loadPlaytimeStats("week");
+    }, [loadPlaytimeStats]);
+    SP_REACT.useEffect(() => {
+        void loadDownloadQueue();
+    }, [loadDownloadQueue]);
+    const importableItems = scanPlan ? scanPlan.items.filter(localImportItemImportable) : [];
+    const importTotals = scanPlan ? scanPlan.totals : {};
+    const scanErrorCount = scanPlan
+        ? Math.max(Number(importTotals.errors || 0), scanPlan.errors.length)
+        : 0;
+    const localImportStat = (label, value) => (SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "baseline", gap: "4px" }, children: [
+            SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: label }),
+            SP_JSX.jsx("span", { style: { fontWeight: 700 }, children: String(value) }),
+        ] }, `local_import_stat_${label}`));
+    const localImportSection = (SP_JSX.jsxs(DFL.PanelSection, { title: "本地导入", children: [
+            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "扫描本机 ROM/游戏目录，识别平台并匹配游戏目录；只导入受支持且未重复的文件。扫描与导入需要手动确认。" }) }),
+            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "扫描根目录（逗号或换行分隔，留空使用默认目录）", description: "例如 /home/deck/roms 或 SD 卡游戏目录", placeholder: "/home/deck/roms, /run/media/...", value: rootsDraft, disabled: scanBusy || importBusy, onChange: (event) => setRootsDraft(getTextFieldValue(event)) }) }),
+            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" }, children: [
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void runScan(), disabled: scanBusy || importBusy, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: scanBusy ? "扫描中..." : "开始扫描" }),
+                        scanPlan && importableItems.length > 0 ? (SP_JSX.jsx(DFL.DialogButton, { onClick: onConfirmImport, disabled: importBusy || scanBusy, style: { width: "auto", minWidth: "130px", flex: "0 0 auto" }, children: importBusy ? "导入中..." : "导入可导入项" })) : null,
+                        scanError ? (SP_JSX.jsx(DFL.DialogButton, { onClick: () => void runScan(), disabled: scanBusy, style: { width: "auto", minWidth: "80px", flex: "0 0 auto" }, children: "重试" })) : null,
+                    ] }) }),
+            scanError ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: `扫描失败：${scanError}` }) })) : null,
+            scanPlan ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "14px", width: "100%", fontSize: "12px" }, children: [
+                        localImportStat("文件", Number(importTotals.files || scanPlan.items.length || 0)),
+                        localImportStat("可导入", Number(importTotals.importable ?? importableItems.length)),
+                        localImportStat("重复", Number(importTotals.duplicates || 0)),
+                        localImportStat("不支持", Number(importTotals.unsupported || 0)),
+                        localImportStat("错误", scanErrorCount),
+                    ] }) })) : null,
+            scanPlan && importableItems.length === 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75 }, children: "没有可导入的文件（可能都重复、不支持或未匹配到受支持平台）" }) })) : null,
+            scanPlan && importableItems.length > 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { display: "flex", flexDirection: "column", gap: "3px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: [
+                        ...importableItems.slice(0, 6).map((entry, index) => (SP_JSX.jsxs("div", { style: { display: "flex", gap: "8px", alignItems: "baseline", minWidth: 0 }, children: [
+                                SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.7 }, children: String(entry.platform || "?").toUpperCase() }),
+                                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: String(entry.title || entry.path || "") }),
+                                SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.7 }, children: formatBytesText(Number(entry.size_bytes || 0)) }),
+                            ] }, `local_import_preview_${index}_${String(entry.path || "")}`))),
+                        importableItems.length > 6 ? (SP_JSX.jsx("div", { style: { opacity: 0.7 }, children: `…另有 ${importableItems.length - 6} 个` })) : null,
+                        scanPlan.truncated ? (SP_JSX.jsx("div", { style: { opacity: 0.7 }, children: "扫描结果过大已截断，可缩小根目录后重试。" })) : null,
+                    ] }) })) : null,
+            importResult ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "14px", width: "100%", fontSize: "12px" }, children: [
+                        SP_JSX.jsx("span", { style: { fontWeight: 600 }, children: "导入完成" }),
+                        localImportStat("成功", importResult.imported),
+                        localImportStat("跳过", importResult.skipped),
+                        localImportStat("错误", importResult.errors),
+                    ] }) })) : null,
+        ] }));
+    const backupSection = (SP_JSX.jsxs(DFL.PanelSection, { title: "备份与迁移", children: [
+            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "把插件状态导出为可迁移的备份包；可检查备份包并生成只读恢复计划，不会自动恢复或写入任何文件。" }) }),
+            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "备份包路径（留空使用默认位置）", description: "导出后可在这里看到实际路径；检查/生成计划也使用该路径", placeholder: "/home/deck/Downloads/freedeckcy-backup.zip", value: backupDraft, disabled: exportBusy || Boolean(backupBusy), onChange: (event) => setBackupDraft(getTextFieldValue(event)) }) }),
+            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" }, children: [
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void runExportBackup(), disabled: exportBusy || Boolean(backupBusy), style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: exportBusy ? "导出中..." : "导出备份" }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void runInspectBackup(), disabled: exportBusy || Boolean(backupBusy), style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: backupBusy === "inspect" ? "检查中..." : "检查备份包" }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void runBackupRestorePlan(), disabled: exportBusy || Boolean(backupBusy), style: { width: "auto", minWidth: "150px", flex: "0 0 auto" }, children: backupBusy === "plan" ? "生成中..." : "生成恢复计划（只读）" }),
+                    ] }) }),
+            backupMessage ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, color: "#9fe6a8", wordBreak: "break-word" }, children: backupMessage }) })) : null,
+            backupError ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: `备份操作失败：${backupError}` }) })) : null,
+            backupInfo ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "3px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: [
+                        SP_JSX.jsx("div", { style: { fontWeight: 700, color: "#9fe6a8" }, children: "备份包检查通过" }),
+                        SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "12px" }, children: [
+                                backupInfo.created_at_text ? (SP_JSX.jsx("span", { children: `创建时间 ${backupInfo.created_at_text}` })) : null,
+                                SP_JSX.jsx("span", { children: `文件数 ${Number(backupInfo.file_count || backupInfo.total_files || 0)}` }),
+                                SP_JSX.jsx("span", { children: `总大小 ${formatBytesText(Number(backupInfo.total_bytes || backupInfo.total_size || 0))}` }),
+                                SP_JSX.jsx("span", { children: `脱敏 ${Number(backupInfo.redaction_count || 0)}` }),
+                                SP_JSX.jsx("span", { children: `警告 ${Array.isArray(backupInfo.warnings) ? backupInfo.warnings.length : 0}` }),
+                                backupInfo.include_cloud_index === false ? (SP_JSX.jsx("span", { children: "不含云存档索引" })) : null,
+                            ] }),
+                    ] }) })) : null,
+            backupPlan ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "3px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: [
+                        SP_JSX.jsx("div", { style: { fontWeight: 700, color: "#ffd479" }, children: "恢复计划（只读，不会写入）" }),
+                        SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "12px" }, children: [
+                                SP_JSX.jsx("span", { children: `文件数 ${Number(backupPlan.file_count || 0)}` }),
+                                SP_JSX.jsx("span", { children: `新增 ${Number(backupPlan.new_files || 0)}` }),
+                                SP_JSX.jsx("span", { children: `覆盖 ${Number(backupPlan.overwrite_files || 0)}` }),
+                                SP_JSX.jsx("span", { children: `跳过 ${Number(backupPlan.skipped_files || 0)}` }),
+                                SP_JSX.jsx("span", { children: `冲突 ${Array.isArray(backupPlan.conflicts) ? backupPlan.conflicts.length : 0}` }),
+                                SP_JSX.jsx("span", { children: `总大小 ${formatBytesText(Number(backupPlan.total_bytes || 0))}` }),
+                            ] }),
+                        Array.isArray(backupPlan.warnings) && backupPlan.warnings.length > 0 ? (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { opacity: 0.8 }, children: backupPlan.warnings.slice(0, 4).join("\n") })) : null,
+                        backupPlan.supported === false ? (SP_JSX.jsx("div", { style: { color: "#ffb4a8" }, children: "备份包存在不安全项，恢复会被拒绝。" })) : null,
+                    ] }) })) : null,
+        ] }));
+    const platformStatusOf = (entry) => {
+        const issues = Array.isArray(entry?.issues) ? entry.issues : [];
+        const hasError = issues.some((issue) => String(issue?.severity || "").toLowerCase() === "error");
+        if (entry?.ok)
+            return { label: "正常", color: "#9fe6a8" };
+        if (hasError)
+            return { label: "错误", color: "#ff9a8a" };
+        return { label: "警告", color: "#ffd479" };
+    };
+    const healthItems = health ? health.items : [];
+    const healthTotals = health ? health.totals : {};
+    const emulatorSection = (SP_JSX.jsxs(DFL.PanelSection, { title: "模拟器环境", children: [
+            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "检查各平台模拟器、BIOS/固件/keys 与存档目录；修复建议只读展示，不会自动执行。" }) }),
+            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" }, children: [
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void runHealthCheck(), disabled: healthBusy, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: healthBusy ? "检查中..." : "检查环境" }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void runRepairPlan(), disabled: repairBusy, style: { width: "auto", minWidth: "130px", flex: "0 0 auto" }, children: repairBusy ? "生成中..." : "生成修复建议" }),
+                    ] }) }),
+            healthError ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" }, children: [
+                        SP_JSX.jsx("span", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffd479" }, children: "模拟器环境检查服务不可用" }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void runHealthCheck(), disabled: healthBusy, style: { width: "auto", minWidth: "80px", flex: "0 0 auto" }, children: "重试" }),
+                    ] }) })) : null,
+            health ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "14px", width: "100%", fontSize: "12px" }, children: [
+                        localImportStat("正常", Number(healthTotals.ok ?? healthItems.filter((entry) => entry?.ok).length)),
+                        localImportStat("需要处理", Number(healthTotals.needs_repair ?? healthItems.filter((entry) => !entry?.ok).length)),
+                        localImportStat("错误", Number(healthTotals.errors || 0)),
+                        localImportStat("警告", Number(healthTotals.warnings || 0)),
+                    ] }) })) : null,
+            health ? healthItems.map((entry, index) => {
+                const status = platformStatusOf(entry);
+                const issues = Array.isArray(entry?.issues) ? entry.issues : [];
+                return (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "3px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: [
+                            SP_JSX.jsxs("div", { style: { display: "flex", justifyContent: "space-between", gap: "8px" }, children: [
+                                    SP_JSX.jsx("span", { style: { fontWeight: 600 }, children: `${String(entry?.platform || "?").toUpperCase()} · ${String(entry?.emulator || "-")}` }),
+                                    SP_JSX.jsx("span", { style: { color: status.color, fontWeight: 700 }, children: status.label }),
+                                ] }),
+                            entry?.installed === false ? (SP_JSX.jsx("div", { style: { opacity: 0.72 }, children: "未安装模拟器" })) : null,
+                            entry?.version ? (SP_JSX.jsxs("div", { style: { opacity: 0.72 }, children: ["版本 ", SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: String(entry.version) })] })) : null,
+                            ...issues.slice(0, 3).map((issue, issueIndex) => (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { color: String(issue?.severity || "").toLowerCase() === "error" ? "#ffb4a8" : "#ffd479", wordBreak: "break-word" }, children: `• ${String(issue?.message || issue || "")}${issue?.fix ? ` → ${String(issue.fix)}` : ""}` }, `health_issue_${String(entry?.platform || "platform")}_${issueIndex}`))),
+                            !entry?.ok && issues.length === 0 ? (SP_JSX.jsx("div", { style: { color: "#ffd479" }, children: "环境异常，可生成修复建议查看处理方式。" })) : null,
+                        ] }) }, `health_${String(entry?.platform || "platform")}_${index}`));
+            }) : null,
+            repairPlan ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "3px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: [
+                        SP_JSX.jsx("div", { style: { fontWeight: 700, color: "#ffd479" }, children: repairPlan.ok ? "修复建议：环境正常，无需处理" : "修复建议（只读，不会自动执行）" }),
+                        ...(Array.isArray(repairPlan.actions) ? repairPlan.actions : []).slice(0, 6).map((action, actionIndex) => (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { wordBreak: "break-word" }, children: `• ${String(action?.label || action?.title || action?.type || action?.kind || "操作")}${action?.target ? ` → ${String(action.target)}` : action?.path ? ` → ${String(action.path)}` : ""}` }, `repair_action_${actionIndex}`))),
+                        ...(Array.isArray(repairPlan.manual_steps) ? repairPlan.manual_steps : []).slice(0, 6).map((step, stepIndex) => (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { wordBreak: "break-word", opacity: 0.86 }, children: `• ${String(step || "")}` }, `repair_step_${stepIndex}`))),
+                        repairPlan.summary ? (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { opacity: 0.86 }, children: String(repairPlan.summary) })) : null,
+                    ] }) })) : null,
+        ] }));
+    const playedSeconds = stats ? Number(stats.periodSeconds || 0) : 0;
+    const playedGames = stats ? Number(stats.gameCount || 0) : 0;
+    const playtimeSection = (SP_JSX.jsxs(DFL.PanelSection, { title: "游玩统计", children: [
+            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" }, children: [
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadPlaytimeStats("week"), disabled: statsBusy, style: { width: "auto", minWidth: "72px", flex: "0 0 auto", background: statsPeriod === "week" ? "rgba(101,214,192,0.20)" : undefined, border: statsPeriod === "week" ? "1px solid rgba(101,214,192,0.55)" : undefined }, children: "本周" }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadPlaytimeStats("month"), disabled: statsBusy, style: { width: "auto", minWidth: "72px", flex: "0 0 auto", background: statsPeriod === "month" ? "rgba(101,214,192,0.20)" : undefined, border: statsPeriod === "month" ? "1px solid rgba(101,214,192,0.55)" : undefined }, children: "本月" }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadPlaytimeStats("all"), disabled: statsBusy, style: { width: "auto", minWidth: "72px", flex: "0 0 auto", background: statsPeriod === "all" ? "rgba(101,214,192,0.20)" : undefined, border: statsPeriod === "all" ? "1px solid rgba(101,214,192,0.55)" : undefined }, children: "全部" }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadPlaytimeStats(statsPeriod), disabled: statsBusy, style: { width: "auto", minWidth: "80px", flex: "0 0 auto" }, children: statsBusy ? "刷新中..." : "刷新" }),
+                    ] }) }),
+            statsError ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: `读取游玩统计失败：${statsError}` }) })) : null,
+            stats ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "14px", width: "100%", fontSize: "12px" }, children: [
+                        localImportStat("总时长", formatPlaytimeText(playedSeconds)),
+                        localImportStat("游戏数", playedGames),
+                        stats.label ? (SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", opacity: 0.7 }, children: stats.label })) : null,
+                    ] }) })) : null,
+            stats && stats.top.length > 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "3px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: [
+                        SP_JSX.jsx("div", { style: { fontWeight: 700 }, children: "Top 5" }),
+                        ...stats.top.map((row, index) => (SP_JSX.jsxs("div", { style: { display: "flex", gap: "8px", alignItems: "baseline", minWidth: 0 }, children: [
+                                SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.7 }, children: `${index + 1}.` }),
+                                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: String(row?.title || row?.game_title || row?.game_id || "-") }),
+                                SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: formatPlaytimeText(Number(row?.playtime_seconds || 0)) }),
+                            ] }, `playtime_top_${index}_${String(row?.game_id || "")}`))),
+                    ] }) })) : null,
+            stats && stats.recent.length > 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "3px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: [
+                        SP_JSX.jsx("div", { style: { fontWeight: 700 }, children: "最近游玩" }),
+                        ...stats.recent.map((row, index) => (SP_JSX.jsxs("div", { style: { display: "flex", gap: "8px", alignItems: "baseline", minWidth: 0 }, children: [
+                                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: String(row?.title || row?.game_title || row?.game_id || "-") }),
+                                SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: formatVaultTimestamp(row?.last_played_at) || "-" }),
+                            ] }, `playtime_recent_${index}_${String(row?.game_id || "")}`))),
+                    ] }) })) : null,
+            stats && !statsError && stats.top.length === 0 && stats.recent.length === 0 && playedSeconds <= 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75 }, children: "暂无游玩记录" }) })) : null,
+        ] }));
+    const queueStats = queue ? queue.stats : {};
+    const queueItems = queue ? queue.items : [];
+    const queueStatusLabel = (status) => {
+        const key = String(status || "").trim().toLowerCase();
+        if (key === "running")
+            return "下载中";
+        if (key === "queued")
+            return "排队中";
+        if (key === "paused")
+            return "已暂停";
+        if (key === "complete")
+            return "已完成";
+        if (key === "error")
+            return "错误";
+        return key || "-";
+    };
+    const queueSection = (SP_JSX.jsxs(DFL.PanelSection, { title: "下载队列", children: [
+            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "只读查看当前下载队列统计与前几条任务；下载/安装操作仍在游戏库和插件主页进行。" }) }),
+            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center" }, children: [
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadDownloadQueue(), disabled: queueBusy, style: { width: "auto", minWidth: "90px", flex: "0 0 auto" }, children: queueBusy ? "刷新中..." : "刷新队列" }),
+                    ] }) }),
+            queueError ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: `读取下载队列失败：${queueError}` }) })) : null,
+            queue ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "14px", width: "100%", fontSize: "12px" }, children: [
+                        localImportStat("总数", Number(queueStats.total || 0)),
+                        localImportStat("未完成", Number(queueStats.unfinished || 0)),
+                        localImportStat("下载中", Number(queueStats.running || 0)),
+                        localImportStat("排队中", Number(queueStats.ready || 0)),
+                        localImportStat("可用并发", Number(queueStats.available_slots || 0)),
+                    ] }) })) : null,
+            queue && queueItems.length > 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { display: "flex", flexDirection: "column", gap: "3px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: queueItems.map((entry, index) => (SP_JSX.jsxs("div", { style: { display: "flex", gap: "8px", alignItems: "baseline", minWidth: 0 }, children: [
+                        SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: String(entry?.title || entry?.game_title || entry?.game_id || "-") }),
+                        SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: queueStatusLabel(entry?.status) }),
+                        SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: formatBytesText(Number(entry?.size || 0)) }),
+                    ] }, `queue_item_${index}_${String(entry?.id || "")}`))) }) })) : null,
+            queue && !queue.available && queue.message ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75, wordBreak: "break-word" }, children: queue.message }) })) : null,
+            queue && queue.available && queueItems.length === 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75 }, children: "队列为空" }) })) : null,
+        ] }));
+    return (SP_JSX.jsxs(SP_JSX.Fragment, { children: [localImportSection, backupSection, emulatorSection, playtimeSection, queueSection] }));
+}
 function SettingsPage() {
     const language = useLanguage();
     const [loading, setLoading] = SP_REACT.useState(true);
@@ -2540,6 +3104,12 @@ function SettingsPage() {
                                                     : "#b9c0cc";
                                         return (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "3px", width: "100%" }, children: [SP_JSX.jsxs("div", { style: { display: "flex", justifyContent: "space-between", gap: "8px" }, children: [SP_JSX.jsx("span", { style: { fontWeight: 600 }, children: check.label || check.id || "-" }), SP_JSX.jsx("span", { style: { color, fontSize: "12px" }, children: status.toUpperCase() })] }), SP_JSX.jsx("div", { style: { fontSize: "12px", opacity: 0.86, wordBreak: "break-word" }, children: check.detail }), check.fix && status !== "ok" ? (SP_JSX.jsx("div", { style: { fontSize: "11px", opacity: 0.7 }, children: `建议：${check.fix}` })) : null] }) }, check.id || `diagnostic-${checkIndex}`));
                                     })] })) : null] }), SP_JSX.jsxs(DFL.PanelSection, { title: "\u8BCA\u65AD\u5305", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.88 }, children: "\u5BFC\u51FA diagnostics.json\u3001self-check.json\u3001\u6700\u65B0 300 \u884C\u65E5\u5FD7\uFF1Bcookie/token \u5DF2\u8131\u654F\uFF0C\u5199\u5230\u4E0B\u8F7D\u76EE\u5F55\u3002" }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => void onExportDiagnostics(), disabled: diagnosticsExportBusy, children: diagnosticsExportBusy ? "打包中..." : "导出诊断包" }) }), diagnosticsExportMessage ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", opacity: 0.82, wordBreak: "break-all" }, children: diagnosticsExportMessage }) })) : null] })] })),
+        },
+
+        {
+            id: "tools",
+            title: "工具",
+            content: SP_JSX.jsx(TianyiToolsTab, {}),
         },
     ], [
         clearingLogin,
@@ -3687,6 +4257,18 @@ function sharedProfileUpdatedText(value) {
     }
     return raw.replace("T", " ").replace(/\.\d+Z?$/, "").replace(/Z$/, "");
 }
+function sharedProfileRatingInfo(item) {
+    const rawAvg = Number(item?.rating_avg ?? item?.rating ?? 0);
+    const avg = Number.isFinite(rawAvg) && rawAvg > 0 ? Math.round(rawAvg * 10) / 10 : 0;
+    const count = Math.max(0, Number(item?.rating_count || 0));
+    const myRating = Math.max(0, Math.min(5, Math.round(Number(item?.my_rating || 0))));
+    const compatTags = (Array.isArray(item?.compat_tags) ? item.compat_tags : [])
+        .map((tag) => String(tag === undefined || tag === null ? "" : tag).trim())
+        .filter(Boolean)
+        .slice(0, 8);
+    const testedText = String(item?.tested_app_version === undefined || item?.tested_app_version === null ? "" : item.tested_app_version).trim();
+    return { avg: avg, count: count, myRating: myRating, compatTags: compatTags, testedText: testedText };
+}
 function gameProfileEnvKeys(env) {
     if (!env || typeof env !== "object")
         return [];
@@ -3800,12 +4382,236 @@ function SharedProfilePreviewModal(props) {
     }, [mismatch, onClose, props.onApply, selectedKeys, submitting]);
     const envText = envKeys.map((key) => `${key}=${env[key] === undefined || env[key] === null ? "" : String(env[key])}`).join("\n");
     const updatedText = sharedProfileUpdatedText(item.updated_at);
+    const ratingInfo = sharedProfileRatingInfo(item);
     const lineView = (label, value) => SP_JSX.jsxs("div", { className: "fdc-shared-line", children: [SP_JSX.jsx("span", { className: "fdc-shared-label", children: label }), value ? SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", className: "fdc-shared-value", children: value }) : SP_JSX.jsx("span", { className: "fdc-shared-value", children: "无" })] });
     const envApplyView = envKeys.length ? (SP_JSX.jsxs("div", { className: "fdc-share-env-block", children: [SP_JSX.jsx("div", { className: "fdc-share-section-title", children: "选择要应用的环境变量 key" }), SP_JSX.jsx(DFL.Focusable, { className: "fdc-share-env", "flow-children": "column", children: envKeys.map((key) => SP_JSX.jsx(envCheckboxComponent, { label: key, checked: selectedKeys.includes(key), controlled: envCheckboxComponent === DFL.DialogCheckbox ? true : undefined, disabled: submitting, onChange: () => toggleEnvKey(key) }, `apply_env_${key}`)) }), SP_JSX.jsx("div", { className: "fdc-share-hint", children: "默认不应用环境变量，如需应用请勾选对应 key" })] })) : null;
     const actionStyle = { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" };
-    return (SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-shared-preview", "flow-children": "column", children: [SP_JSX.jsxs("div", { className: "fdc-shared-head", children: [SP_JSX.jsx("span", { className: "fdc-shared-label", children: "作者" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: String(item.author || "-") }), SP_JSX.jsx("span", { className: "fdc-shared-platform", children: sharedProfilePlatformLabel(item.platform, item.emulator) })] }), SP_JSX.jsxs("div", { className: "fdc-shared-meta", children: [updatedText ? SP_JSX.jsx("span", { children: `更新时间 ${updatedText}` }) : null, SP_JSX.jsx("span", { children: `下载量 ${Math.max(0, Number(item.downloads || 0))}` })] }), lineView("启动参数", String(item.launch_args || "").trim()), lineView("模拟器参数", String(item.emulator_args || "").trim()), lineView("Proton 工具", String(item.proton_tool || "").trim()), lineView("环境变量", envText), lineView("备注", String(item.notes || "").trim()), SP_JSX.jsx("div", { className: "fdc-share-hint", children: "应用后可能覆盖本机对应字段，PC 需重启 Steam 生效" }), SP_JSX.jsx("div", { className: "fdc-share-hint", children: "社区配置可能包含设备相关参数，请预览后应用" }), envApplyView, mismatch ? (SP_JSX.jsx("div", { className: "fdc-shared-note", children: "平台不匹配，无法应用" })) : null, SP_JSX.jsxs(DFL.Focusable, { className: "fdc-share-actions", "flow-children": "row", style: actionStyle, children: [SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, disabled: submitting, children: "关闭" }), SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onApply(), disabled: submitting || mismatch, children: submitting ? "应用中..." : "应用此配置" })] })] }));
+    return (SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-shared-preview", "flow-children": "column", children: [SP_JSX.jsxs("div", { className: "fdc-shared-head", children: [SP_JSX.jsx("span", { className: "fdc-shared-label", children: "作者" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: String(item.author || "-") }), SP_JSX.jsx("span", { className: "fdc-shared-platform", children: sharedProfilePlatformLabel(item.platform, item.emulator) })] }), SP_JSX.jsxs("div", { className: "fdc-shared-meta", children: [updatedText ? SP_JSX.jsx("span", { children: `更新时间 ${updatedText}` }) : null, SP_JSX.jsx("span", { children: `下载量 ${Math.max(0, Number(item.downloads || 0))}` })] }), SP_JSX.jsxs("div", { className: "fdc-shared-meta fdc-shared-rating", children: [SP_JSX.jsx("span", { children: ratingInfo.avg > 0 ? `⭐ ${ratingInfo.avg} / 5` : "暂无评分" }), ratingInfo.count > 0 ? (SP_JSX.jsx("span", { children: `${ratingInfo.count} 人评分` })) : null, ratingInfo.myRating > 0 ? (SP_JSX.jsx("span", { children: `我的评分 ${ratingInfo.myRating} ★` })) : null] }), ratingInfo.compatTags.length > 0 ? lineView("兼容标签", ratingInfo.compatTags.join(" / ")) : null, ratingInfo.testedText ? lineView("适配版本", ratingInfo.testedText) : null, lineView("启动参数", String(item.launch_args || "").trim()), lineView("模拟器参数", String(item.emulator_args || "").trim()), lineView("Proton 工具", String(item.proton_tool || "").trim()), lineView("环境变量", envText), lineView("备注", String(item.notes || "").trim()), SP_JSX.jsx("div", { className: "fdc-share-hint", children: "应用后可能覆盖本机对应字段，PC 需重启 Steam 生效" }), SP_JSX.jsx("div", { className: "fdc-share-hint", children: "社区配置可能包含设备相关参数，请预览后应用" }), envApplyView, mismatch ? (SP_JSX.jsx("div", { className: "fdc-shared-note", children: "平台不匹配，无法应用" })) : null, SP_JSX.jsxs(DFL.Focusable, { className: "fdc-share-actions", "flow-children": "row", style: actionStyle, children: [SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, disabled: submitting, children: "关闭" }), SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onApply(), disabled: submitting || mismatch, children: submitting ? "应用中..." : "应用此配置" })] })] }));
 }
 
+function SaveVaultRestorePlanModal(props) {
+    const rootRef = SP_REACT.useRef(null);
+    useI18nRoot(rootRef);
+    const plan = (props.plan && typeof props.plan === "object") ? props.plan : {};
+    const onClose = SP_REACT.useCallback(() => {
+        if (typeof props.onClose === "function")
+            props.onClose();
+    }, [props.onClose]);
+    const files = Array.isArray(plan.files) ? plan.files : [];
+    const errors = Array.isArray(plan.errors) ? plan.errors : [];
+    const conflicts = Array.isArray(plan.conflicts) ? plan.conflicts : [];
+    const overwrites = Array.isArray(plan.overwrites) ? plan.overwrites : [];
+    const statRows = [
+        ["目标目录", String(plan.target_root || "-")],
+        ["文件数", String(Math.max(0, Number(plan.file_count || files.length || 0)))],
+        ["总大小", formatBytesText(Number(plan.total_size_bytes || 0))],
+        ["冲突", String(conflicts.length)],
+        ["将覆盖", String(overwrites.length)],
+    ];
+    return (SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-vault-plan", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "8px", width: "min(560px, 88vw)", padding: "4px 2px 8px", fontSize: "12px", color: "#eaf2fa" }, children: SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+                SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.86 }, children: "以下是只读恢复预览，只生成计划，不会写入任何存档文件。" }),
+                ...statRows.map(([label, value]) => (SP_JSX.jsxs("div", { style: { display: "flex", gap: "8px", fontSize: "11px", lineHeight: 1.5 }, children: [
+                        SP_JSX.jsx("span", { style: { flex: "0 0 auto", minWidth: "72px", opacity: 0.72 }, children: label }),
+                        SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { flex: "1 1 auto", minWidth: 0, wordBreak: "break-word" }, children: value }),
+                    ] }, `vault_plan_stat_${label}`))),
+                plan.valid === false ? (SP_JSX.jsx("div", { style: { color: "#ffb4a8", fontSize: "11px", lineHeight: 1.5 }, children: "计划存在冲突，暂不可恢复（本预览不会执行恢复）。" })) : null,
+                files.length > 0 ? (SP_JSX.jsx("div", { style: { display: "flex", flexDirection: "column", gap: "2px", fontSize: "11px", lineHeight: 1.45, maxHeight: "180px", overflowY: "auto" }, children: [
+                        ...files.slice(0, 8).map((file, index) => (SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0 }, children: [
+                                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { flex: "1 1 auto", minWidth: 0, wordBreak: "break-word", opacity: 0.86 }, children: `• ${String(file?.path || "")}` }),
+                                file?.will_overwrite ? (SP_JSX.jsx("span", { style: { flex: "0 0 auto", color: "#ffd479" }, children: "覆盖" })) : null,
+                            ] }, `vault_plan_file_${index}`))),
+                    ] })) : null,
+                files.length > 8 ? (SP_JSX.jsx("div", { style: { fontSize: "11px", opacity: 0.7 }, children: `…另有 ${files.length - 8} 个` })) : null,
+                errors.length > 0 ? (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { color: "#ffb4a8", fontSize: "11px", lineHeight: 1.5, whiteSpace: "pre-wrap", wordBreak: "break-word" }, children: errors.slice(0, 5).join("\n") })) : null,
+                SP_JSX.jsx(DFL.Focusable, { className: "fdc-vault-plan-actions", "flow-children": "row", style: { display: "flex", gap: "8px", justifyContent: "flex-end", width: "100%" }, children: SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, children: "关闭" }) }),
+            ] }) }));
+}
+function GameSaveVaultSection({ item }) {
+    const gameId = String(item?.game_id || "").trim();
+    const [loading, setLoading] = SP_REACT.useState(true);
+    const [error, setError] = SP_REACT.useState("");
+    const [snapshots, setSnapshots] = SP_REACT.useState([]);
+    const [busy, setBusy] = SP_REACT.useState("");
+    const [message, setMessage] = SP_REACT.useState("");
+    const [info, setInfo] = SP_REACT.useState("");
+    const load = SP_REACT.useCallback(async () => {
+        if (!gameId) {
+            setLoading(false);
+            setSnapshots([]);
+            setError("");
+            return;
+        }
+        setLoading(true);
+        setError("");
+        try {
+            const result = await withTimeout(listTianyiSaveVault({ game_id: gameId }), 15000, "读取存档快照超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "读取存档快照失败");
+            const data = (result.data && typeof result.data === "object") ? result.data : {};
+            const raw = Array.isArray(data.items)
+                ? data.items
+                : Array.isArray(data.snapshots)
+                    ? data.snapshots
+                    : Array.isArray(data.list)
+                        ? data.list
+                        : [];
+            const normalized = raw
+                .filter((entry) => entry && typeof entry === "object")
+                .map((entry) => ({
+                id: String(entry.id || entry.snapshot_id || ""),
+                created_at: Number(entry.created_at || entry.time || 0),
+                reason: String(entry.reason || ""),
+                source: String(entry.source || ""),
+                size_bytes: Number(entry.size_bytes || entry.size || 0),
+                file_count: Number(entry.file_count || (Array.isArray(entry.files) ? entry.files.length : 0)),
+            }))
+                .filter((entry) => entry.id);
+            setSnapshots(normalized);
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setLoading(false);
+        }
+    }, [gameId]);
+    SP_REACT.useEffect(() => {
+        void load();
+    }, [load]);
+    const createSnapshot = SP_REACT.useCallback(async () => {
+        if (!gameId || busy)
+            return;
+        setBusy("create");
+        setMessage("");
+        try {
+            const result = await withTimeout(createTianyiSaveVaultSnapshot({ game_id: gameId, reason: "manual" }), 60000, "创建存档快照超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "创建存档快照失败");
+            setMessage("存档快照已创建");
+            setInfo(String((result.data && result.data.message) || ""));
+            toaster.toast({ title: "freedeckCY", body: "存档快照已创建" });
+            await load();
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setBusy("");
+        }
+    }, [busy, gameId, load]);
+    const removeSnapshot = SP_REACT.useCallback(async (snapshot) => {
+        const snapshotId = String(snapshot && snapshot.id || "").trim();
+        if (!gameId || !snapshotId || busy)
+            return;
+        setBusy(`delete:${snapshotId}`);
+        setMessage("");
+        setInfo("");
+        try {
+            const result = await withTimeout(deleteTianyiSaveVaultSnapshot({ game_id: gameId, snapshot_id: snapshotId }), 30000, "删除存档快照超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "删除存档快照失败");
+            toaster.toast({ title: "freedeckCY", body: "存档快照已删除" });
+            await load();
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setBusy("");
+        }
+    }, [busy, gameId, load]);
+    const onDeleteSnapshot = SP_REACT.useCallback((snapshot) => {
+        if (busy)
+            return;
+        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+            strTitle: translateString("删除存档快照？"),
+            strDescription: translateString("只删除本地快照索引记录，不会改动游戏存档文件。"),
+            strOKButtonText: translateString("删除"),
+            strCancelButtonText: translateString("取消"),
+            onOK: () => {
+                void removeSnapshot(snapshot);
+            },
+            onCancel: () => { },
+        }));
+    }, [busy, removeSnapshot]);
+    const showRestorePlan = SP_REACT.useCallback(async (snapshot) => {
+        const snapshotId = String(snapshot && snapshot.id || "").trim();
+        if (!gameId || !snapshotId || busy)
+            return;
+        setBusy(`plan:${snapshotId}`);
+        setMessage("");
+        try {
+            const result = await withTimeout(buildTianyiSaveVaultRestorePlan({ game_id: gameId, snapshot_id: snapshotId }), 30000, "生成恢复计划超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "生成恢复计划失败");
+            const data = (result.data && typeof result.data === "object") ? result.data : {};
+            const plan = (data.plan && typeof data.plan === "object") ? data.plan : data;
+            let modal = null;
+            try {
+                modal = DFL.showModal(SP_JSX.jsx(SaveVaultRestorePlanModal, {
+                    plan: plan,
+                    onClose: () => {
+                        try {
+                            modal?.Close();
+                        }
+                        catch {
+                            // 忽略关闭失败。
+                        }
+                    },
+                }), undefined, {
+                    strTitle: translateString("存档恢复计划（只读预览）"),
+                    bNeverPopOut: true,
+                    fnOnClose: () => {
+                        modal = null;
+                    },
+                });
+            }
+            catch (err) {
+                toastError(err);
+            }
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setBusy("");
+        }
+    }, [busy, gameId]);
+    const snapshotRows = snapshots.map((snapshot, index) => {
+        const createdText = formatVaultTimestamp(snapshot.created_at) || "-";
+        const reasonText = snapshotReasonLabel(snapshot.reason);
+        const sizeText = formatBytesText(snapshot.size_bytes);
+        return (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { className: "fdc-vault-item", style: { display: "flex", flexDirection: "column", gap: "4px", width: "100%" }, children: [
+                    SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "10px", fontSize: "11px", color: "#9eacbb" }, children: [
+                            SP_JSX.jsx("span", { children: `时间 ${createdText}` }),
+                            reasonText ? (SP_JSX.jsx("span", { children: `原因 ${reasonText}` })) : null,
+                            SP_JSX.jsx("span", { children: `大小 ${sizeText}` }),
+                            snapshot.file_count > 0 ? (SP_JSX.jsx("span", { children: `${snapshot.file_count} 个文件` })) : null,
+                        ] }),
+                    SP_JSX.jsxs(DFL.Focusable, { className: "fdc-vault-actions", "flow-children": "row", style: { display: "flex", flexWrap: "wrap", gap: "8px" }, children: [
+                            SP_JSX.jsx(DFL.DialogButton, { onClick: () => void showRestorePlan(snapshot), disabled: Boolean(busy), style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: busy === `plan:${snapshot.id}` ? "生成中..." : "查看恢复计划" }),
+                            SP_JSX.jsx(DFL.DialogButton, { onClick: () => onDeleteSnapshot(snapshot), disabled: Boolean(busy), style: { width: "auto", minWidth: "80px", flex: "0 0 auto" }, children: busy === `delete:${snapshot.id}` ? "删除中..." : "删除" }),
+                        ] }),
+                ] }) }, `vault_${snapshot.id || index}`));
+    });
+    return (SP_JSX.jsx("div", { className: "fdc-detail-section fdc-save-vault", children: SP_JSX.jsxs(DFL.PanelSection, { title: "存档快照", children: [
+                    SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "保存本游戏的本地存档快照索引；可随时创建、删除，或查看只读恢复计划。不会自动写回存档。" }) }),
+                    !gameId ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffd479" }, children: "该游戏缺少 game_id，无法管理存档快照。" }) })) : null,
+                    gameId ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" }, children: [
+                                SP_JSX.jsx(DFL.DialogButton, { onClick: () => void createSnapshot(), disabled: Boolean(busy) || loading, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: busy === "create" ? "创建中..." : "创建快照" }),
+                                SP_JSX.jsx(DFL.DialogButton, { onClick: () => void load(), disabled: loading || Boolean(busy), style: { width: "auto", minWidth: "100px", flex: "0 0 auto" }, children: loading ? "刷新中..." : "刷新列表" }),
+                            ] }) })) : null,
+                    message ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, color: "#9fe6a8" }, children: message }) })) : null,
+                    info ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.78, wordBreak: "break-word" }, children: info }) })) : null,
+                    error ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" }, children: [
+                                SP_JSX.jsx("span", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: `读取存档快照失败：${error}` }),
+                                SP_JSX.jsx(DFL.DialogButton, { onClick: () => void load(), disabled: loading, style: { width: "auto", minWidth: "80px", flex: "0 0 auto" }, children: "重试" }),
+                            ] }) })) : null,
+                    loading ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.8 }, children: "读取存档快照中..." }) })) : null,
+                    !loading && !error && gameId && snapshots.length === 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75 }, children: "暂无存档快照" }) })) : null,
+                    !loading && !error ? snapshotRows : null,
+                ] }) }));
+}
 function GameLaunchProfileSection({ item, installed }) {
     const gameId = String(item?.game_id || "").trim();
     const itemPlatform = String(item?.platform || "pc").trim().toLowerCase() || "pc";
@@ -3826,6 +4632,7 @@ function GameLaunchProfileSection({ item, installed }) {
     const [sharedItems, setSharedItems] = SP_REACT.useState([]);
     const [sharedBusyId, setSharedBusyId] = SP_REACT.useState("");
     const [reportBusyId, setReportBusyId] = SP_REACT.useState("");
+    const [ratingBusyId, setRatingBusyId] = SP_REACT.useState("");
     const applyProfileData = SP_REACT.useCallback((data) => {
         if (!data)
             return;
@@ -4017,6 +4824,44 @@ function GameLaunchProfileSection({ item, installed }) {
             setReportBusyId("");
         }
     }, [reportBusyId]);
+    const rateSharedProfile = SP_REACT.useCallback(async (sharedItem, score) => {
+        const profileId = String(sharedItem?.id || "").trim();
+        const rating = Math.max(1, Math.min(5, Math.round(Number(score) || 0)));
+        if (!profileId || !rating || ratingBusyId)
+            return;
+        setRatingBusyId(profileId);
+        try {
+            const result = await withTimeout(rateTianyiSharedProfile({ profile_id: profileId, rating: rating }), 15000, "提交评分超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "提交评分失败");
+            const payload = (result.data && typeof result.data === "object") ? result.data : {};
+            setSharedItems((previous) => previous.map((entry) => {
+                if (String(entry?.id || "").trim() !== profileId)
+                    return entry;
+                const originalMy = Math.max(0, Math.round(Number(entry?.my_rating || 0)));
+                const originalCount = Math.max(0, Number(entry?.rating_count || 0));
+                const originalAvg = Number(entry?.rating_avg || 0);
+                const hasPayloadAvg = payload.rating_avg !== undefined && payload.rating_avg !== null;
+                const hasPayloadCount = payload.rating_count !== undefined && payload.rating_count !== null;
+                const nextCount = hasPayloadCount
+                    ? Math.max(0, Number(payload.rating_count) || 0)
+                    : (originalMy > 0 ? originalCount : originalCount + 1);
+                let nextAvg = hasPayloadAvg ? (Number(payload.rating_avg) || 0) : originalAvg;
+                if (!hasPayloadAvg && nextCount > 0) {
+                    const baseTotal = originalAvg * originalCount - originalMy;
+                    nextAvg = Math.max(0, (baseTotal + rating) / nextCount);
+                }
+                return { ...entry, my_rating: rating, rating_avg: nextAvg, rating_count: nextCount };
+            }));
+            toaster.toast({ title: "freedeckCY", body: "评分已提交" });
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setRatingBusyId("");
+        }
+    }, [ratingBusyId]);
     const onReportSharedProfile = SP_REACT.useCallback((sharedItem) => {
         if (reportBusyId)
             return;
@@ -4142,6 +4987,7 @@ function GameLaunchProfileSection({ item, installed }) {
         const protonText = String(sharedItem?.proton_tool || "").trim();
         const notesText = String(sharedItem?.notes || "").trim();
         const updatedText = sharedProfileUpdatedText(sharedItem?.updated_at);
+        const ratingInfo = sharedProfileRatingInfo(sharedItem);
         return (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { className: "fdc-shared-card", children: [
                 SP_JSX.jsxs("div", { className: "fdc-shared-head", children: [
                         SP_JSX.jsx("span", { className: "fdc-shared-label", children: "作者" }),
@@ -4152,10 +4998,22 @@ function GameLaunchProfileSection({ item, installed }) {
                         updatedText ? (SP_JSX.jsx("span", { children: `更新时间 ${updatedText}` })) : null,
                         SP_JSX.jsx("span", { children: `下载量 ${Math.max(0, Number(sharedItem?.downloads || 0))}` }),
                     ] }),
+                SP_JSX.jsxs("div", { className: "fdc-shared-meta fdc-shared-rating", children: [
+                        SP_JSX.jsx("span", { children: ratingInfo.avg > 0 ? `⭐ ${ratingInfo.avg} / 5` : "暂无评分" }),
+                        ratingInfo.count > 0 ? (SP_JSX.jsx("span", { children: `${ratingInfo.count} 人评分` })) : null,
+                        ratingInfo.myRating > 0 ? (SP_JSX.jsx("span", { children: `我的评分 ${ratingInfo.myRating} ★` })) : null,
+                    ] }),
+                ratingInfo.compatTags.length > 0 ? (SP_JSX.jsxs("div", { className: "fdc-shared-line", children: [SP_JSX.jsx("span", { className: "fdc-shared-label", children: "兼容标签" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", className: "fdc-shared-value", children: ratingInfo.compatTags.join(" / ") })] })) : null,
+                ratingInfo.testedText ? (SP_JSX.jsxs("div", { className: "fdc-shared-line", children: [SP_JSX.jsx("span", { className: "fdc-shared-label", children: "适配版本" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", className: "fdc-shared-value", children: ratingInfo.testedText })] })) : null,
                 notesText ? (SP_JSX.jsxs("div", { className: "fdc-shared-line", children: [SP_JSX.jsx("span", { className: "fdc-shared-label", children: "备注" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", className: "fdc-shared-value", children: notesText })] })) : null,
                 protonText ? (SP_JSX.jsxs("div", { className: "fdc-shared-line", children: [SP_JSX.jsx("span", { className: "fdc-shared-label", children: "Proton 工具" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", className: "fdc-shared-value", children: protonText })] })) : null,
                 launchArgsText ? (SP_JSX.jsxs("div", { className: "fdc-shared-line", children: [SP_JSX.jsx("span", { className: "fdc-shared-label", children: "启动参数" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", className: "fdc-shared-value", children: launchArgsText })] })) : null,
                 emulatorArgsText ? (SP_JSX.jsxs("div", { className: "fdc-shared-line", children: [SP_JSX.jsx("span", { className: "fdc-shared-label", children: "模拟器参数" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", className: "fdc-shared-value", children: emulatorArgsText })] })) : null,
+                SP_JSX.jsxs(DFL.Focusable, { className: "fdc-shared-stars", "flow-children": "row", style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px", marginTop: "2px" }, children: [
+                        SP_JSX.jsx("span", { className: "fdc-shared-label", children: "评分" }),
+                        [1, 2, 3, 4, 5].map((score) => (SP_JSX.jsx(DFL.DialogButton, { onClick: () => void rateSharedProfile(sharedItem, score), disabled: Boolean(ratingBusyId) || Boolean(sharedBusyId), style: { width: "auto", minWidth: "36px", padding: "3px 8px", fontSize: "11px", background: ratingInfo.myRating === score ? "rgba(101,214,192,0.20)" : undefined, border: ratingInfo.myRating === score ? "1px solid rgba(101,214,192,0.55)" : undefined }, title: "评分", children: `${score} ★` }, `rate_${profileId}_${score}`))),
+                        ratingBusyId === profileId ? (SP_JSX.jsx("span", { style: { fontSize: "11px", opacity: 0.8 }, children: "提交中..." })) : null,
+                    ] }),
                 mismatch ? (SP_JSX.jsx("div", { className: "fdc-shared-note", children: "平台不匹配，无法应用" })) : null,
                 SP_JSX.jsxs(DFL.Focusable, { className: "fdc-shared-actions", "flow-children": "row", children: [
                         SP_JSX.jsx(DFL.DialogButton, { onClick: () => onPreviewSharedProfile(sharedItem), disabled: Boolean(sharedBusyId), children: "预览" }),
@@ -4263,7 +5121,7 @@ function GameDetailModal(props) {
             }];
     const activeProvider = providerOptions.find((option) => String(option.game_id || "") === String(selectedProviderId || "")) || providerOptions[0];
     return (SP_JSX.jsxs(DFL.Focusable, { ref: detailRootRef, "data-fdc-i18n": "1", noFocusRing: true, onCancel: props.onClose, onButtonDown: handleDetailButton, onGamepadDirection: handleDetailDirection, onCancelActionDescription: "返回", onOKActionDescription: "选择", className: "fdc-detail", "flow-children": "column", children: [SP_JSX.jsx("div", { className: "fdc-detail-backdrop", style: coverUrl ? { backgroundImage: `url("${coverUrl.replace(/"/g, "%22")}")` } : {} }), SP_JSX.jsxs("div", { ref: detailScrollRef, className: "fdc-detail-scroll", children: [SP_JSX.jsxs("div", { className: "fdc-detail-top", children: [SP_JSX.jsxs("div", { className: "fdc-detail-poster", children: [coverUrl ? (SP_JSX.jsx("img", { src: coverUrl, alt: title, onError: () => setImageFailed(true), decoding: "async" })) : (SP_JSX.jsx("div", { className: "fdc-poster-fallback", children: primaryTitle.slice(0, 2) })), props.installed ? (SP_JSX.jsx("div", { className: "fdc-badge fdc-installed fdc-detail-installed", children: "已安装" })) : null] }), SP_JSX.jsxs("div", { className: "fdc-detail-info", children: [SP_JSX.jsx("div", { className: "fdc-detail-eyebrow", children: "freedeckCY 游戏库" }), SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-title", children: primaryTitle }), secondaryTitle ? (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-subtitle", children: secondaryTitle })) : null, SP_JSX.jsxs("div", { className: "fdc-detail-tags", children: [SP_JSX.jsx("span", { children: String(props.item.platform || "pc").toUpperCase() }), SP_JSX.jsx("span", { children: props.item.size_text || "大小未知" }), categoryTags.map((tag) => (SP_JSX.jsx("span", { children: tag }, tag)))] }), SP_JSX.jsx("div", { className: "fdc-detail-description", children: "下载完成后会自动解压并写入 Steam 快捷方式。双网盘资源可以选择更合适的下载源。" })] })] }), SP_JSX.jsxs("div", { className: "fdc-detail-section", children: [SP_JSX.jsx("div", { className: "fdc-detail-section-title", children: "下载源" }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-source-row", "flow-children": "row", children: [providerOptions.map((option) => (SP_JSX.jsxs(DFL.DialogButton, { className: "fdc-source" + (String(activeProvider?.game_id || "") === String(option.game_id || "") ? " fdc-source-active" : ""), onClick: () => setSelectedProviderId(option.game_id), style: { width: "auto", flex: "1 1 180px", minWidth: "160px", padding: "12px 14px", textAlign: "left" }, children: [SP_JSX.jsx("div", { className: "fdc-source-name", children: option.provider_label || "网盘" }), SP_JSX.jsx("div", { className: "fdc-source-meta", children: option.size_text || props.item.size_text || "大小未知" }), SP_JSX.jsx("div", { className: "fdc-source-check", children: String(activeProvider?.game_id || "") === String(option.game_id || "") ? "已选择" : "选择此源" })] }, option.game_id)))] })] }),
- SP_JSX.jsx(GameCommunitySection, { gameId: props.item.game_id }), SP_JSX.jsx(GameLaunchProfileSection, { item: props.item, installed: Boolean(props.installed) })] }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-detail-actions", "flow-children": "row", children: [SP_JSX.jsx(DFL.DialogButton, { className: "fdc-install-button", onClick: () => props.onInstall(activeProvider), disabled: props.busy || props.installed, children: props.installed ? "已安装" : props.busy ? "处理中..." : providerOptions.length > 1 ? `安装（${activeProvider?.provider_label || "网盘"}）` : "安装" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("favorite"), disabled: Boolean(prefBusy), children: favorite ? "已收藏" : "收藏" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("hidden"), disabled: Boolean(prefBusy), children: hidden ? "取消隐藏" : "隐藏" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-secondary-button", onClick: props.onClose, children: "退出" })] })] }));
+ SP_JSX.jsx(GameCommunitySection, { gameId: props.item.game_id }), SP_JSX.jsx(GameSaveVaultSection, { item: props.item }), SP_JSX.jsx(GameLaunchProfileSection, { item: props.item, installed: Boolean(props.installed) })] }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-detail-actions", "flow-children": "row", children: [SP_JSX.jsx(DFL.DialogButton, { className: "fdc-install-button", onClick: () => props.onInstall(activeProvider), disabled: props.busy || props.installed, children: props.installed ? "已安装" : props.busy ? "处理中..." : providerOptions.length > 1 ? `安装（${activeProvider?.provider_label || "网盘"}）` : "安装" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("favorite"), disabled: Boolean(prefBusy), children: favorite ? "已收藏" : "收藏" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("hidden"), disabled: Boolean(prefBusy), children: hidden ? "取消隐藏" : "隐藏" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-secondary-button", onClick: props.onClose, children: "退出" })] })] }));
 }
 const LIBRARY_CSS = `
 .fdc-root { scroll-padding-top: 84px; scroll-padding-bottom: 150px; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; --fdc-bg: #0b0f14; --fdc-panel: rgba(18,26,35,0.84); --fdc-line: rgba(255,255,255,0.10); --fdc-text: #f2f6fb; --fdc-muted: #9eacbb; --fdc-accent: #65d6c0; --fdc-blue: #72b8ff; background: radial-gradient(1100px 520px at 50% -20%, #162a33 0%, var(--fdc-bg) 55%); color: var(--fdc-text); }
