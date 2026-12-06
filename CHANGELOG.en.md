@@ -3,6 +3,17 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.32.0
+
+### Local mod manager (P0)
+
+- Game detail gains Mods: import local zip/folders, install/uninstall, enable/disable, priority/overwrite order, conflict hints and one-click restore vanilla.
+- Original files are backed up before overwrite; disabling/uninstalling recomputes the enabled set and restores/switches the winning file; game updates that change targets are marked as conflicts and never overwritten silently.
+- Per-game Mod Profiles: save current enabled set, apply and delete; default "Config N".
+- Mods live in a dedicated directory rather than being scattered into the game folder; 5000 files/2GB limits, path traversal/symlink rejection; executable-code and backup warnings.
+- 7z/rar are not supported yet; users are asked to use zip/folder.
+- 1393 plugin tests passed.
+
 ## v0.31.0
 
 ### Local import / save vault / backup migration / environment health / playtime stats / profile ratings
