@@ -2,6 +2,19 @@
 
 本项目从 v0.1.0 起使用独立版本号（fork 自 Freedeck，与上游 0.2–0.3 不连续）。
 
+## v0.33.0
+
+### Mod 管理器完整生命周期（本地）
+
+- **压缩包**：zip/tar/tgz/7z/rar；内置 7zz/系统 7z；路径穿越/符号链接/大小上限拒绝。
+- **加载器**：检测 BepInEx/MelonLoader/SMAPI/SKSE/ReShade（Unity/Mono/IL2CPP/游戏标题启发式），从用户本地目录/压缩包安装，覆盖文件备份与回滚。
+- **元数据**：SMAPI/Thunderstore/BepInEx/MelonLoader/ReShade manifest/README 识别名称/版本/作者/依赖；元数据 sidecar；安装结果显示。
+- **依赖与顺序**：缺失/版本不匹配/循环依赖/拓扑加载顺序，仅警告不阻断。
+- **游戏更新**：Steam appmanifest buildid/last_updated 记录；游戏更新后提示 Mod 可能失效，不自动重装。
+- **打开目录**、安装/列表 metadata、UI 加载器卡/依赖卡/更新卡。
+- QA 修复：更新检测优先真实 catalog Steam AppID 并显式扫描 Steam 库；tar/zip/7z 条目上限与 7z 超时；扁平压缩包用包名回退；旧 Mod 无 metadata sidecar 惰性回填；7z 解压内部复检/越界清理；卸载删 sidecar；过滤 `__MACOSX`/`.DS_Store`。
+- 插件 1913 tests passed。
+
 ## v0.32.0
 
 ### 本地 Mod 管理器（P0）

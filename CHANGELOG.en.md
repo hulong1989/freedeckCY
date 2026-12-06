@@ -3,6 +3,19 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.33.0
+
+### Full local mod lifecycle
+
+- **Archives**: zip/tar/tgz/7z/rar; bundled 7zz/system 7z; path traversal/symlink/size limits rejected.
+- **Loaders**: detect BepInEx/MelonLoader/SMAPI/SKSE/ReShade (Unity/Mono/IL2CPP/title heuristics), install from user-provided local folders/archives, backup overwritten files and roll back on failure.
+- **Metadata**: SMAPI/Thunderstore/BepInEx/MelonLoader/ReShade manifests/READMEs for name/version/author/dependencies; metadata sidecars and install result display.
+- **Dependencies & order**: missing/mismatched versions/cycles/topological order; warnings do not block install.
+- **Game updates**: Steam appmanifest buildid/last_updated baseline; warns mods may be stale after a game update without auto-reinstalling.
+- **Open folder**, metadata in list, loader/dependency/update UI cards.
+- QA fixes: update detection prefers the real catalog Steam AppID and scans Steam libraries explicitly; tar/zip/7z entry limits and 7z timeout; flat archives fall back to the archive stem; legacy mods without metadata sidecars are lazily backfilled; 7z extraction internally re-inspects and cleans escaped siblings; uninstall removes the sidecar; `__MACOSX`/`.DS_Store` filtering.
+- 1913 plugin tests passed.
+
 ## v0.32.0
 
 ### Local mod manager (P0)
