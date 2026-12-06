@@ -2,6 +2,17 @@
 
 本项目从 v0.1.0 起使用独立版本号（fork 自 Freedeck，与上游 0.2–0.3 不连续）。
 
+## v0.35.0
+
+### 从链接安装 Mod（Thunderstore / 直链）
+
+- 游戏详情「Mod」新增「从链接安装」：支持 Thunderstore 页面/版本页/直链 zip、https 直链 zip。
+- 安全校验：仅 https、拒绝 localhost/私网字面量/userinfo/非 443 端口/路径穿越；重定向逐跳校验；下载 2GB/300s 上限；流式写盘 + sha256。
+- 下载后走现有解压/元数据/归档/安装链路；metadata sidecar 记录来源（kind/url/page_url/namespace/name/version/community/sha256/downloaded_at），列表合并展示来源。
+- 依赖只告警不自动下载；前端确认第三方代码风险。
+- 不做站内搜索/抓取，只安装用户主动提供的链接。
+- 插件 2399 tests passed。
+
 ## v0.34.0
 
 ### Mod 加载器生命周期

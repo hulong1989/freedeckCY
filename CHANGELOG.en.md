@@ -3,6 +3,17 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.35.0
+
+### Install mods from URLs (Thunderstore / direct)
+
+- Game detail Mods gains "Install from URL": Thunderstore page/version/download URLs and https direct zip links.
+- Safety: https only; localhost/private IP literals/userinfo/non-443 ports/path traversal rejected; per-redirect validation; 2GB/300s limits; streamed temp file + sha256.
+- Downloaded archives reuse the existing extract/metadata/archive/install path; metadata sidecar records source (kind/url/page_url/namespace/name/version/community/sha256/downloaded_at); list merges source.
+- Dependencies are warnings only; the UI confirms third-party code risk.
+- No site search/scraping; only user-provided links.
+- 2399 plugin tests passed.
+
 ## v0.34.0
 
 ### Mod loader lifecycle
