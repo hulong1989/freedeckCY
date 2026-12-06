@@ -583,7 +583,9 @@ def test_zip_source_dir_handed_to_core_module_and_cleaned(
     assert seen["game_id"] == "game-1"
     assert seen["game_root"] == _real(game_root)
     assert "data.txt" in seen["files"] and "readme.md" in seen["files"]
-    assert seen["kwargs"] == {"name": "", "version": "", "priority": 100, "enabled": True}
+    # 无 manifest 的扁平压缩包：用压缩包 stem（ok.zip → ok）兜底名称，
+    # 而不是临时解压目录名 "source"。
+    assert seen["kwargs"] == {"name": "ok", "version": "", "priority": 100, "enabled": True}
     assert data["mod"] == {"id": "zip-mod"}
     assert data["conflicts"] == []
     assert data["message"] == "已安装"

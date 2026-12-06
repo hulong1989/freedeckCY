@@ -1773,3 +1773,77 @@ class Plugin:
             return self._feature_ok(data)
         except Exception as exc:
             return self._feature_error(exc)
+
+    # ------------------- Mod 高级功能：加载器 / 依赖 / 更新检测 / 目录 -------------------
+
+    async def get_tianyi_game_mod_loader(self, payload=None, game_id: str = "") -> dict:
+        """检测游戏适用的 Mod 加载器（候选 / 已安装 / 推荐 / 原生 Mod 目录）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().get_game_mod_loader(game_id)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def install_tianyi_game_mod_loader(
+        self,
+        payload=None,
+        game_id: str = "",
+        loader_kind: str = "",
+        source_path: str = "",
+    ) -> dict:
+        """安装 Mod 加载器（来源支持已解压目录或 zip/tar/7z/rar 压缩包）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                loader_kind = str(payload.get("loader_kind", loader_kind) or "")
+                source_path = str(payload.get("source_path", source_path) or "")
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().install_game_mod_loader(
+                game_id=game_id,
+                loader_kind=loader_kind,
+                source_path=source_path,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def get_tianyi_game_mod_dependencies(self, payload=None, game_id: str = "") -> dict:
+        """读取已安装 Mod 元数据并校验依赖（缺失 / 版本 / 循环）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().get_game_mod_dependencies(game_id)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def check_tianyi_game_mod_game_updates(self, payload=None, game_id: str = "") -> dict:
+        """对比安装 Mod 时记录的游戏版本，判断游戏是否更新。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().check_game_mod_game_updates(game_id)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def open_tianyi_game_mod_folder(self, payload=None, game_id: str = "") -> dict:
+        """用系统文件管理器打开该游戏的 Mod 管理目录。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().open_game_mod_folder(game_id)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)

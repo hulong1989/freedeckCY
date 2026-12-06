@@ -8,6 +8,7 @@ import asyncio
 import base64
 import csv
 import hashlib
+import importlib
 import io
 import json
 import os
@@ -227,11 +228,15 @@ ARCHIVE_SUFFIXES = {
     ".7z",
     ".rar",
 }
-# Mod 管理器：从 zip 安装时的资源上限（与 mod_manager.inspect_source 默认值一致）。
+# Mod 管理器：压缩包解压资源上限（与 mod_archive / mod_manager 默认值一致）。
 MOD_ZIP_MAX_FILES = 5000
 MOD_ZIP_MAX_BYTES = 2 * 1024 * 1024 * 1024  # 2GB 解压后总量
-# 7z/rar 需要外部解压工具：明确提示用户转成 zip 或直接选文件夹。
-MOD_UNSUPPORTED_ARCHIVE_SUFFIXES = (".7z", ".rar")
+# Mod 压缩包外部命令（7z/rar 列表与解压）的单次超时秒数；超时终止子进程，
+# 避免损坏 / 恶意压缩包让 7z 卡死后端线程。
+MOD_ARCHIVE_TOOL_TIMEOUT_SECONDS = 300
+# 安装 Mod 时用元数据自动填充 name/version 的最低置信度：低于该值（如仅凭
+# 临时解压目录名推断）不自动填充，避免把 "source" 之类的目录名当成 Mod 名。
+MOD_METADATA_AUTOFILL_CONFIDENCE = 0.4
 # 安装 Mod 时附带的固定安全提示（Mod 可覆盖游戏文件或携带可执行代码）。
 MOD_EXECUTABLE_WARNING = "Mod 可能包含可执行代码或覆盖游戏文件，请只安装来源可信的 Mod。"
 CLOUD_SAVE_TASK_STAGES = {
@@ -14291,28 +14296,62 @@ class TianyiService(UpdateFlowMixin):
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _lazy_mod_module(module_name: str, label: str) -> Any:
+        """延迟导入 Mod 核心模块，导入失败转成可读 ValueError。"""
+        try:
+            return importlib.import_module(module_name)
+        except Exception as exc:
+            raise ValueError(f"{label}核心模块不可用") from exc
+
+    @staticmethod
     def _mod_manager_module() -> Any:
-        """延迟导入 Mod 核心模块。
+        """延迟导入 Mod 管理核心模块。
 
         核心模块与接线并行开发；这里延迟导入，模块缺失/导入失败时转成可读
         ValueError，避免拖垮插件其它功能与已有测试。
         """
         try:
-            import mod_manager
+            return importlib.import_module("mod_manager")
         except Exception as exc:
             raise ValueError("Mod 管理器核心模块不可用") from exc
-        return mod_manager
 
-    async def _mod_manager_call(self, action: str, func_name: str, *args: Any, **kwargs: Any) -> Any:
-        """调用 Mod 核心模块并统一异常语义。
+    @classmethod
+    def _mod_archive_module(cls) -> Any:
+        """Mod 压缩包核心模块（mod_archive：zip/tar/7z/rar 安全检查与解压）。"""
+        return cls._lazy_mod_module("mod_archive", "Mod 压缩包")
+
+    @classmethod
+    def _mod_metadata_module(cls) -> Any:
+        """Mod 元数据核心模块（mod_metadata：元数据读取 / 依赖校验）。"""
+        return cls._lazy_mod_module("mod_metadata", "Mod 元数据")
+
+    @classmethod
+    def _mod_loader_module(cls) -> Any:
+        """Mod 加载器核心模块（mod_loader：检测 / 安装加载器）。"""
+        return cls._lazy_mod_module("mod_loader", "Mod 加载器")
+
+    @classmethod
+    def _mod_game_state_module(cls) -> Any:
+        """游戏版本状态核心模块（mod_game_state：版本快照 / 更新检测）。"""
+        return cls._lazy_mod_module("mod_game_state", "游戏版本状态")
+
+    async def _call_mod_core(
+        self,
+        module: Any,
+        action: str,
+        func_name: str,
+        *args: Any,
+        label: str = "Mod 管理器",
+        **kwargs: Any,
+    ) -> Any:
+        """在线程中调用 Mod 核心模块函数并统一异常语义。
 
         核心模块是纯同步实现：放到线程里执行避免阻塞事件循环；
         模块抛出的 ValueError 原样保留可读信息，其余异常补上动作上下文。
         """
-        module = self._mod_manager_module()
         func = getattr(module, func_name, None)
         if not callable(func):
-            raise ValueError(f"Mod 管理器接口不可用：{func_name}")
+            raise ValueError(f"{label}接口不可用：{func_name}")
         try:
             value = await asyncio.to_thread(func, *args, **kwargs)
         except asyncio.CancelledError:
@@ -14322,6 +14361,11 @@ class TianyiService(UpdateFlowMixin):
         except Exception as exc:
             raise ValueError(f"{action}失败：{exc}") from exc
         return dict(value) if isinstance(value, Mapping) else value
+
+    async def _mod_manager_call(self, action: str, func_name: str, *args: Any, **kwargs: Any) -> Any:
+        """调用 Mod 管理核心模块（异常语义见 :meth:`_call_mod_core`）。"""
+        module = self._mod_manager_module()
+        return await self._call_mod_core(module, action, func_name, *args, **kwargs)
 
     @staticmethod
     def _mod_result(value: Any) -> Dict[str, Any]:
@@ -14386,59 +14430,573 @@ class TianyiService(UpdateFlowMixin):
         return default
 
     @staticmethod
-    def _safe_zip_member_name(name: str) -> bool:
-        """校验 zip 内条目名：拒绝绝对路径、盘符与 `..` 越界。"""
-        normalized = str(name or "").replace("\\", "/")
-        if not normalized or normalized.startswith("/"):
-            return False
-        if re.match(r"^[A-Za-z]:", normalized):
-            return False
-        parts = [part for part in normalized.split("/") if part not in {"", "."}]
-        if not parts:
-            return False
-        return ".." not in parts
+    def _mod_path_component(value: Any, label: str = "id") -> str:
+        """校验可拼进目录名的标识（game_id / mod_id）：必须是单层安全名字。"""
+        text = str(value or "").strip()
+        if not text:
+            raise ValueError(f"{label} is empty")
+        if len(text) > 128:
+            raise ValueError(f"{label} 过长（最多 128 字符）")
+        if text in {".", ".."} or "/" in text or "\\" in text or ":" in text:
+            raise ValueError(f"{label} 非法：{text!r}")
+        if re.search(r"[\x00-\x1f\x7f]", text):
+            raise ValueError(f"{label} 包含控制字符")
+        return text
 
-    def _extract_mod_zip(self, archive_path: str, target_dir: str) -> None:
-        """安全解压 Mod zip：拒绝越界路径/符号链接/超大体积/密文包。"""
+    def _require_installed_game_record(
+        self, game_id: Any
+    ) -> Tuple[TianyiInstalledGame, str, str]:
+        """游戏必须已安装且安装目录存在；返回 ``(记录, game_id, game_root)``。"""
+        target = self._mod_path_component(game_id, "game_id")
+        record = self._find_installed_record(game_id=target)
+        install_path = (
+            str(getattr(record, "install_path", "") or "").strip()
+            if record is not None
+            else ""
+        )
+        if not install_path:
+            raise ValueError("游戏未安装或安装目录不存在")
+        game_root = os.path.realpath(os.path.expanduser(install_path))
+        if not os.path.isdir(game_root):
+            raise ValueError("游戏未安装或安装目录不存在")
+        return record, target, game_root
+
+    def _mod_steam_libraries(self) -> List[str]:
+        """只读获取本机 Steam 库列表；核心模块不可用 / 扫描失败时返回空列表。"""
         try:
-            archive = zipfile.ZipFile(archive_path)
-        except zipfile.BadZipFile as exc:
-            raise ValueError("Mod 压缩包无效或已损坏") from exc
-        with archive:
-            infos = archive.infolist()
-            if len(infos) > MOD_ZIP_MAX_FILES:
-                raise ValueError(f"Mod 压缩包文件数超过上限（{MOD_ZIP_MAX_FILES}）")
-            total_bytes = 0
-            for info in infos:
-                name = str(info.filename or "")
-                if not self._safe_zip_member_name(name):
-                    raise ValueError(f"Mod 压缩包包含越界路径，已拒绝：{name[:200]}")
-                mode = (info.external_attr >> 16) & 0o170000
-                if mode == stat.S_IFLNK:
-                    raise ValueError(f"Mod 压缩包包含符号链接，已拒绝：{name[:200]}")
-                total_bytes += max(0, int(info.file_size or 0))
-                if total_bytes > MOD_ZIP_MAX_BYTES:
-                    raise ValueError(
-                        f"Mod 压缩包解压后体积超过上限（{_format_size_bytes(MOD_ZIP_MAX_BYTES)}）"
-                    )
+            module = self._mod_game_state_module()
+        except ValueError:
+            return []
+        try:
+            libraries = module.find_steam_libraries()
+        except Exception as exc:  # 扫描失败不影响 Mod 管理主流程
+            config.logger.warning("读取 Steam 库列表失败：%s", exc)
+            return []
+        result: List[str] = []
+        for item in libraries or []:
+            text = str(item or "").strip()
+            if text and text not in result:
+                result.append(text)
+        return result
+
+    def _mod_appid_has_manifest(self, appid: str) -> bool:
+        """本机 Steam 库里是否存在该 AppID 的 appmanifest（真实安装证明）。"""
+        text = str(appid or "").strip()
+        if not text.isdigit() or int(text) <= 0:
+            return False
+        try:
+            module = self._mod_game_state_module()
+            libraries = self._mod_steam_libraries()
+            if not libraries:
+                return False
+            return module.find_appmanifest(text, libraries) is not None
+        except Exception as exc:
+            config.logger.warning("校验 Steam AppID 失败 appid=%s：%s", text, exc)
+            return False
+
+    def _mod_game_appid_with_source(
+        self, record: Any, game_id: str
+    ) -> Tuple[str, str]:
+        """解析真实 Steam AppID，返回 ``(appid, source)``。
+
+        source 取值：``catalog``（目录条目里的真实 AppID，最可信）/
+        ``record``（安装记录 steam_app_id，且本机 appmanifest 证实）/
+        ``game_id``（数字 game_id，且本机 appmanifest 证实）/ ``unknown``。
+
+        安装记录的 steam_app_id 也可能是 Steam 快捷方式 AppID（非真实 Steam
+        AppID），数字 game_id 也可能只是本地编号，因此这两者都必须能在本机
+        Steam 库里找到对应 ``appmanifest_<appid>.acf`` 才使用；否则返回空串，
+        避免把快捷方式 AppID / 任意数字当真实 AppID 去读游戏版本。
+        """
+        record_game_id = (
+            str(getattr(record, "game_id", "") or "").strip()
+            or str(game_id or "").strip()
+        )
+        # 1) 目录条目里的 steam_appid 是目录数据，可直接作为真实 AppID。
+        catalog_appid = 0
+        try:
+            entry = self._catalog_entry_for_game(record_game_id)
+            if entry is not None:
+                catalog_appid = max(
+                    0, _safe_int(getattr(entry, "steam_appid", 0), 0)
+                )
+        except Exception:
+            catalog_appid = 0
+        if catalog_appid > 0:
+            return str(catalog_appid), "catalog"
+
+        # 2) 安装记录 / 数字 game_id：必须有本机 appmanifest 确认。
+        candidates: List[Tuple[str, str]] = []
+        record_appid = max(0, _safe_int(getattr(record, "steam_app_id", 0), 0))
+        if record_appid > 0:
+            candidates.append((str(record_appid), "record"))
+        text = str(game_id or "").strip()
+        if text.isdigit():
+            numeric = int(text)
+            if numeric > 0 and numeric != record_appid:
+                candidates.append((str(numeric), "game_id"))
+        for appid, source in candidates:
+            if self._mod_appid_has_manifest(appid):
+                return appid, source
+        return "", "unknown"
+
+    def _mod_game_appid(self: Any, record: Any = None, game_id: str = "") -> str:
+        """兼容入口：只返回真实 Steam AppID（无法确认时返回空串）。
+
+        正常调用为 ``service._mod_game_appid(record, game_id)``（走 catalog 优先 +
+        appmanifest 确认）；旧代码/测试也可能无绑定调用
+        ``TianyiService._mod_game_appid(record, game_id)``，此时没有 catalog 上下文，
+        只按「record.steam_app_id / 数字 game_id 能在本机 appmanifest 中找到」
+        确认，否则返回空串。
+        """
+        if isinstance(self, TianyiService):
+            return self._mod_game_appid_with_source(record, game_id)[0]
+        real_record, raw_game_id = self, record
+        if raw_game_id is None or (
+            isinstance(raw_game_id, str) and not raw_game_id.strip()
+        ):
+            raw_game_id = game_id
+        candidates: List[str] = []
+        record_appid = max(0, _safe_int(getattr(real_record, "steam_app_id", 0), 0))
+        if record_appid > 0:
+            candidates.append(str(record_appid))
+        text = str(getattr(raw_game_id, "game_id", "") or raw_game_id or "").strip()
+        if text.isdigit():
+            numeric = str(int(text))
+            if int(numeric) > 0 and numeric not in candidates:
+                candidates.append(numeric)
+        if not candidates:
+            return ""
+        try:
+            module = importlib.import_module("mod_game_state")
+            libraries = module.find_steam_libraries()
+        except Exception:
+            return ""
+        for appid in candidates:
             try:
-                archive.extractall(target_dir)
+                if module.find_appmanifest(appid, libraries) is not None:
+                    return appid
+            except Exception:
+                continue
+        return ""
+
+    def _mod_game_dir(self, game_id: Any, *, create: bool = False) -> str:
+        """``<mods_root>/<game_id>`` 的安全绝对路径（拒绝符号链接 / 越界）。"""
+        target = self._mod_path_component(game_id, "game_id")
+        root = os.path.realpath(self._mods_root())
+        game_dir = os.path.join(root, target)
+        if create:
+            os.makedirs(game_dir, mode=0o700, exist_ok=True)
+        if os.path.islink(game_dir):
+            raise ValueError("Mod 目录不能是符号链接")
+        try:
+            inside = os.path.commonpath([root, os.path.realpath(game_dir)]) == root
+        except ValueError:
+            inside = False
+        if not inside:
+            raise ValueError("Mod 目录越界，已拒绝")
+        return game_dir
+
+    def _game_mod_metadata_dir(self, game_id: Any) -> str:
+        """``<mods_root>/<game_id>/metadata``（不创建目录）。"""
+        return os.path.join(self._mod_game_dir(game_id), "metadata")
+
+    def _write_game_mod_metadata(
+        self,
+        game_id: Any,
+        mod_id: Any,
+        metadata: Mapping[str, Any],
+        *,
+        source_path: str = "",
+    ) -> Dict[str, Any]:
+        """把 Mod 元数据以 0600 原子写入元数据文件。
+
+        写入位置固定为 ``<mods_root>/<game_id>/metadata/<mod_id>.json``；
+        只写 Mod 管理器自己的数据目录，绝不写游戏目录。返回实际写入的 JSON。
+        """
+        target_game = self._mod_path_component(game_id, "game_id")
+        target_mod = self._mod_path_component(mod_id, "mod_id")
+        payload: Dict[str, Any] = dict(metadata) if isinstance(metadata, Mapping) else {}
+        payload["game_id"] = target_game
+        payload["mod_id"] = target_mod
+        payload["stored_at"] = time.time()
+        if source_path:
+            payload["source"] = str(source_path)[:4096]
+        game_dir = self._mod_game_dir(target_game, create=True)
+        directory = os.path.join(game_dir, "metadata")
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        if os.path.islink(directory) or not os.path.isdir(directory):
+            raise ValueError("Mod 元数据目录被占用，无法写入")
+        try:
+            os.chmod(directory, 0o700)
+        except OSError:
+            pass
+        target = os.path.join(directory, target_mod + ".json")
+        fd, temp_path = tempfile.mkstemp(
+            prefix=".mod_metadata_", suffix=".json", dir=directory
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"))
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(temp_path, 0o600)
+            os.replace(temp_path, target)
+            temp_path = ""
+            try:
+                os.chmod(target, 0o600)
+            except OSError:
+                pass
+        finally:
+            if temp_path:
+                try:
+                    os.unlink(temp_path)
+                except OSError:
+                    pass
+        return payload
+
+    def _read_game_mod_metadata(self, game_id: Any, mod_id: Any) -> Dict[str, Any]:
+        """读取已安装 Mod 的元数据文件；缺失 / 损坏 / 非法时返回空 dict。"""
+        try:
+            target_game = self._mod_path_component(game_id, "game_id")
+            target_mod = self._mod_path_component(mod_id, "mod_id")
+            path = os.path.join(
+                self._game_mod_metadata_dir(target_game), target_mod + ".json"
+            )
+            if os.path.islink(path) or not os.path.isfile(path):
+                return {}
+            if os.path.getsize(path) > 1024 * 1024:
+                return {}
+            with open(path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError, UnicodeError):
+            return {}
+        return dict(data) if isinstance(data, Mapping) else {}
+
+    def _remove_game_mod_metadata(self, game_id: Any, mod_id: Any) -> bool:
+        """删除已卸载 Mod 的 metadata sidecar（best-effort，失败不抛异常）。
+
+        只删除 ``<mods_root>/<game_id>/metadata/<mod_id>.json``；非法 id / 符号
+        链接 / 缺失文件都安全返回 False。
+        """
+        try:
+            target_game = self._mod_path_component(game_id, "game_id")
+            target_mod = self._mod_path_component(mod_id, "mod_id")
+            path = os.path.join(
+                self._game_mod_metadata_dir(target_game), target_mod + ".json"
+            )
+        except ValueError:
+            return False
+        try:
+            if os.path.islink(path) or not os.path.isfile(path):
+                return False
+            os.unlink(path)
+            return True
+        except OSError as exc:
+            config.logger.debug(
+                "删除 Mod 元数据失败 game=%s mod=%s: %s", game_id, mod_id, exc
+            )
+            return False
+
+    def _game_mod_files_metadata(
+        self, game_id: Any, mod_id: Any
+    ) -> Dict[str, Any]:
+        """从已安装 Mod 的文件目录惰性读取元数据（旧版 Mod 无 sidecar 时兜底）。
+
+        读取位置固定为 ``<mods_root>/<game_id>/mods/<mod_id>/files/``：只读扫描，
+        拒绝符号链接 / 越界目录；``mod_metadata.read_metadata`` 只识别 manifest /
+        README / 加载器结构，不会读取 Mod 二进制。返回低价值兜底（如仅从 ``files``
+        目录名猜出名称且没有任何依赖 / manifest 证据）时返回空 dict，避免污染
+        依赖图。
+        """
+        try:
+            target_game = self._mod_path_component(game_id, "game_id")
+            target_mod = self._mod_path_component(mod_id, "mod_id")
+            game_dir = self._mod_game_dir(target_game)
+            mods_dir = os.path.join(game_dir, "mods")
+            mod_dir = os.path.join(mods_dir, target_mod)
+            files_dir = os.path.join(mod_dir, "files")
+            if os.path.islink(mod_dir) or os.path.islink(files_dir):
+                return {}
+            if not os.path.isdir(files_dir):
+                return {}
+            mods_real = os.path.realpath(mods_dir)
+            files_real = os.path.realpath(files_dir)
+            try:
+                inside = os.path.commonpath([mods_real, files_real]) == mods_real
             except ValueError:
-                raise
-            except Exception as exc:
-                raise ValueError(f"解压 Mod 压缩包失败：{exc}") from exc
-        # 再扫一遍解压结果，防止平台差异把链接落成符号链接。
-        self._assert_staging_safe(target_dir)
+                inside = False
+            if not inside:
+                return {}
+            module = self._mod_metadata_module()
+            metadata = module.read_metadata(files_real)
+            if not isinstance(metadata, Mapping):
+                return {}
+            result = dict(metadata)
+        except Exception as exc:
+            config.logger.debug(
+                "读取旧 Mod 文件目录元数据失败 game=%s mod=%s: %s",
+                game_id,
+                mod_id,
+                exc,
+            )
+            return {}
+        dependencies = result.get("dependencies")
+        has_dependencies = isinstance(dependencies, (list, tuple)) and bool(
+            dependencies
+        )
+        try:
+            confidence = float(result.get("confidence") or 0.0)
+        except (TypeError, ValueError):
+            confidence = 0.0
+        if confidence < MOD_METADATA_AUTOFILL_CONFIDENCE and not has_dependencies:
+            # 仅靠 ``files`` 目录名 / 文件名猜出来的低置信度结果没有价值。
+            return {}
+        return result
+
+    def _game_mod_metadata_map(
+        self, game_id: Any, mod_ids: Sequence[Any]
+    ) -> Dict[str, Dict[str, Any]]:
+        """批量读取多个 Mod 的元数据文件；缺失/损坏的条目直接跳过。
+
+        旧版本安装的 Mod 可能没有 metadata sidecar：此时 best-effort 从
+        ``mods/<id>/files/`` 惰性读取，并在读取成功后写回 sidecar（0600 原子；
+        写回失败忽略），后续 list / 依赖分析无需重复扫描文件目录。
+        """
+        result: Dict[str, Dict[str, Any]] = {}
+        seen: set = set()
+        for raw_id in mod_ids or []:
+            mod_id = str(raw_id or "").strip()
+            if not mod_id or mod_id in seen:
+                continue
+            seen.add(mod_id)
+            metadata = self._read_game_mod_metadata(game_id, mod_id)
+            if not metadata:
+                metadata = self._game_mod_files_metadata(game_id, mod_id)
+                if metadata:
+                    try:
+                        self._write_game_mod_metadata(
+                            game_id, mod_id, metadata
+                        )
+                    except Exception as exc:
+                        config.logger.debug(
+                            "回写旧 Mod 元数据失败 game=%s mod=%s: %s",
+                            game_id,
+                            mod_id,
+                            exc,
+                        )
+            if metadata:
+                result[mod_id] = metadata
+        return result
+
+    @staticmethod
+    def _mod_metadata_scalar(value: Any, limit: int = 2000) -> str:
+        """把元数据标量清洗成受限长度的单行文本（其它类型返回空串）。"""
+        if isinstance(value, str):
+            text = value
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            text = str(value)
+        else:
+            return ""
+        text = re.sub(r"[\x00-\x1f\x7f]", " ", text).strip()
+        return text[:limit]
+
+    @classmethod
+    def _sanitize_mod_metadata(cls, metadata: Mapping[str, Any]) -> Dict[str, Any]:
+        """收敛元数据为 list/依赖分析可直接使用的 JSON-safe 字段。"""
+        clean: Dict[str, Any] = {}
+        for key, limit in (
+            ("author", 200),
+            ("description", 2000),
+            ("loader", 40),
+            ("kind", 40),
+        ):
+            text = cls._mod_metadata_scalar(metadata.get(key), limit)
+            # author/description 允许为空串（保持字段齐全，便于 UI 直接展示）；
+            # loader/kind 必有值，空值时不覆盖 mod_manager 的条目。
+            if text or key in {"author", "description"}:
+                clean[key] = text
+        confidence = metadata.get("confidence")
+        if isinstance(confidence, (int, float)) and not isinstance(confidence, bool):
+            clean["confidence"] = round(max(0.0, min(1.0, float(confidence))), 2)
+        dependencies = metadata.get("dependencies")
+        if isinstance(dependencies, (list, tuple)):
+            cleaned_dependencies: List[Dict[str, Any]] = []
+            for item in list(dependencies)[:256]:
+                if not isinstance(item, Mapping):
+                    continue
+                dep_id = cls._mod_metadata_scalar(item.get("id"), 200)
+                if not dep_id:
+                    continue
+                cleaned_dependencies.append(
+                    {
+                        "id": dep_id,
+                        "version": cls._mod_metadata_scalar(item.get("version"), 64),
+                        "required": bool(item.get("required", True)),
+                    }
+                )
+            clean["dependencies"] = cleaned_dependencies
+        warnings = metadata.get("warnings")
+        if isinstance(warnings, (list, tuple)):
+            cleaned_warnings: List[str] = []
+            for item in list(warnings)[:64]:
+                text = cls._mod_metadata_scalar(item, 300)
+                if text and text not in cleaned_warnings:
+                    cleaned_warnings.append(text)
+            clean["warnings"] = cleaned_warnings
+        return clean
+
+    @classmethod
+    def _merge_game_mod_metadata(
+        cls, items: Any, metadata_map: Mapping[str, Mapping[str, Any]]
+    ) -> int:
+        """把元数据合并进 list_mods 条目（仅补充元数据字段），返回合并数量。"""
+        merged = 0
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, dict):
+                continue
+            metadata = metadata_map.get(str(item.get("id") or "").strip())
+            if not metadata:
+                continue
+            clean = cls._sanitize_mod_metadata(metadata)
+            if not clean:
+                continue
+            item.update(clean)
+            merged += 1
+        return merged
+
+    def _mod_archive_runner(self) -> Any:
+        """把插件内置的 7z 适配成 mod_archive 的 runner。
+
+        优先使用插件 runtime 自带的 7zz（Steam Deck 上通常没有系统 7z）；
+        找不到内置命令时返回 None，由 mod_archive 自行在 PATH 里查找 7z，
+        都找不到时核心模块会给出可读错误。
+        """
+        try:
+            manager = getattr(self, "seven_zip", None)
+            binary = manager._resolve_binary_path() if manager is not None else ""
+        except Exception:
+            return None
+        binary_text = str(binary or "").strip()
+        if not binary_text:
+            return None
+
+        def runner(argv: Sequence[str], cwd: Optional[str] = None):
+            command = list(argv or [])
+            if command:
+                command[0] = binary_text
+            else:
+                command = [binary_text]
+            return subprocess.run(
+                command,
+                cwd=cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+                timeout=MOD_ARCHIVE_TOOL_TIMEOUT_SECONDS,
+            )
+
+        return runner
+
+    @staticmethod
+    def _mod_archive_value_error(exc: BaseException) -> ValueError:
+        """把压缩包核心模块的可读错误转成服务层 ValueError（保留可操作提示）。"""
+        message = str(exc or "").strip() or "Mod 压缩包处理失败"
+        if (
+            "路径穿越" in message
+            or "绝对路径" in message
+            or "盘符" in message
+            or "越界" in message
+        ):
+            prefix = "Mod 压缩包包含越界路径，已拒绝："
+        elif "解压后总大小超过上限" in message or "体积超过上限" in message:
+            prefix = "Mod 压缩包解压后体积超过上限："
+        elif "文件数超过上限" in message:
+            prefix = "Mod 压缩包文件数超过上限："
+        elif "符号链接" in message or "链接" in message:
+            prefix = "Mod 压缩包包含符号链接，已拒绝："
+        elif "加密" in message:
+            prefix = "Mod 压缩包包含加密条目，已拒绝："
+        elif "分卷" in message:
+            prefix = "Mod 压缩包是分卷压缩包，暂不支持："
+        elif "7-Zip" in message or "7z" in message:
+            prefix = "解压 7z/rar 压缩包失败："
+        else:
+            prefix = "Mod 压缩包无效或不可用："
+        return ValueError(prefix + message + "；请解压为 zip 或选择文件夹后重试")
+
+    def _extract_mod_archive_source(
+        self, archive_path: str, *, label: str = "Mod"
+    ) -> Tuple[str, str]:
+        """用 mod_archive 安全解压压缩包到临时目录。
+
+        返回 ``(源目录, 临时根目录)``；调用方负责在 finally 里清理临时根目录。
+        解压前先 inspect 检查格式/条目/体积，失败时转成可读 ValueError。
+        """
+        archive_module = self._mod_archive_module()
+        runner = self._mod_archive_runner()
+        temp_dir = tempfile.mkdtemp(prefix="freedeckcy_mod_")
+        extract_root = os.path.join(temp_dir, "source")
+        try:
+            os.makedirs(extract_root, exist_ok=True)
+            try:
+                archive_module.inspect_archive(
+                    archive_path,
+                    max_files=MOD_ZIP_MAX_FILES,
+                    max_bytes=MOD_ZIP_MAX_BYTES,
+                    runner=runner,
+                )
+                extracted = archive_module.extract_archive(
+                    archive_path,
+                    extract_root,
+                    runner=runner,
+                    max_files=MOD_ZIP_MAX_FILES,
+                    max_bytes=MOD_ZIP_MAX_BYTES,
+                )
+            except archive_module.ArchiveError as exc:
+                raise self._mod_archive_value_error(exc) from exc
+            extracted_data = dict(extracted) if isinstance(extracted, Mapping) else {}
+            source_root = str(extracted_data.get("source_root") or extract_root)
+            if not os.path.isdir(source_root):
+                raise ValueError(f"{label} 压缩包解压结果无效")
+            if not extracted_data.get("files"):
+                raise ValueError(f"{label} 压缩包为空（不包含任何文件）")
+            return source_root, temp_dir
+        except BaseException:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            raise
+
+    @staticmethod
+    def _mod_source_name_hint(source_path: str) -> str:
+        """压缩包文件名 stem 作为最低优先级的 Mod 名称候选。
+
+        压缩包会解压到临时目录，若直接让 mod_manager 用源目录名兜底，会把临时目录
+        名（如 ``source``）当成 Mod 名。安装前先从用户选择的压缩包文件名取出
+        stem（``CoolMod-1.2.zip`` → ``CoolMod-1.2``），只在用户未指定名称且
+        manifest / README 等元数据都没有给出名称时使用。
+        """
+        raw = str(source_path or "").strip()
+        if not raw:
+            return ""
+        name = os.path.basename(raw.replace("\\", "/"))
+        lowered = name.lower()
+        for suffix in (".tar.gz", ".tgz", ".zip", ".7z", ".rar", ".tar"):
+            if lowered.endswith(suffix):
+                name = name[: -len(suffix)]
+                break
+        name = re.sub(r"[\x00-\x1f\x7f]", " ", name).strip()
+        return name[:200]
 
     def _prepare_mod_source(self, source_path: str) -> Tuple[str, str]:
-        """把 Mod 来源（目录 / zip）变成可安装目录。
+        """把 Mod 来源（目录 / zip / tar / 7z / rar）变成可安装目录。
 
         返回 ``(源目录, 临时根目录)``；目录来源的临时根目录为空串，由调用方
         只在临时根目录非空时清理（用户目录绝不删除）。
         """
         raw = str(source_path or "").strip()
         if not raw:
-            raise ValueError("请选择 Mod 文件夹或 zip 压缩包")
+            raise ValueError("请选择 Mod 文件夹或 zip 压缩包（支持 zip/tar/7z/rar）")
         path = os.path.realpath(os.path.expanduser(raw))
         if not os.path.exists(path):
             raise ValueError("Mod 来源不存在")
@@ -14446,36 +15004,220 @@ class TianyiService(UpdateFlowMixin):
             return path, ""
         if not os.path.isfile(path):
             raise ValueError("Mod 来源不是有效的文件或目录")
+        if looks_like_multi_volume_name(path):
+            raise ValueError(
+                "检测到分卷压缩包，暂不支持直接处理，请解压为 zip 或选择文件夹后重试"
+            )
+        return self._extract_mod_archive_source(path, label="Mod")
 
-        lowered = path.lower()
-        looks_like_unsupported = any(
-            lowered.endswith(suffix) for suffix in MOD_UNSUPPORTED_ARCHIVE_SUFFIXES
-        )
-        if looks_like_unsupported or looks_like_multi_volume_name(path):
-            raise ValueError("不支持 7z/rar 格式，请解压为 zip 或选择文件夹")
-        if not lowered.endswith(".zip"):
-            raise ValueError("仅支持文件夹或 zip 压缩包，请解压为 zip 或选择文件夹")
+    def _prepare_loader_source(self, source_path: str) -> Tuple[str, str]:
+        """把 Mod 加载器来源（目录 / 压缩包）变成可安装目录。"""
+        raw = str(source_path or "").strip()
+        if not raw:
+            raise ValueError("请选择加载器文件夹或压缩包")
+        path = os.path.realpath(os.path.expanduser(raw))
+        if not os.path.exists(path):
+            raise ValueError("加载器来源不存在")
+        if os.path.isdir(path):
+            return path, ""
+        if not os.path.isfile(path):
+            raise ValueError("加载器来源不是有效的文件或目录")
+        if looks_like_multi_volume_name(path):
+            raise ValueError(
+                "检测到分卷压缩包，暂不支持直接处理，请合并分卷或解压为文件夹后重试"
+            )
+        return self._extract_mod_archive_source(path, label="Mod 加载器")
 
-        temp_dir = tempfile.mkdtemp(prefix="freedeckcy_mod_")
-        extract_root = os.path.join(temp_dir, "source")
+    def _read_mod_source_metadata(
+        self, source_dir: str, source_path: str = ""
+    ) -> Dict[str, Any]:
+        """读取 Mod 源目录元数据（失败不阻断安装，只记日志）。
+
+        返回的 ``source`` 使用用户传入的来源路径（而非临时解压目录），便于持久化。
+        """
+        module = self._mod_metadata_module()
         try:
-            os.makedirs(extract_root, exist_ok=True)
-            self._extract_mod_zip(path, extract_root)
-            if not os.listdir(extract_root):
-                raise ValueError("Mod 压缩包为空")
-        except Exception:
-            shutil.rmtree(temp_dir, ignore_errors=True)
-            raise
-        return extract_root, temp_dir
+            metadata = module.read_metadata(source_dir)
+        except Exception as exc:
+            config.logger.warning("读取 Mod 元数据失败 source=%s: %s", source_dir, exc)
+            return {}
+        result = dict(metadata) if isinstance(metadata, Mapping) else {}
+        display_source = str(source_path or "").strip()
+        if display_source:
+            try:
+                display_source = os.path.abspath(os.path.expanduser(display_source))
+            except (OSError, ValueError):
+                pass
+            result["source"] = display_source[:4096]
+        return result
+
+    @staticmethod
+    def _mod_metadata_autofill(
+        metadata: Mapping[str, Any],
+        name: Any,
+        version: Any,
+        *,
+        allow_low_confidence: bool = False,
+    ) -> Tuple[str, str]:
+        """name/version 为空时用元数据填充。
+
+        压缩包解压后的源目录名来自临时目录，只有 manifest / README / 加载器结构
+        等高置信度元数据（confidence >= 阈值）才会自动填充；用户直接选择的目录
+        （``allow_low_confidence=True``）目录名本身有含义，允许用目录名兜底。
+        """
+        display_name = str(name or "").strip()
+        display_version = str(version or "").strip()
+        confidence = metadata.get("confidence") if isinstance(metadata, Mapping) else 0
+        try:
+            confidence_value = float(confidence)
+        except (TypeError, ValueError):
+            confidence_value = 0.0
+        if allow_low_confidence or confidence_value >= MOD_METADATA_AUTOFILL_CONFIDENCE:
+            if not display_name:
+                display_name = str(metadata.get("name") or "").strip()
+            if not display_version:
+                display_version = str(metadata.get("version") or "").strip()
+        return display_name, display_version
+
+    def _game_mod_state_root(self) -> str:
+        """游戏版本快照记录目录：``<mods_root>/game_state``。"""
+        return os.path.join(self._mods_root(), "game_state")
+
+    def _read_game_mod_game_state(
+        self, game_root: str, appid: str, libraries: Any = None
+    ) -> Dict[str, Any]:
+        """读取游戏当前安装/版本状态（失败返回空 dict，不阻断安装）。
+
+        ``libraries`` 传入本机 Steam 库列表时直接在库里查 appmanifest；否则交给
+        core 从 ``game_root`` 反推库目录（仅适用于标准 Steam 安装路径）。
+        """
+        module = self._mod_game_state_module()
+        try:
+            if libraries is None:
+                state = module.read_game_state(game_root, appid)
+            else:
+                state = module.read_game_state(
+                    game_root, appid, libraries=libraries
+                )
+        except Exception as exc:
+            config.logger.warning("读取游戏版本状态失败：%s", exc)
+            return {}
+        return dict(state) if isinstance(state, Mapping) else {}
+
+    def _record_game_mod_game_state(
+        self,
+        game_id: str,
+        game_root: str,
+        appid: str,
+        state: Optional[Mapping[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """记录游戏版本快照（安装 Mod 时刷新「安装时版本」基准）。"""
+        module = self._mod_game_state_module()
+        current = (
+            dict(state)
+            if isinstance(state, Mapping) and state
+            else self._read_game_mod_game_state(game_root, appid)
+        )
+        if not current:
+            raise ValueError("游戏版本状态不可用")
+        record = module.record_state(self._game_mod_state_root(), game_id, current)
+        return dict(record) if isinstance(record, Mapping) else {}
+
+    async def _analyze_game_mod_dependencies(
+        self, game_id: str, game_root: str
+    ) -> Dict[str, Any]:
+        """读取已安装 Mod 元数据并校验启用 Mod 的依赖关系。
+
+        依赖图节点优先使用元数据 ``unique_id``（SMAPI UniqueID / Thunderstore
+        Author-Mod），没有元数据时回退到 mod_manager 的 Mod id；已安装（含禁用）
+        的 Mod 作为 ``available``，禁用 Mod 只用于满足依赖，不参与依赖分析。
+        同一 ``unique_id`` 出现多次时（同一 Mod 的旧副本 / 启用与禁用并存）只保留
+        一个节点，且启用状态优先于禁用状态。
+        """
+        listed_data = await self._mod_manager_call(
+            "读取 Mod 列表", "list_mods", self._mods_root(), game_id, game_root
+        )
+        listed = self._mod_result(listed_data)
+        items = [
+            item for item in (listed.get("items") or []) if isinstance(item, Mapping)
+        ]
+        metadata_map = await asyncio.to_thread(
+            self._game_mod_metadata_map,
+            game_id,
+            [str(item.get("id") or "") for item in items],
+        )
+        resolved_by_id: Dict[str, Dict[str, Any]] = {}
+        order: List[str] = []
+        for item in items:
+            mod_id = str(item.get("id") or "").strip()
+            if not mod_id:
+                continue
+            metadata = metadata_map.get(mod_id) or {}
+            dependencies = metadata.get("dependencies")
+            if not isinstance(dependencies, list):
+                dependencies = []
+            node_id = str(metadata.get("unique_id") or "").strip() or mod_id
+            node_key = node_id.lower()
+            node = {
+                "id": node_id,
+                "mod_id": mod_id,
+                "name": str(item.get("name") or metadata.get("name") or mod_id),
+                "version": str(item.get("version") or metadata.get("version") or ""),
+                "dependencies": dependencies,
+                "enabled": bool(item.get("enabled")),
+            }
+            existing = resolved_by_id.get(node_key)
+            if existing is None:
+                resolved_by_id[node_key] = node
+                order.append(node_key)
+            elif node["enabled"] and not existing["enabled"]:
+                # 同 unique_id 去重：enabled 优先于 disabled（保留首次出现位置）。
+                resolved_by_id[node_key] = node
+        resolved: List[Dict[str, Any]] = [
+            resolved_by_id[key] for key in order if key in resolved_by_id
+        ]
+        enabled_mods = [dict(mod) for mod in resolved if mod["enabled"]]
+        available = {str(mod["id"]): str(mod.get("version") or "") for mod in resolved}
+        metadata_module = self._mod_metadata_module()
+        analysis = await self._call_mod_core(
+            metadata_module,
+            "校验 Mod 依赖",
+            "validate_dependencies",
+            enabled_mods,
+            available=available,
+            label="Mod 元数据",
+        )
+        clean = dict(analysis) if isinstance(analysis, Mapping) else {}
+        return {
+            "ok": bool(clean.get("ok")),
+            "missing": list(clean.get("missing") or []),
+            "mismatched": list(clean.get("mismatched") or []),
+            "cycles": list(clean.get("cycles") or []),
+            "order": list(clean.get("order") or []),
+            "warnings": [str(item) for item in (clean.get("warnings") or [])],
+            "mods": resolved,
+            "enabled_mod_ids": [str(mod["id"]) for mod in enabled_mods],
+            "disabled_mod_ids": [
+                str(mod["id"]) for mod in resolved if not mod["enabled"]
+            ],
+        }
 
     async def list_game_mods(self, game_id: str) -> Dict[str, Any]:
-        """列出已安装游戏的全部 Mod、冲突与配置档案。"""
+        """列出已安装游戏的全部 Mod、冲突与配置档案（合并已保存的元数据）。"""
         target, game_root = self._require_installed_game_root(game_id)
         data = await self._mod_manager_call(
             "读取 Mod 列表", "list_mods", self._mods_root(), target, game_root
         )
         result = self._mod_result(data)
         result["game_root"] = game_root
+        items = result.get("items")
+        if isinstance(items, list):
+            metadata_map = await asyncio.to_thread(
+                self._game_mod_metadata_map,
+                target,
+                [str(item.get("id") or "") for item in items if isinstance(item, Mapping)],
+            )
+            self._merge_game_mod_metadata(items, metadata_map)
         return result
 
     async def install_game_mod(
@@ -14486,11 +15228,55 @@ class TianyiService(UpdateFlowMixin):
         version: str = "",
         priority: int = 100,
     ) -> Dict[str, Any]:
-        """从文件夹或 zip 安装 Mod（默认 priority=100、立即启用）。"""
-        target, game_root = self._require_installed_game_root(game_id)
+        """从文件夹或压缩包（zip/tar/7z/rar）安装 Mod（默认 priority=100、立即启用）。
+
+        流程：mod_archive 检查并解压到临时目录 → mod_metadata 读取元数据
+        （name/version 为空时用高置信度元数据填充；压缩包来源再用包名 stem 兜底，
+        避免临时目录名 "source" 变成 Mod 名）→ mod_manager 安装 →
+        元数据 0600 原子写入 ``<mods_root>/<game_id>/metadata/<mod_id>.json`` →
+        mod_metadata 校验依赖（缺失/循环只告警，不阻断安装）→ 记录游戏版本基准。
+
+        返回在 mod_manager 结果上增加 ``metadata`` / ``metadata_file`` /
+        ``dependencies`` / ``warnings`` / ``appid`` / ``appid_source``（真实
+        Steam AppID 来源：catalog / record / game_id / unknown）；临时目录在
+        finally 中清理。
+        """
+        record, target, game_root = self._require_installed_game_record(game_id)
         priority_value = self._mod_priority(priority)
-        source_dir, temp_dir = await asyncio.to_thread(self._prepare_mod_source, source_path)
+        appid, appid_source = self._mod_game_appid_with_source(record, target)
+        # 安装时记录当前游戏版本作为后续更新检测的基准（每次安装都刷新基准）。
+        game_state = await asyncio.to_thread(
+            self._read_game_mod_game_state,
+            game_root,
+            appid,
+            self._mod_steam_libraries(),
+        )
+        raw_source = str(source_path or "").strip()
+        # 解压前先记录压缩包 stem，作为 metadata 置信度低 / 名称为空时的最低
+        # 优先级名称候选（避免临时解压目录名 "source" 变成 Mod 名）。
+        archive_name_hint = self._mod_source_name_hint(raw_source)
+        source_dir, temp_dir = await asyncio.to_thread(
+            self._prepare_mod_source, source_path
+        )
+        # 只有解压根就是临时目录（压缩包内没有唯一顶层目录）时才用压缩包 stem
+        # 兜底；若压缩包自带唯一顶层目录，目录名本身更有含义（保持原行为）。
+        if not temp_dir or os.path.realpath(source_dir) != os.path.realpath(
+            os.path.join(temp_dir, "source")
+        ):
+            archive_name_hint = ""
         try:
+            metadata = await asyncio.to_thread(
+                self._read_mod_source_metadata, source_dir, raw_source
+            )
+            fill_name, fill_version = self._mod_metadata_autofill(
+                metadata,
+                name,
+                version,
+                allow_low_confidence=not temp_dir,
+            )
+            # 压缩包来源的最低优先级名称兜底：不能用临时解压目录名（如 "source"）。
+            if not fill_name and archive_name_hint:
+                fill_name = archive_name_hint
             data = await self._mod_manager_call(
                 "安装 Mod",
                 "install_from_directory",
@@ -14498,8 +15284,8 @@ class TianyiService(UpdateFlowMixin):
                 target,
                 game_root,
                 source_dir,
-                name=str(name or ""),
-                version=str(version or ""),
+                name=fill_name,
+                version=fill_version,
                 priority=priority_value,
                 enabled=True,
             )
@@ -14508,9 +15294,281 @@ class TianyiService(UpdateFlowMixin):
                 await asyncio.to_thread(shutil.rmtree, temp_dir, ignore_errors=True)
         result = self._mod_result(data)
         result["game_root"] = game_root
+        result["appid"] = appid
+        result["appid_source"] = appid_source
+        result["source"] = appid_source
         # 明确提示：Mod 可能覆盖游戏文件/携带可执行脚本，只装可信来源。
         result["warning"] = MOD_EXECUTABLE_WARNING
+
+        mod = result.get("mod") if isinstance(result.get("mod"), Mapping) else {}
+        mod_id = str(mod.get("id") or "").strip() if isinstance(mod, Mapping) else ""
+        warnings: List[str] = []
+
+        # 元数据落盘：只写 <mods_root>/<game_id>/metadata/，绝不写游戏目录。
+        saved_metadata: Dict[str, Any] = (
+            dict(metadata) if isinstance(metadata, Mapping) else {}
+        )
+        metadata_path = ""
+        if mod_id and metadata:
+            try:
+                saved_metadata = await asyncio.to_thread(
+                    self._write_game_mod_metadata,
+                    target,
+                    mod_id,
+                    metadata,
+                    source_path=raw_source,
+                )
+                metadata_path = os.path.join(
+                    self._game_mod_metadata_dir(target), mod_id + ".json"
+                )
+            except Exception as exc:
+                config.logger.warning(
+                    "写入 Mod 元数据失败 game=%s mod=%s: %s", target, mod_id, exc
+                )
+                warnings.append(f"元数据写入失败：{exc}")
+        result["metadata"] = saved_metadata
+        result["metadata_file"] = metadata_path
+
+        # 依赖校验只提示不阻断安装（缺失/版本不满足/循环都会进 warnings）。
+        try:
+            dependencies = await self._analyze_game_mod_dependencies(target, game_root)
+        except Exception as exc:
+            config.logger.warning("分析 Mod 依赖失败 game=%s: %s", target, exc)
+            dependencies = {
+                "ok": True,
+                "missing": [],
+                "mismatched": [],
+                "cycles": [],
+                "order": [],
+                "warnings": [f"依赖分析失败：{exc}"],
+            }
+        result["dependencies"] = dependencies
+        for item in list(metadata.get("warnings") or []) + list(
+            dependencies.get("warnings") or []
+        ):
+            text = str(item or "").strip()
+            if text and text not in warnings:
+                warnings.append(text)
+        result["warnings"] = warnings[:64]
+
+        # 安装成功后刷新游戏版本记录（失败不阻断安装，仅提示）。
+        if isinstance(game_state, Mapping) and game_state:
+            try:
+                await asyncio.to_thread(
+                    self._record_game_mod_game_state,
+                    target,
+                    game_root,
+                    appid,
+                    game_state,
+                )
+            except Exception as exc:
+                config.logger.warning("记录游戏版本失败 game=%s: %s", target, exc)
+                result["warnings"].append(f"游戏版本记录失败：{exc}")
         return result
+
+    async def get_game_mod_loader(self, game_id: str) -> Dict[str, Any]:
+        """检测游戏适用的 Mod 加载器（候选 / 已安装 / 推荐 / 原生 Mod 目录）。"""
+        record, target, game_root = self._require_installed_game_record(game_id)
+        title = str(getattr(record, "game_title", "") or "")
+        appid, appid_source = self._mod_game_appid_with_source(record, target)
+        module = self._mod_loader_module()
+        data = await self._call_mod_core(
+            module,
+            "检测 Mod 加载器",
+            "detect_loader",
+            game_root,
+            game_title=title,
+            appid=appid,
+            label="Mod 加载器",
+        )
+        result = self._mod_result(data)
+        result["game_id"] = target
+        result["game_root"] = game_root
+        result["game_title"] = title
+        result["appid"] = appid
+        result["appid_source"] = appid_source
+        result["source"] = appid_source
+        recommended = str(result.get("recommended") or "").strip()
+        if recommended:
+            display = recommended
+            for candidate in result.get("candidates") or []:
+                if isinstance(candidate, Mapping) and candidate.get("kind") == recommended:
+                    display = str(candidate.get("name") or recommended)
+                    break
+            result["message"] = f"推荐使用 {display}"
+        else:
+            result["message"] = "未检测到可用的 Mod 加载器"
+        return result
+
+    async def install_game_mod_loader(
+        self,
+        game_id: str,
+        loader_kind: str = "",
+        source_path: str = "",
+    ) -> Dict[str, Any]:
+        """安装 Mod 加载器（来源支持已解压目录或 zip/tar/7z/rar 压缩包）。
+
+        loader_kind 兼容常见别名（如 bepinex → beplinex）；核心模块负责安装前
+        预检、被覆盖文件备份与失败回滚。
+        """
+        _record, target, game_root = self._require_installed_game_record(game_id)
+        kind_text = str(loader_kind or "").strip()
+        if not kind_text:
+            raise ValueError("loader_kind 不能为空，例如 bepinex / melonloader / smapi")
+        raw = str(source_path or "").strip()
+        if not raw:
+            raise ValueError("请选择加载器文件夹或压缩包")
+        source_dir, temp_dir = await asyncio.to_thread(
+            self._prepare_loader_source, raw
+        )
+        try:
+            module = self._mod_loader_module()
+
+            async def _install_from(base_dir: str) -> Any:
+                return await self._call_mod_core(
+                    module,
+                    "安装 Mod 加载器",
+                    "install_loader",
+                    game_root,
+                    kind_text,
+                    base_dir,
+                    label="Mod 加载器",
+                )
+
+            try:
+                data = await _install_from(source_dir)
+            except ValueError as first_error:
+                # 压缩包只有一个顶层目录时，extract_archive 的 source_root 会指向
+                # 该目录（如 BepInEx/）；core 需要的是包含它的解压根目录，重试一次。
+                extract_root = os.path.join(temp_dir, "source") if temp_dir else ""
+                retryable = bool(
+                    extract_root
+                    and os.path.isdir(extract_root)
+                    and os.path.realpath(source_dir) != os.path.realpath(extract_root)
+                )
+                if not retryable:
+                    raise
+                try:
+                    data = await _install_from(extract_root)
+                except ValueError:
+                    raise first_error
+        finally:
+            if temp_dir:
+                await asyncio.to_thread(shutil.rmtree, temp_dir, ignore_errors=True)
+        result = self._mod_result(data)
+        result["game_id"] = target
+        result["game_root"] = game_root
+        return result
+
+    async def get_game_mod_dependencies(self, game_id: str) -> Dict[str, Any]:
+        """读取已安装 Mod 元数据并校验依赖（缺失 / 版本不满足 / 循环依赖）。"""
+        _record, target, game_root = self._require_installed_game_record(game_id)
+        result = await self._analyze_game_mod_dependencies(target, game_root)
+        result["game_id"] = target
+        result["game_root"] = game_root
+        if result["ok"]:
+            result["message"] = "依赖校验通过"
+        elif result["missing"]:
+            result["message"] = f"缺少 {len(result['missing'])} 个依赖"
+        elif result["cycles"]:
+            result["message"] = f"检测到 {len(result['cycles'])} 个循环依赖"
+        else:
+            result["message"] = "存在依赖版本不满足"
+        return result
+
+    async def check_game_mod_game_updates(self, game_id: str) -> Dict[str, Any]:
+        """对比当前游戏版本与安装 Mod 时记录的基准，判断游戏是否更新。"""
+        record, target, game_root = self._require_installed_game_record(game_id)
+        appid, appid_source = self._mod_game_appid_with_source(record, target)
+        module = self._mod_game_state_module()
+
+        def _read_current() -> Dict[str, Any]:
+            """在库里查找 appmanifest 读取当前版本（不依赖游戏安装路径推断库）。"""
+            try:
+                libraries = module.find_steam_libraries()
+            except Exception:
+                libraries = []
+            state = module.read_game_state(game_root, appid, libraries=libraries)
+            return dict(state) if isinstance(state, Mapping) else {}
+
+        try:
+            current = await asyncio.to_thread(_read_current)
+            comparison = await asyncio.to_thread(
+                module.check_updated,
+                self._game_mod_state_root(),
+                target,
+                current,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            raise ValueError(f"检测游戏更新失败：{exc}") from exc
+        data = dict(comparison) if isinstance(comparison, Mapping) else {}
+        updated = bool(data.get("updated"))
+        changed = [str(field) for field in (data.get("changed_fields") or [])]
+        result: Dict[str, Any] = {
+            "updated": updated,
+            "previous": data.get("previous"),
+            "current": data.get("current"),
+            "changed_fields": changed,
+            "game_id": target,
+            "game_root": game_root,
+            "appid": appid,
+            "appid_source": appid_source,
+            # 兼容 UI 对 appid 来源字段的两种命名（appid/source）。
+            "source": appid_source,
+        }
+        previous = data.get("previous")
+        current_snapshot = data.get("current")
+        previous_key = (
+            str(previous.get("version_key") or "")
+            if isinstance(previous, Mapping)
+            else ""
+        )
+        current_key = (
+            str(current_snapshot.get("version_key") or "")
+            if isinstance(current_snapshot, Mapping)
+            else ""
+        )
+        if previous is None:
+            result["message"] = "尚未记录游戏版本，首次检测不会判定为更新"
+        elif not previous_key or not current_key:
+            if not appid:
+                result["message"] = (
+                    "无法确认该游戏的真实 Steam AppID（缺少 appmanifest），"
+                    "当前游戏版本信息未知，不会判定为更新"
+                )
+            else:
+                result["message"] = (
+                    "当前游戏版本信息未知（缺少 Steam appmanifest），无法判断是否更新"
+                )
+        elif updated:
+            result["message"] = (
+                "检测到游戏已更新（"
+                + "、".join(changed or ["version_key"])
+                + " 变化），请确认 Mod 是否需要更新"
+            )
+        else:
+            result["message"] = "游戏版本未变化"
+        return result
+
+    async def open_game_mod_folder(self, game_id: str) -> Dict[str, Any]:
+        """用系统文件管理器打开该游戏的 Mod 管理目录（不存在时先创建）。"""
+        target = self._mod_path_component(game_id, "game_id")
+        game_dir = await asyncio.to_thread(self._mod_game_dir, target, create=True)
+        folder = os.path.join(game_dir, "mods")
+        if os.path.islink(folder):
+            raise ValueError("Mod 目录不能是符号链接")
+        if os.path.lexists(folder) and not os.path.isdir(folder):
+            raise ValueError("Mod 目录被文件占用，无法打开")
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        await asyncio.to_thread(_launch_external, folder)
+        return {
+            "game_id": target,
+            "path": folder,
+            "opened": True,
+            "message": "已打开 Mod 目录",
+        }
 
     async def set_game_mod_enabled(
         self, game_id: str, mod_id: str, enabled: bool = True
@@ -14559,7 +15617,14 @@ class TianyiService(UpdateFlowMixin):
         data = await self._mod_manager_call(
             "卸载 Mod", "uninstall_mod", self._mods_root(), target, game_root, normalized_id
         )
-        return self._mod_result(data)
+        result = self._mod_result(data)
+        # 卸载成功后清理对应的 metadata sidecar，避免残留元数据把已卸载 Mod
+        # 继续算进依赖图；删除失败不影响卸载结果。
+        removed = await asyncio.to_thread(
+            self._remove_game_mod_metadata, target, normalized_id
+        )
+        result["metadata_removed"] = bool(removed)
+        return result
 
     async def restore_vanilla_game_mods(self, game_id: str) -> Dict[str, Any]:
         """停用全部 Mod 并把游戏文件恢复为原版。"""
