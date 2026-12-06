@@ -1630,6 +1630,31 @@ class Plugin:
         except Exception as exc:
             return self._feature_error(exc)
 
+    async def install_tianyi_game_mod_from_url(
+        self,
+        payload=None,
+        game_id: str = "",
+        url: str = "",
+        priority: int = 100,
+    ) -> dict:
+        """从 URL（https .zip 直链 / Thunderstore 页面或下载链接）下载并安装 Mod。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                url = str(payload.get("url", url) or "")
+                priority = payload.get("priority", priority)
+            elif isinstance(payload, str) and not url:
+                # 兼容 payload 直接传 URL（game_id 仍需另行提供）。
+                url = payload
+            data = await self._get_tianyi_service().install_game_mod_from_url(
+                game_id=game_id,
+                url=url,
+                priority=priority,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
     async def set_tianyi_game_mod_enabled(
         self,
         payload=None,

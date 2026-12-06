@@ -9,6 +9,7 @@ import base64
 import csv
 import hashlib
 import importlib
+import ipaddress
 import io
 import json
 import os
@@ -28,7 +29,7 @@ import zipfile
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
-from urllib.parse import parse_qs, quote, urljoin, urlparse
+from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
 
 import aiohttp
 import decky
@@ -239,6 +240,32 @@ MOD_ARCHIVE_TOOL_TIMEOUT_SECONDS = 300
 MOD_METADATA_AUTOFILL_CONFIDENCE = 0.4
 # 安装 Mod 时附带的固定安全提示（Mod 可覆盖游戏文件或携带可执行代码）。
 MOD_EXECUTABLE_WARNING = "Mod 可能包含可执行代码或覆盖游戏文件，请只安装来源可信的 Mod。"
+# 从 URL 安装 Mod：下载阶段的安全限制。
+MOD_URL_MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2GB 下载上限（实时累计）
+MOD_URL_DOWNLOAD_TIMEOUT_SECONDS = 300  # aiohttp 单次请求总超时
+MOD_URL_DOWNLOAD_SOCK_TIMEOUT_SECONDS = 60  # 连接/读取单次 socket 超时
+MOD_URL_DOWNLOAD_MAX_REDIRECTS = 3  # 最多跟随 3 次重定向
+MOD_URL_DOWNLOAD_CHUNK_BYTES = 1024 * 1024  # 流式写盘分块大小
+MOD_URL_MAX_CONCURRENT_DOWNLOADS = 2  # 单实例并发下载上限
+MOD_URL_DOWNLOAD_USER_AGENT = "freedeckCY-mod-installer/1.0"
+# 只有这些 content-type 才视为压缩包；其它类型只告警不拒绝（以实际内容为准）。
+MOD_URL_ARCHIVE_CONTENT_TYPES = frozenset(
+    {
+        "application/zip",
+        "application/x-zip-compressed",
+        "application/x-zip",
+        "application/octet-stream",
+        "binary/octet-stream",
+        "application/x-download",
+    }
+)
+# 测试专用开关：默认恒为 False（生产只允许 https）。单元测试用 monkeypatch 打开后
+# 才能用 http://127.0.0.1 的本地 aiohttp test server 覆盖真实下载链路。
+MOD_URL_DOWNLOAD_ALLOW_HTTP = False
+# Thunderstore 页面地址缺少 download_url 时的兜底下载地址模板（防御性兜底）。
+MOD_THUNDERSTORE_DOWNLOAD_TEMPLATE = (
+    "https://thunderstore.io/package/download/{namespace}/{name}/{version}/"
+)
 CLOUD_SAVE_TASK_STAGES = {
     "idle",
     "scanning",
@@ -14326,6 +14353,11 @@ class TianyiService(UpdateFlowMixin):
         return cls._lazy_mod_module("mod_metadata", "Mod 元数据")
 
     @classmethod
+    def _mod_source_module(cls) -> Any:
+        """Mod 来源核心模块（mod_source：URL 解析 / Thunderstore 页面推导）。"""
+        return cls._lazy_mod_module("mod_source", "Mod 来源")
+
+    @classmethod
     def _mod_loader_module(cls) -> Any:
         """Mod 加载器核心模块（mod_loader：检测 / 安装加载器）。"""
         return cls._lazy_mod_module("mod_loader", "Mod 加载器")
@@ -14844,6 +14876,80 @@ class TianyiService(UpdateFlowMixin):
                 if text and text not in cleaned_warnings:
                     cleaned_warnings.append(text)
             clean["warnings"] = cleaned_warnings
+        # URL 安装来源信息（sidecar 里的 source 是 dict；本地安装是路径字符串，
+        # 清洗后为空 dict，list 行为与旧版本完全一致）。
+        source = cls._sanitize_mod_source(metadata.get("source"))
+        if source:
+            clean["source"] = source
+        return clean
+
+    @classmethod
+    def _sanitize_mod_source(cls, value: Any) -> Dict[str, Any]:
+        """清洗 URL 安装来源（metadata sidecar 的 ``source`` 字段）。
+
+        只保留 JSON-safe 固定字段（kind/url/page_url/namespace/name/version/
+        community/sha256/downloaded_at）并限制长度；本地安装的 source 是路径
+        字符串，不是 Mapping，直接返回空 dict（保持既有 list 行为不变）。
+        """
+        if not isinstance(value, Mapping):
+            return {}
+        clean: Dict[str, Any] = {
+            "kind": "direct",
+            "url": "",
+            "page_url": "",
+            "namespace": "",
+            "name": "",
+            "version": "",
+            "community": "",
+            "sha256": "",
+        }
+        for key, limit in (
+            ("kind", 40),
+            ("url", 4096),
+            ("page_url", 4096),
+            ("namespace", 200),
+            ("name", 200),
+            ("version", 64),
+            ("community", 200),
+            ("sha256", 64),
+        ):
+            text = cls._mod_metadata_scalar(value.get(key), limit)
+            if text and key in {"url", "page_url"}:
+                # 来源地址只保留 http(s)，避免把 file:/javascript: 之类写进 sidecar。
+                if (urlparse(text).scheme or "").lower() not in {"http", "https"}:
+                    text = ""
+            clean[key] = text
+        sha = str(clean.get("sha256") or "").strip().lower()
+        if sha:
+            if len(sha) == 64 and all(char in "0123456789abcdef" for char in sha):
+                clean["sha256"] = sha
+            else:
+                clean["sha256"] = ""
+        downloaded_at = value.get("downloaded_at")
+        if isinstance(downloaded_at, bool):
+            downloaded_at = None
+        if isinstance(downloaded_at, (int, float)):
+            clean["downloaded_at"] = int(downloaded_at)
+        elif isinstance(downloaded_at, str) and downloaded_at.strip().isdigit():
+            clean["downloaded_at"] = int(downloaded_at.strip())
+        # 没有 url/page_url/namespace/... 任何有效信息的 source（如空 dict）直接丢弃，
+        # 避免旧数据在 list 里出现空 source。
+        if not any(
+            clean[key]
+            for key in (
+                "url",
+                "page_url",
+                "namespace",
+                "name",
+                "version",
+                "community",
+                "sha256",
+            )
+        ) and "downloaded_at" not in clean:
+            return {}
+        # kind 只允许 thunderstore / direct；缺省/未知值归一为 direct。
+        kind = str(clean.get("kind") or "").strip().lower()
+        clean["kind"] = kind if kind in {"thunderstore", "direct"} else "direct"
         return clean
 
     @classmethod
@@ -15051,6 +15157,389 @@ class TianyiService(UpdateFlowMixin):
             result["source"] = display_source[:4096]
         return result
 
+    # ------------------------------------------------------------------
+    # 从 URL 安装 Mod：解析 / 下载（仅 https、限流限大小、sha256）
+    # ------------------------------------------------------------------
+
+    def _parse_mod_source_url(
+        self, url: Any, *, allow_direct: bool = True, allow_hosts: Any = None
+    ) -> Dict[str, Any]:
+        """调用 mod_source 解析 Mod 来源地址，非法地址转成可读 ValueError。
+
+        mod_source 对 URL 问题不抛异常（返回 ``ok=False``），这里统一转成
+        ValueError，让 callable 层返回可读中文错误；成功时返回归一化字段 dict。
+        """
+        module = self._mod_source_module()
+        parse = getattr(module, "parse_source_url", None)
+        if not callable(parse):
+            raise ValueError("Mod 来源解析接口不可用")
+        text = str(url or "").strip()
+        if not text:
+            raise ValueError("请提供 Mod 的下载地址")
+        try:
+            parsed = parse(text, allow_direct=allow_direct, allow_hosts=allow_hosts)
+        except TypeError:
+            # allow_hosts 配置类型错误属于调用方配置问题，原样抛出便于排查。
+            raise
+        except ValueError as exc:
+            raise ValueError(str(exc) or "Mod 来源地址无效") from exc
+        except Exception as exc:
+            raise ValueError(f"Mod 来源地址解析失败：{exc}") from exc
+        result = dict(parsed) if isinstance(parsed, Mapping) else {}
+        if not result.get("ok"):
+            raise ValueError(str(result.get("error") or "Mod 来源地址无效"))
+        kind = str(result.get("kind") or "").strip().lower()
+        if kind not in {"thunderstore", "direct"}:
+            raise ValueError("不支持的 Mod 来源类型")
+        return result
+
+    def _resolve_mod_download_url(self, parsed: Mapping[str, Any]) -> str:
+        """从解析结果取下载直链；Thunderstore 缺 download_url 时按规范构造。"""
+        download_url = str(parsed.get("download_url") or "").strip()
+        if download_url:
+            return download_url
+        kind = str(parsed.get("kind") or "").strip().lower()
+        if kind == "thunderstore":
+            namespace = str(parsed.get("namespace") or "").strip()
+            name = str(parsed.get("name") or "").strip()
+            version = str(parsed.get("version") or "").strip()
+            if namespace and name and version:
+                return MOD_THUNDERSTORE_DOWNLOAD_TEMPLATE.format(
+                    namespace=quote(namespace, safe=""),
+                    name=quote(name, safe=""),
+                    version=quote(version, safe=""),
+                )
+            raise ValueError(
+                "Thunderstore 页面地址缺少版本信息，无法确定下载地址，"
+                "请改用带版本号的下载链接"
+            )
+        raise ValueError("该 Mod 来源没有可用的下载地址，请提供 https .zip 直链")
+
+    @staticmethod
+    def _mod_source_sidecar(
+        parsed: Mapping[str, Any], *, sha256: str, downloaded_at: int
+    ) -> Dict[str, Any]:
+        """构造写入 metadata sidecar 的 source 摘要（固定字段、JSON-safe）。"""
+
+        def _text(key: str, limit: int = 4096) -> str:
+            return str(parsed.get(key) or "").strip()[:limit]
+
+        kind = _text("kind", 40).lower()
+        return {
+            "kind": kind if kind in {"thunderstore", "direct"} else "direct",
+            "url": _text("normalized"),
+            "page_url": _text("page_url"),
+            "namespace": _text("namespace", 200),
+            "name": _text("name", 200),
+            "version": _text("version", 64),
+            "community": _text("community", 200),
+            "sha256": str(sha256 or "").strip().lower(),
+            "downloaded_at": int(downloaded_at),
+        }
+
+    @staticmethod
+    def _mod_url_host_is_local(host: str) -> bool:
+        """判断主机名是否本机 / 私有地址（下载 URL 的纵深防御）。"""
+        text = str(host or "").strip().lower().strip("[]").rstrip(".")
+        if not text:
+            return True
+        if text == "localhost" or text.endswith(".localhost"):
+            return True
+        if text.endswith((".local", ".internal", ".home.arpa")):
+            return True
+        try:
+            address = ipaddress.ip_address(text)
+        except ValueError:
+            return False
+        return bool(
+            address.is_private
+            or address.is_loopback
+            or address.is_link_local
+            or address.is_reserved
+            or address.is_multicast
+            or address.is_unspecified
+        )
+
+    @classmethod
+    def _validate_mod_download_url(
+        cls, url: Any, *, label: str = "下载地址", allow_http: bool = False
+    ) -> str:
+        """校验（并把 fragment 去掉）真正的下载地址：仅 https、无 userinfo、443。"""
+        text = str(url or "").strip()
+        if not text:
+            raise ValueError(f"{label}为空")
+        if len(text) > 4096:
+            raise ValueError(f"{label}过长（最多 4096 字符）")
+        if re.search(r"[\x00-\x1f\x7f\s]", text):
+            raise ValueError(f"{label}包含控制字符或空白")
+        try:
+            parsed = urlparse(text)
+        except ValueError as exc:
+            raise ValueError(f"{label}格式无效") from exc
+        scheme = (parsed.scheme or "").lower()
+        if scheme != "https" and not (allow_http and scheme == "http"):
+            raise ValueError(f"{label}必须使用 https（当前：{scheme or '空'}）")
+        if parsed.username or parsed.password:
+            raise ValueError(f"{label}不能包含用户名/密码")
+        host = (parsed.hostname or "").strip().lower()
+        if not host:
+            raise ValueError(f"{label}缺少主机名")
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise ValueError(f"{label}端口非法") from exc
+        if port not in (None, 443):
+            if not (allow_http and scheme == "http"):
+                raise ValueError(f"{label}端口必须是 443（当前：{port}）")
+        if not allow_http and cls._mod_url_host_is_local(host):
+            raise ValueError(f"{label}指向本机/私有地址，已拒绝")
+        try:
+            return parsed._replace(fragment="").geturl()
+        except ValueError as exc:  # pragma: no cover - urlparse 已校验
+            raise ValueError(f"{label}格式无效") from exc
+
+    def _mod_url_download_guard(self) -> asyncio.Semaphore:
+        """按事件循环懒创建下载并发信号量（避免跨 loop 复用 asyncio 原语）。"""
+        loop = asyncio.get_running_loop()
+        stored = getattr(self, "_mod_url_download_guard_state", None)
+        if isinstance(stored, tuple) and len(stored) == 2 and stored[0] is loop:
+            return stored[1]
+        semaphore = asyncio.Semaphore(MOD_URL_MAX_CONCURRENT_DOWNLOADS)
+        self._mod_url_download_guard_state = (loop, semaphore)
+        return semaphore
+
+    @staticmethod
+    def _mod_url_header(headers: Any, name: str) -> str:
+        """大小写不敏感地读取响应头（兼容 aiohttp CIMultiDict 与普通 dict）。"""
+        value = None
+        getter = getattr(headers, "get", None)
+        if callable(getter):
+            try:
+                value = getter(name)
+            except Exception:
+                value = None
+            if value is None:
+                target = str(name).lower()
+                items = getattr(headers, "items", None)
+                if callable(items):
+                    try:
+                        for key, item in items():
+                            if str(key).lower() == target:
+                                value = item
+                                break
+                    except Exception:
+                        value = None
+        if value is None:
+            return ""
+        return str(value).strip()
+
+    @staticmethod
+    def _mod_size_label(num: Any) -> str:
+        """把字节数格式化成可读文本（错误提示用）。"""
+        try:
+            value = float(num)
+        except (TypeError, ValueError):
+            return "上限"
+        for unit, scale in (("GB", 1024.0**3), ("MB", 1024.0**2), ("KB", 1024.0)):
+            if value >= scale:
+                return f"{value / scale:.1f} {unit}"
+        return f"{int(value)} B"
+
+    @staticmethod
+    def _mod_url_download_filename(
+        headers: Any, final_url: str, filename_hint: str = ""
+    ) -> str:
+        """确定下载文件名：mod_source 提示 > Content-Disposition > URL 末段。"""
+        candidates: List[str] = []
+        hint = str(filename_hint or "").strip()
+        if hint:
+            candidates.append(hint)
+        disposition = TianyiService._mod_url_header(headers, "Content-Disposition")
+        if disposition:
+            match = re.search(
+                r'filename\*?\s*=\s*(?:UTF-8\'\')?"?([^";]+)"?',
+                disposition,
+                re.IGNORECASE,
+            )
+            if match:
+                candidates.append(unquote(match.group(1).strip()))
+        try:
+            path = urlparse(str(final_url or "")).path
+            candidates.append(unquote(os.path.basename(path or "")))
+        except ValueError:
+            pass
+        for raw in candidates:
+            name = str(raw or "").strip().replace("\\", "/").rsplit("/", 1)[-1]
+            name = re.sub(r"[\x00-\x1f\x7f]", "", name)
+            name = re.sub(r'[<>:"|?*]', "_", name).strip(" .")
+            if name:
+                return name[:200]
+        return "mod.zip"
+
+    @staticmethod
+    def _mod_url_archive_suffix(filename: str) -> str:
+        """从文件名取安全的压缩包后缀（下载临时文件用；实际格式按内容识别）。"""
+        lowered = str(filename or "").strip().lower()
+        for suffix in (".tar.gz", ".tgz", ".tar", ".zip", ".7z", ".rar"):
+            if lowered.endswith(suffix):
+                return suffix
+        return ".zip"
+
+    async def _stream_mod_download(
+        self,
+        response: Any,
+        temp_dir: str,
+        final_url: str,
+        filename_hint: str = "",
+    ) -> Dict[str, Any]:
+        """把响应体流式写进临时文件：实时限大小、算 sha256、记录元信息。"""
+        headers = getattr(response, "headers", None) or {}
+        filename = self._mod_url_download_filename(headers, final_url, filename_hint)
+        suffix = self._mod_url_archive_suffix(filename)
+        declared = self._mod_url_header(headers, "Content-Length")
+        if declared.isdigit() and int(declared) > MOD_URL_MAX_DOWNLOAD_BYTES:
+            raise ValueError(
+                "Mod 下载内容超过大小上限"
+                f"（{self._mod_size_label(MOD_URL_MAX_DOWNLOAD_BYTES)}）"
+            )
+        fd, path = tempfile.mkstemp(prefix="download_", suffix=suffix, dir=temp_dir)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+        total = 0
+        digest = hashlib.sha256()
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                content = getattr(response, "content", None)
+                if content is None or not hasattr(content, "iter_chunked"):
+                    raise ValueError("下载响应缺少内容，已中止")
+                async for chunk in content.iter_chunked(MOD_URL_DOWNLOAD_CHUNK_BYTES):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > MOD_URL_MAX_DOWNLOAD_BYTES:
+                        raise ValueError(
+                            "Mod 下载内容超过大小上限"
+                            f"（{self._mod_size_label(MOD_URL_MAX_DOWNLOAD_BYTES)}）"
+                        )
+                    digest.update(chunk)
+                    handle.write(chunk)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except BaseException:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            raise
+        if total <= 0:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            raise ValueError("下载内容为空（0 字节），不是有效的 Mod 压缩包")
+        content_type = self._mod_url_header(headers, "Content-Type")
+        content_type = content_type.split(";", 1)[0].strip().lower()
+        warning = ""
+        if content_type and content_type not in MOD_URL_ARCHIVE_CONTENT_TYPES:
+            # 以内容为准：类型不符只提示，解压前会由 mod_archive 做真实格式检查。
+            warning = f"下载内容类型为 {content_type}，已按压缩包内容继续处理"
+        return {
+            "path": path,
+            "size_bytes": total,
+            "sha256": digest.hexdigest(),
+            "filename": filename,
+            "content_type": content_type,
+            "content_type_warning": warning,
+            "final_url": final_url,
+            "temp_dir": temp_dir,
+        }
+
+    async def _download_mod_archive(
+        self, url: Any, *, filename_hint: str = ""
+    ) -> Dict[str, Any]:
+        """下载 Mod 压缩包到 0700 临时目录，返回 ``{path,size_bytes,sha256,...}``。
+
+        仅允许 https（测试可通过 ``MOD_URL_DOWNLOAD_ALLOW_HTTP`` 打开本地 http）；
+        手动跟随重定向且最多 3 次、每一跳都重新校验 https/host；流式写盘实时
+        限制 ``MOD_URL_MAX_DOWNLOAD_BYTES``；任何失败都会清理临时目录里的半成品。
+        """
+        allow_http = bool(MOD_URL_DOWNLOAD_ALLOW_HTTP)
+        current = self._validate_mod_download_url(url, allow_http=allow_http)
+        timeout = aiohttp.ClientTimeout(
+            total=MOD_URL_DOWNLOAD_TIMEOUT_SECONDS,
+            sock_connect=MOD_URL_DOWNLOAD_SOCK_TIMEOUT_SECONDS,
+            sock_read=MOD_URL_DOWNLOAD_SOCK_TIMEOUT_SECONDS,
+        )
+        temp_dir = tempfile.mkdtemp(prefix="freedeckcy_mod_url_")
+        try:
+            os.chmod(temp_dir, 0o700)
+        except OSError:
+            pass
+        try:
+            async with self._mod_url_download_guard():
+                try:
+                    async with aiohttp.ClientSession(timeout=timeout) as session:
+                        redirects = 0
+                        while True:
+                            async with session.get(
+                                current,
+                                allow_redirects=False,
+                                headers={
+                                    "User-Agent": MOD_URL_DOWNLOAD_USER_AGENT,
+                                    "Accept": "application/zip, application/octet-stream, */*",
+                                },
+                            ) as response:
+                                status = int(getattr(response, "status", 0) or 0)
+                                headers = getattr(response, "headers", None) or {}
+                                if status in {301, 302, 303, 307, 308}:
+                                    location = self._mod_url_header(headers, "Location")
+                                    if not location:
+                                        raise ValueError("下载重定向缺少目标地址")
+                                    candidate = urljoin(current, location)
+                                    current = self._validate_mod_download_url(
+                                        candidate,
+                                        label="重定向下载地址",
+                                        allow_http=allow_http,
+                                    )
+                                    redirects += 1
+                                    if redirects > MOD_URL_DOWNLOAD_MAX_REDIRECTS:
+                                        raise ValueError(
+                                            "下载重定向次数超过上限"
+                                            f"（{MOD_URL_DOWNLOAD_MAX_REDIRECTS} 次）"
+                                        )
+                                    continue
+                                if status < 200 or status >= 300:
+                                    reason = str(
+                                        getattr(response, "reason", "") or ""
+                                    ).strip()
+                                    detail = f"HTTP {status}"
+                                    if reason:
+                                        detail += f" {reason}"
+                                    raise ValueError(f"下载 Mod 失败：{detail}")
+                                return await self._stream_mod_download(
+                                    response, temp_dir, current, filename_hint
+                                )
+                except aiohttp.ServerTimeoutError as exc:
+                    raise ValueError(
+                        "下载 Mod 超时"
+                        f"（总超时 {MOD_URL_DOWNLOAD_TIMEOUT_SECONDS} 秒）"
+                    ) from exc
+                except asyncio.TimeoutError as exc:
+                    raise ValueError(
+                        "下载 Mod 超时"
+                        f"（总超时 {MOD_URL_DOWNLOAD_TIMEOUT_SECONDS} 秒）"
+                    ) from exc
+                except aiohttp.ClientError as exc:
+                    raise ValueError(f"下载 Mod 失败：{exc}") from exc
+                except OSError as exc:
+                    # 磁盘写入失败等本地 IO 问题同样转成可读错误，避免裸 OSError。
+                    raise ValueError(f"下载 Mod 失败：保存临时文件失败（{exc}）") from exc
+        except BaseException:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            raise
+
     @staticmethod
     def _mod_metadata_autofill(
         metadata: Mapping[str, Any],
@@ -15220,78 +15709,55 @@ class TianyiService(UpdateFlowMixin):
             self._merge_game_mod_metadata(items, metadata_map)
         return result
 
-    async def install_game_mod(
+    async def _install_game_mod_from_source_dir(
         self,
-        game_id: str,
-        source_path: str,
+        target: str,
+        game_root: str,
+        source_dir: str,
+        *,
+        priority_value: int = 100,
         name: str = "",
         version: str = "",
-        priority: int = 100,
+        display_source: str = "",
+        source_metadata: Optional[Mapping[str, Any]] = None,
+        name_hint: str = "",
+        allow_low_confidence: bool = False,
+        appid: str = "",
+        appid_source: str = "unknown",
+        game_state: Optional[Mapping[str, Any]] = None,
+        extra_warnings: Optional[Sequence[str]] = None,
     ) -> Dict[str, Any]:
-        """从文件夹或压缩包（zip/tar/7z/rar）安装 Mod（默认 priority=100、立即启用）。
+        """在已解压的 Mod 源目录上完成安装（本地压缩包 / URL 下载共用）。
 
-        流程：mod_archive 检查并解压到临时目录 → mod_metadata 读取元数据
-        （name/version 为空时用高置信度元数据填充；压缩包来源再用包名 stem 兜底，
-        避免临时目录名 "source" 变成 Mod 名）→ mod_manager 安装 →
-        元数据 0600 原子写入 ``<mods_root>/<game_id>/metadata/<mod_id>.json`` →
-        mod_metadata 校验依赖（缺失/循环只告警，不阻断安装）→ 记录游戏版本基准。
-
-        返回在 mod_manager 结果上增加 ``metadata`` / ``metadata_file`` /
-        ``dependencies`` / ``warnings`` / ``appid`` / ``appid_source``（真实
-        Steam AppID 来源：catalog / record / game_id / unknown）；临时目录在
-        finally 中清理。
+        流程：mod_metadata 读取元数据（name/version 为空时按置信度填充）→
+        mod_manager.install_from_directory 安装 → metadata sidecar（0600 原子；
+        URL 安装额外写入 ``source`` 摘要）→ mod_metadata 校验依赖（缺失/循环
+        只告警，不阻断安装）→ 记录游戏版本基准。调用方负责准备/清理临时源目录。
         """
-        record, target, game_root = self._require_installed_game_record(game_id)
-        priority_value = self._mod_priority(priority)
-        appid, appid_source = self._mod_game_appid_with_source(record, target)
-        # 安装时记录当前游戏版本作为后续更新检测的基准（每次安装都刷新基准）。
-        game_state = await asyncio.to_thread(
-            self._read_game_mod_game_state,
+        metadata = await asyncio.to_thread(
+            self._read_mod_source_metadata, source_dir, display_source
+        )
+        fill_name, fill_version = self._mod_metadata_autofill(
+            metadata,
+            name,
+            version,
+            allow_low_confidence=allow_low_confidence,
+        )
+        # 压缩包 / URL 来源的最低优先级名称兜底：不能用临时解压目录名（如 "source"）。
+        if not fill_name and name_hint:
+            fill_name = name_hint
+        data = await self._mod_manager_call(
+            "安装 Mod",
+            "install_from_directory",
+            self._mods_root(),
+            target,
             game_root,
-            appid,
-            self._mod_steam_libraries(),
+            source_dir,
+            name=fill_name,
+            version=fill_version,
+            priority=priority_value,
+            enabled=True,
         )
-        raw_source = str(source_path or "").strip()
-        # 解压前先记录压缩包 stem，作为 metadata 置信度低 / 名称为空时的最低
-        # 优先级名称候选（避免临时解压目录名 "source" 变成 Mod 名）。
-        archive_name_hint = self._mod_source_name_hint(raw_source)
-        source_dir, temp_dir = await asyncio.to_thread(
-            self._prepare_mod_source, source_path
-        )
-        # 只有解压根就是临时目录（压缩包内没有唯一顶层目录）时才用压缩包 stem
-        # 兜底；若压缩包自带唯一顶层目录，目录名本身更有含义（保持原行为）。
-        if not temp_dir or os.path.realpath(source_dir) != os.path.realpath(
-            os.path.join(temp_dir, "source")
-        ):
-            archive_name_hint = ""
-        try:
-            metadata = await asyncio.to_thread(
-                self._read_mod_source_metadata, source_dir, raw_source
-            )
-            fill_name, fill_version = self._mod_metadata_autofill(
-                metadata,
-                name,
-                version,
-                allow_low_confidence=not temp_dir,
-            )
-            # 压缩包来源的最低优先级名称兜底：不能用临时解压目录名（如 "source"）。
-            if not fill_name and archive_name_hint:
-                fill_name = archive_name_hint
-            data = await self._mod_manager_call(
-                "安装 Mod",
-                "install_from_directory",
-                self._mods_root(),
-                target,
-                game_root,
-                source_dir,
-                name=fill_name,
-                version=fill_version,
-                priority=priority_value,
-                enabled=True,
-            )
-        finally:
-            if temp_dir:
-                await asyncio.to_thread(shutil.rmtree, temp_dir, ignore_errors=True)
         result = self._mod_result(data)
         result["game_root"] = game_root
         result["appid"] = appid
@@ -15303,20 +15769,28 @@ class TianyiService(UpdateFlowMixin):
         mod = result.get("mod") if isinstance(result.get("mod"), Mapping) else {}
         mod_id = str(mod.get("id") or "").strip() if isinstance(mod, Mapping) else ""
         warnings: List[str] = []
+        # 来源解析告警（如 Thunderstore 页面未带版本）排在依赖告警之前。
+        for item in extra_warnings or []:
+            text = self._mod_metadata_scalar(item, 300)
+            if text and text not in warnings:
+                warnings.append(text)
 
         # 元数据落盘：只写 <mods_root>/<game_id>/metadata/，绝不写游戏目录。
+        # URL 安装把来源摘要（source dict）一并写进 sidecar，list_game_mods 合并。
         saved_metadata: Dict[str, Any] = (
             dict(metadata) if isinstance(metadata, Mapping) else {}
         )
+        if source_metadata:
+            saved_metadata["source"] = dict(source_metadata)
         metadata_path = ""
-        if mod_id and metadata:
+        if mod_id and (metadata or source_metadata):
             try:
                 saved_metadata = await asyncio.to_thread(
                     self._write_game_mod_metadata,
                     target,
                     mod_id,
-                    metadata,
-                    source_path=raw_source,
+                    saved_metadata,
+                    source_path=display_source,
                 )
                 metadata_path = os.path.join(
                     self._game_mod_metadata_dir(target), mod_id + ".json"
@@ -15364,6 +15838,171 @@ class TianyiService(UpdateFlowMixin):
             except Exception as exc:
                 config.logger.warning("记录游戏版本失败 game=%s: %s", target, exc)
                 result["warnings"].append(f"游戏版本记录失败：{exc}")
+        return result
+
+    async def install_game_mod(
+        self,
+        game_id: str,
+        source_path: str,
+        name: str = "",
+        version: str = "",
+        priority: int = 100,
+    ) -> Dict[str, Any]:
+        """从文件夹或压缩包（zip/tar/7z/rar）安装 Mod（默认 priority=100、立即启用）。
+
+        流程：mod_archive 检查并解压到临时目录 → mod_metadata 读取元数据
+        （name/version 为空时用高置信度元数据填充；压缩包来源再用包名 stem 兜底，
+        避免临时目录名 "source" 变成 Mod 名）→ mod_manager 安装 →
+        元数据 0600 原子写入 ``<mods_root>/<game_id>/metadata/<mod_id>.json`` →
+        mod_metadata 校验依赖（缺失/循环只告警，不阻断安装）→ 记录游戏版本基准。
+
+        返回在 mod_manager 结果上增加 ``metadata`` / ``metadata_file`` /
+        ``dependencies`` / ``warnings`` / ``appid`` / ``appid_source``（真实
+        Steam AppID 来源：catalog / record / game_id / unknown）；临时目录在
+        finally 中清理。
+        """
+        record, target, game_root = self._require_installed_game_record(game_id)
+        priority_value = self._mod_priority(priority)
+        appid, appid_source = self._mod_game_appid_with_source(record, target)
+        # 安装时记录当前游戏版本作为后续更新检测的基准（每次安装都刷新基准）。
+        game_state = await asyncio.to_thread(
+            self._read_game_mod_game_state,
+            game_root,
+            appid,
+            self._mod_steam_libraries(),
+        )
+        raw_source = str(source_path or "").strip()
+        # 解压前先记录压缩包 stem，作为 metadata 置信度低 / 名称为空时的最低
+        # 优先级名称候选（避免临时解压目录名 "source" 变成 Mod 名）。
+        archive_name_hint = self._mod_source_name_hint(raw_source)
+        source_dir, temp_dir = await asyncio.to_thread(
+            self._prepare_mod_source, source_path
+        )
+        # 只有解压根就是临时目录（压缩包内没有唯一顶层目录）时才用压缩包 stem
+        # 兜底；若压缩包自带唯一顶层目录，目录名本身更有含义（保持原行为）。
+        if not temp_dir or os.path.realpath(source_dir) != os.path.realpath(
+            os.path.join(temp_dir, "source")
+        ):
+            archive_name_hint = ""
+        try:
+            return await self._install_game_mod_from_source_dir(
+                target,
+                game_root,
+                source_dir,
+                priority_value=priority_value,
+                name=name,
+                version=version,
+                display_source=raw_source,
+                name_hint=archive_name_hint,
+                allow_low_confidence=not temp_dir,
+                appid=appid,
+                appid_source=appid_source,
+                game_state=game_state,
+            )
+        finally:
+            if temp_dir:
+                await asyncio.to_thread(shutil.rmtree, temp_dir, ignore_errors=True)
+
+    async def install_game_mod_from_url(
+        self, game_id: str, url: str, *, priority: int = 100
+    ) -> Dict[str, Any]:
+        """从 URL（https .zip 直链 / Thunderstore 页面或下载链接）下载并安装 Mod。
+
+        安全约束：
+        - URL 由 mod_source 解析校验（仅 https、拒绝本机/私有地址、拒绝 userinfo）；
+        - 下载阶段对真实下载地址与每一跳重定向再次校验（仅 https、最多 3 跳）；
+        - aiohttp 超时 total 300s / sock 60s；流式写盘实时限制 ≤2GB；
+        - 下载临时目录 0700、压缩包临时文件 0600，成功/失败都会清理；
+        - 解压走 mod_archive 安全检查，绝不执行压缩包内任何内容。
+
+        成功后 metadata sidecar 记录 ``source`` 摘要（kind/url/page_url/namespace/
+        name/version/community/sha256/downloaded_at），list_game_mods 会合并返回；
+        返回在 install_game_mod 结果上增加 ``source`` / ``download``（size_bytes /
+        sha256 / filename）以及来源解析/内容类型告警。
+        """
+        record, target, game_root = self._require_installed_game_record(game_id)
+        priority_value = self._mod_priority(priority)
+        raw_url = str(url or "").strip()
+        if not raw_url:
+            raise ValueError("请提供 Mod 的下载地址（https 链接）")
+        parsed = await asyncio.to_thread(self._parse_mod_source_url, raw_url)
+        download_url = self._resolve_mod_download_url(parsed)
+        filename_hint = str(parsed.get("filename") or "").strip()
+        appid, appid_source = self._mod_game_appid_with_source(record, target)
+        # 安装时记录当前游戏版本作为后续更新检测的基准（每次安装都刷新基准）。
+        game_state = await asyncio.to_thread(
+            self._read_game_mod_game_state,
+            game_root,
+            appid,
+            self._mod_steam_libraries(),
+        )
+        download = await self._download_mod_archive(
+            download_url, filename_hint=filename_hint
+        )
+        download_temp = str(download.pop("temp_dir", "") or "")
+        source_info: Dict[str, Any] = {}
+        try:
+            archive_path = str(download.get("path") or "").strip()
+            if not archive_path:
+                raise ValueError("Mod 下载结果无效")
+            source_dir, extract_temp = await asyncio.to_thread(
+                self._extract_mod_archive_source, archive_path, label="Mod"
+            )
+            try:
+                source_info = self._mod_source_sidecar(
+                    parsed,
+                    sha256=str(download.get("sha256") or ""),
+                    downloaded_at=int(time.time()),
+                )
+                parsed_name = str(parsed.get("name") or "").strip()
+                parsed_version = str(parsed.get("version") or "").strip()
+                # "latest" 只是来源占位版本，不当作真实版本写进 Mod manifest。
+                if parsed_version.lower() == "latest":
+                    parsed_version = ""
+                extra_warnings: List[str] = [
+                    str(item or "") for item in (parsed.get("warnings") or [])
+                ]
+                if download.get("content_type_warning"):
+                    extra_warnings.append(str(download["content_type_warning"]))
+                result = await self._install_game_mod_from_source_dir(
+                    target,
+                    game_root,
+                    source_dir,
+                    priority_value=priority_value,
+                    name=parsed_name,
+                    version=parsed_version,
+                    display_source="",
+                    source_metadata=source_info,
+                    name_hint=self._mod_source_name_hint(filename_hint),
+                    allow_low_confidence=False,
+                    appid=appid,
+                    appid_source=appid_source,
+                    game_state=game_state,
+                    extra_warnings=extra_warnings,
+                )
+            finally:
+                await asyncio.to_thread(shutil.rmtree, extract_temp, ignore_errors=True)
+        finally:
+            if download_temp:
+                await asyncio.to_thread(
+                    shutil.rmtree, download_temp, ignore_errors=True
+                )
+        result["source"] = dict(source_info)
+        result["download"] = {
+            "size_bytes": int(download.get("size_bytes") or 0),
+            "sha256": str(download.get("sha256") or ""),
+            "filename": str(
+                download.get("filename") or filename_hint or "mod.zip"
+            ),
+        }
+        result["warning"] = MOD_EXECUTABLE_WARNING
+        host = str(parsed.get("host") or "").strip()
+        mod = result.get("mod") if isinstance(result.get("mod"), Mapping) else {}
+        mod_name = str(mod.get("name") or "").strip() if isinstance(mod, Mapping) else ""
+        label = f"已从 {host} 下载并安装 Mod" if host else "已从 URL 下载并安装 Mod"
+        if mod_name:
+            label += f"「{mod_name}」"
+        result["message"] = label
         return result
 
     async def get_game_mod_loader(self, game_id: str) -> Dict[str, Any]:
