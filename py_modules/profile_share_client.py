@@ -11,6 +11,8 @@
 - ``POST {base}/api/profiles/{id}/download`` JSON ``{device_id}`` → ``{ok, downloads}``
 - ``POST {base}/api/profiles/{id}/report`` JSON ``{device_id, reason}``
   → ``{ok, message, duplicate?}``
+- ``POST {base}/api/profiles/{id}/rate`` JSON ``{device_id, rating}``
+  → ``{ok, rating_avg, rating_count, my_rating, message?}``（rating 1-5）
 
 ``base`` 与 ``community_client`` 一致：由目录 CSV 地址
 （设置项 ``catalog_url`` 或 ``config.DEFAULT_CATALOG_CSV_URL``）取
@@ -261,4 +263,49 @@ async def report_profile(
         "POST",
         f"{_profile_endpoint(base, target)}/report",
         body={"device_id": device, "reason": _clean_reason(reason)},
+    )
+
+
+def _normalize_rating(rating: Any) -> int:
+    """把评分归一化为 1-5 的整数；非法值抛 ``ProfileShareError``（可读）。"""
+    if isinstance(rating, bool):
+        raise ProfileShareError("评分必须是 1-5 的整数", 0)
+    if isinstance(rating, float):
+        if not rating.is_integer():
+            raise ProfileShareError("评分必须是 1-5 的整数", 0)
+        score = int(rating)
+    else:
+        try:
+            score = int(rating)
+        except (TypeError, ValueError) as exc:
+            raise ProfileShareError("评分必须是 1-5 的整数", 0) from exc
+    if score < 1 or score > 5:
+        raise ProfileShareError("评分必须是 1-5 的整数", 0)
+    return score
+
+
+async def rate_profile(
+    profile_id: str,
+    device_id: str,
+    rating: int,
+    base_url: str = "",
+) -> Optional[Dict[str, Any]]:
+    """给一条共享配置评 1-5 星。
+
+    - 非法评分抛 ``ProfileShareError``（在发请求前本地校验）；
+    - 400 参数/业务校验失败抛 ``ProfileShareError``（带服务端可读 message）；
+    - 403 被封禁抛 ``CommunityBannedError``；
+    - 网络/非法响应返回 ``None``，由 ``TianyiService`` 决定提示。
+    """
+    score = _normalize_rating(rating)
+    base = _resolve_base(base_url)
+    target = str(profile_id or "").strip()
+    device = str(device_id or "").strip()
+    if not base or not target or not device:
+        return None
+    return await _request_json(
+        "POST",
+        f"{_profile_endpoint(base, target)}/rate",
+        body={"device_id": device, "rating": score},
+        raise_validation_error=True,
     )

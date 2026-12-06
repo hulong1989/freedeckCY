@@ -25,18 +25,24 @@ import uuid
 import zipfile
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import parse_qs, quote, urljoin, urlparse
 
 import aiohttp
 import decky
 from yarl import URL
 
-import config
+import backup_migrate
 import catalog_signature
+import config
 import community_client
+import download_queue
+import emulator_health
 import game_profiles
+import local_import
+import playtime_stats
 import profile_share_client
+import save_vault
 from archive_bundle import build_bundle_index, looks_like_multi_volume_name
 from aria2_manager import Aria2Error, Aria2Manager
 from baidu_client import (
@@ -9053,6 +9059,12 @@ class TianyiService(UpdateFlowMixin):
             "notes": shared["notes"],
             "updated_at": max(0, _safe_int(item.get("updated_at"), 0)),
             "downloads": max(0, _safe_int(item.get("downloads"), 0)),
+            # 兼容性评分/标签字段原样透传（缺省时给出稳定默认值，前端不用判空）。
+            "rating_avg": TianyiService._shared_rating_average(item.get("rating_avg")),
+            "rating_count": max(0, _safe_int(item.get("rating_count"), 0)),
+            "my_rating": max(0, min(5, _safe_int(item.get("my_rating"), 0))),
+            "compat_tags": TianyiService._shared_profile_tags(item.get("compat_tags")),
+            "tested_app_version": str(item.get("tested_app_version") or "").strip(),
         }
 
     async def profile_share_context(self) -> Tuple[str, str]:
@@ -12700,3 +12712,1621 @@ class TianyiService(UpdateFlowMixin):
         except Exception as exc:
             result["error"] = str(exc)
         return result
+
+    # ------------------------------------------------------------------
+    # 新能力接入层：本地导入 / Save Vault / 备份迁移 / 下载队列（只读）/
+    # 模拟器健康 / 游玩统计 / 共享配置评分
+    #
+    # 设计约束（与现有下载/安装主流程解耦）：
+    # - 只新增独立方法，不修改已有下载、安装、云存档上传链路；
+    # - 文件/探测类操作尽量放到 asyncio.to_thread，避免阻塞事件循环；
+    # - 恢复类接口只生成计划，真正落盘必须由调用方显式传 plan 且 dry_run=False；
+    # - 外部服务/探测不可用时返回可读错误或安全降级，不把网络细节抛给前端。
+    # ------------------------------------------------------------------
+
+    SAVE_VAULT_DIRNAME = "save_vault"
+    DOWNLOAD_QUEUE_FILENAME = "download_queue.json"
+    LOCAL_IMPORT_SUBDIR = "local_import"
+    BACKUP_FILE_PREFIX = "freedeckcy-backup"
+
+    @staticmethod
+    def _feature_bool(value: Any, default: bool = False) -> bool:
+        """前端 payload 的 bool 可能是字符串，这里统一归一化。"""
+        if isinstance(value, bool):
+            return value
+        if value is None:
+            return default
+        if isinstance(value, (int, float)):
+            return bool(value)
+        text = str(value).strip().lower()
+        if text in {"1", "true", "yes", "on", "y"}:
+            return True
+        if text in {"0", "false", "no", "off", "n", ""}:
+            return False
+        return default
+
+    @staticmethod
+    def _feature_timestamp(value: Any) -> int:
+        """把 int/float/数字字符串时间戳归一化为 UTC epoch 秒。"""
+        if value is None:
+            return _now_wall_ts()
+        if isinstance(value, bool):
+            raise ValueError(f"now 不是合法时间: {value!r}")
+        try:
+            return max(0, int(float(value)))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"now 不是合法时间: {value!r}") from exc
+
+    @staticmethod
+    def _file_sha256(path: str) -> str:
+        """计算文件 sha256；读取失败返回空串（快照只记录可读到的哈希）。"""
+        digest = hashlib.sha256()
+        try:
+            with open(path, "rb") as handle:
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(chunk)
+        except OSError:
+            return ""
+        return digest.hexdigest()
+
+    # -- 公共路径 ------------------------------------------------------
+
+    def _feature_state_root(self) -> str:
+        """返回插件本机状态根目录（与 backup_migrate 的 state_dir 对齐）。
+
+        优先使用实际 store 状态文件所在根（``<root>/tianyi/state.json``），
+        这样初始化回退到插件 .tmp 目录时也能保持一致；路径只做 abspath/expanduser，
+        不做 realpath，避免把 ``config.DECKY_SEND_DIR`` 的符号链接前缀改写掉。
+        """
+        state_file = str(getattr(self.store, "state_file", "") or "").strip()
+        if state_file:
+            return os.path.dirname(
+                os.path.dirname(os.path.abspath(os.path.expanduser(state_file)))
+            )
+        raw = str(getattr(config, "DECKY_SEND_DIR", "") or "").strip()
+        if raw:
+            return os.path.abspath(os.path.expanduser(raw))
+        return os.path.abspath(os.path.join(self.plugin_dir, ".tmp", "Decky-send"))
+
+    def _save_vault_root(self) -> str:
+        """本地快照索引根目录：``<state_root>/save_vault``。"""
+        return os.path.join(self._feature_state_root(), self.SAVE_VAULT_DIRNAME)
+
+    def _download_queue_state_path(self) -> str:
+        """下载队列状态文件默认路径：``<state_root>/download_queue.json``。"""
+        return os.path.join(self._feature_state_root(), self.DOWNLOAD_QUEUE_FILENAME)
+
+    def _default_backup_output_path(self) -> str:
+        """默认备份 zip 输出路径（下载目录中的时间戳文件）。"""
+        settings = getattr(self.store, "settings", None)
+        directory = str(getattr(settings, "download_dir", "") or "").strip()
+        if not directory:
+            directory = str(getattr(self.plugin, "downloads_dir", "") or "").strip()
+        if not directory:
+            directory = str(getattr(config, "DOWNLOADS_DIR", "") or "").strip()
+        if not directory:
+            directory = os.path.join(os.path.expanduser("~"), "Downloads")
+        directory = os.path.abspath(os.path.expanduser(directory))
+        filename = f"{self.BACKUP_FILE_PREFIX}-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+        return os.path.join(directory, filename)
+
+    def _normalize_backup_output_path(self, zip_path: Any) -> str:
+        """归一化调用方传入的备份输出路径；目录则自动补默认文件名。"""
+        raw = str(zip_path or "").strip()
+        if not raw:
+            return self._default_backup_output_path()
+        expanded = os.path.abspath(os.path.expanduser(raw))
+        if os.path.isdir(expanded):
+            return os.path.join(expanded, os.path.basename(self._default_backup_output_path()))
+        return expanded
+
+    # ------------------------------------------------------------------
+    # 1) 本地导入
+    # ------------------------------------------------------------------
+
+    def _normalize_scan_roots(self, roots: Any) -> List[str]:
+        """归一化扫描根目录；空值使用下载目录 + 安装目录（去重）。"""
+        raw_values: List[Any] = []
+        if roots is None:
+            settings = getattr(self.store, "settings", None)
+            raw_values = [
+                getattr(settings, "download_dir", "") or "",
+                getattr(settings, "install_dir", "") or "",
+            ]
+        elif isinstance(roots, (str, bytes, os.PathLike)):
+            raw_values = [roots]
+        else:
+            try:
+                raw_values = list(roots)
+            except TypeError as exc:
+                raise ValueError("roots 必须是目录路径或路径列表") from exc
+
+        normalized: List[str] = []
+        seen: set = set()
+        for raw in raw_values:
+            text = str(raw or "").strip()
+            if not text:
+                continue
+            path = os.path.abspath(os.path.expanduser(text))
+            if not path:
+                continue
+            # 用 realpath 做去重键：/var 与 /private/var 这类链接前缀视为同一目录。
+            key = os.path.realpath(path)
+            if key in seen:
+                continue
+            seen.add(key)
+            normalized.append(path)
+        return normalized
+
+    async def scan_local_games(self, roots: Any = None, max_depth: int = 6) -> Dict[str, Any]:
+        """扫描本地 ROM/游戏目录并生成导入计划（只读，不写盘）。
+
+        默认扫描下载目录与安装目录；调用 ``local_import.build_import_plan``，
+        并尽力把目录条目 / 已安装记录 / 现有 Steam 快捷方式传入用于匹配与去重。
+        """
+        target_roots = self._normalize_scan_roots(roots)
+        try:
+            depth = max(0, min(local_import.MAX_DEPTH_LIMIT, int(max_depth)))
+        except (TypeError, ValueError):
+            depth = local_import.DEFAULT_MAX_DEPTH
+
+        catalog_entries: List[Any] = []
+        try:
+            catalog_entries = list(getattr(self.catalog, "entries", []) or [])
+        except Exception:
+            catalog_entries = []
+        installed_records = list(self.store.installed_games or [])
+        existing_shortcuts: List[Any] = []
+        try:
+            shortcut_result = await asyncio.to_thread(list_tianyi_shortcuts_sync)
+            if isinstance(shortcut_result, Mapping):
+                existing_shortcuts = list(shortcut_result.get("rows") or [])
+        except Exception as exc:
+            config.logger.warning("扫描本地游戏时读取 Steam 快捷方式失败: %s", exc)
+
+        try:
+            plan = await asyncio.to_thread(
+                local_import.build_import_plan,
+                target_roots,
+                catalog_entries,
+                installed_records,
+                existing_shortcuts=existing_shortcuts,
+                max_depth=depth,
+            )
+        except Exception as exc:
+            raise ValueError(f"扫描本地游戏失败：{exc}") from exc
+        if not isinstance(plan, Mapping):
+            plan = {"items": [], "totals": {}, "errors": [], "truncated": False}
+        result = dict(plan)
+        totals = result.get("totals") if isinstance(result.get("totals"), Mapping) else {}
+        result["roots"] = list(target_roots)
+        result["max_depth"] = depth
+        result["scanned_at"] = _now_wall_ts()
+        result["message"] = (
+            f"扫描完成：候选 {int(totals.get('candidates', 0) or 0)} 个，"
+            f"可导入 {int(totals.get('importable', 0) or 0)} 个"
+        )
+        return result
+
+    @staticmethod
+    def _normalize_local_import_item(raw: Any) -> Optional[Dict[str, Any]]:
+        """归一化单个待导入条目；缺少识别字段时按路径即时识别。"""
+        if isinstance(raw, Mapping):
+            item = dict(raw)
+        elif isinstance(raw, str):
+            item = {"path": raw}
+        else:
+            return None
+        path = str(item.get("path") or "").strip()
+        if not path:
+            return None
+        if "supported" not in item or "platform" not in item:
+            try:
+                identified = local_import.identify_file(path)
+            except Exception:
+                identified = {}
+            for key in ("platform", "supported", "emulator", "title", "extension", "steam_appid"):
+                if key not in item and key in identified:
+                    item[key] = identified[key]
+        item["path"] = path
+        extension = str(item.get("extension") or os.path.splitext(path)[1] or "").lower()
+        item["extension"] = extension
+        item.setdefault("archive", extension in local_import.ARCHIVE_EXTENSIONS)
+        return item
+
+    @staticmethod
+    def _coerce_local_import_items(items: Any) -> List[Dict[str, Any]]:
+        """接受扫描计划 dict / 条目列表 / 单条条目，归一化为条目列表。"""
+        if items is None:
+            return []
+        if isinstance(items, Mapping):
+            raw_list = items.get("items")
+            if raw_list is None:
+                raw_list = [items]
+        elif isinstance(items, (str, bytes, os.PathLike)):
+            raw_list = [items]
+        else:
+            try:
+                raw_list = list(items)
+            except TypeError as exc:
+                raise ValueError("items 必须是扫描计划或导入条目列表") from exc
+        normalized: List[Dict[str, Any]] = []
+        for raw in raw_list:
+            item = TianyiService._normalize_local_import_item(raw)
+            if item is not None:
+                normalized.append(item)
+        return normalized
+
+    async def import_local_games(self, items: Any) -> Dict[str, Any]:
+        """把扫描计划中受支持、非重复的本地游戏写入已安装列表。
+
+        - 只处理 ``supported=True`` 且 ``duplicate=False`` 的条目；
+        - 通过 ``local_import.plan_to_install_records`` 转安装记录并写入
+          ``store.installed_games``（按 game_id / 原路径去重，保留原路径）；
+        - 直接 ROM 记录标记 ``installed``，压缩包记录标记 ``planned``（不解压，
+          由后续安装层处理）；两者都会尽可能创建 Steam 快捷方式，失败不阻断导入；
+        - 不复制、不解压任何文件。
+        """
+        entries = self._coerce_local_import_items(items)
+        if not entries:
+            raise ValueError("未选择要导入的本地游戏")
+
+        skipped: List[Dict[str, Any]] = []
+        errors: List[Dict[str, Any]] = []
+        candidates: List[Dict[str, Any]] = []
+        for item in entries:
+            path = str(item.get("path") or "").strip()
+            title = str(item.get("title") or os.path.basename(path) or "").strip()
+            if bool(item.get("duplicate")):
+                skipped.append(
+                    {
+                        "path": path,
+                        "title": title,
+                        "reason": "duplicate",
+                        "message": "扫描计划已标记为重复项",
+                    }
+                )
+                continue
+            if item.get("supported") is False:
+                skipped.append(
+                    {
+                        "path": path,
+                        "title": title,
+                        "reason": "unsupported_platform",
+                        "message": "不支持的平台",
+                    }
+                )
+                continue
+            if not path:
+                errors.append({"path": "", "title": title, "reason": "invalid_path", "message": "条目缺少路径"})
+                continue
+            if not os.path.exists(path):
+                errors.append(
+                    {
+                        "path": path,
+                        "title": title,
+                        "reason": "source_missing",
+                        "message": "原始文件或目录不存在（可能已被移动/删除）",
+                    }
+                )
+                continue
+            platform = str(item.get("platform") or "").strip().lower()
+            if not platform:
+                skipped.append(
+                    {
+                        "path": path,
+                        "title": title,
+                        "reason": "platform_unknown",
+                        "message": "无法识别游戏平台",
+                    }
+                )
+                continue
+            extension = str(item.get("extension") or os.path.splitext(path)[1] or "").lower()
+            item["extension"] = extension
+            item["archive"] = bool(item.get("archive")) or extension in local_import.ARCHIVE_EXTENSIONS
+            candidates.append(item)
+
+        if not candidates:
+            return {
+                "imported": 0,
+                "items": [],
+                "errors": errors,
+                "skipped": skipped,
+                "total": 0,
+                "message": "没有可导入的本地游戏",
+            }
+
+        candidate_meta: Dict[str, Dict[str, Any]] = {}
+        for item in candidates:
+            key = os.path.realpath(os.path.expanduser(str(item.get("path") or "")))
+            candidate_meta[key] = item
+
+        try:
+            records = local_import.plan_to_install_records({"items": candidates})
+        except Exception as exc:
+            raise ValueError(f"生成本地导入记录失败：{exc}") from exc
+
+        now = _now_wall_ts()
+        existing_ids = {
+            str(record.game_id or "").strip()
+            for record in list(self.store.installed_games or [])
+        }
+        existing_paths: set = set()
+        for record in list(self.store.installed_games or []):
+            for value in (record.install_path, record.source_path, record.rom_path):
+                text = str(value or "").strip()
+                if text:
+                    existing_paths.add(os.path.realpath(os.path.expanduser(text)))
+
+        imported_views: List[Dict[str, Any]] = []
+        appended: List[TianyiInstalledGame] = []
+        for record_dict in records:
+            game_id = str(record_dict.get("game_id") or "").strip()
+            source_path = str(record_dict.get("source_path") or "").strip()
+            rom_path = str(record_dict.get("rom_path") or "").strip()
+            item_paths = {
+                os.path.realpath(os.path.expanduser(value))
+                for value in (source_path, rom_path)
+                if value
+            }
+            title = str(record_dict.get("game_title") or record_dict.get("title") or "").strip()
+            if game_id and game_id in existing_ids:
+                skipped.append(
+                    {
+                        "path": source_path,
+                        "title": title,
+                        "reason": "duplicate_game_id",
+                        "message": "已存在相同 game_id 的安装记录",
+                    }
+                )
+                continue
+            duplicated_path = next((path for path in item_paths if path in existing_paths), "")
+            if duplicated_path:
+                skipped.append(
+                    {
+                        "path": source_path,
+                        "title": title,
+                        "reason": "duplicate_path",
+                        "message": f"该路径已有安装记录：{duplicated_path}",
+                    }
+                )
+                continue
+
+            meta = candidate_meta.get(os.path.realpath(os.path.expanduser(source_path)), {})
+            is_archive = bool(meta.get("archive"))
+            platform_name = str(
+                record_dict.get("platform") or meta.get("platform") or ""
+            ).strip().lower()
+            # 直接 ROM 是可直接游玩的本地游戏；压缩包保持 planned，等安装层解压。
+            record_dict["status"] = "planned" if is_archive else "installed"
+            record_dict["created_at"] = now
+            record_dict["updated_at"] = now
+            try:
+                record = TianyiInstalledGame.from_dict(record_dict)
+            except Exception as exc:
+                errors.append(
+                    {
+                        "path": source_path,
+                        "title": title,
+                        "reason": "record_invalid",
+                        "message": f"生成安装记录失败：{exc}",
+                    }
+                )
+                continue
+
+            if is_archive:
+                shortcut = {
+                    "ok": False,
+                    "reason": "archive_requires_extract",
+                    "message": "压缩包已登记为待解压记录；解压后才能创建 Steam 快捷方式",
+                }
+            elif platform_name == "pc":
+                shortcut = {
+                    "ok": False,
+                    "reason": "pc_executable_required",
+                    "message": "PC 游戏需要定位可执行文件后才能创建 Steam 快捷方式",
+                }
+            else:
+                shortcut = await self._create_local_import_shortcut(record)
+            if shortcut.get("ok"):
+                app_id = _safe_int(shortcut.get("steam_app_id"), 0)
+                if app_id > 0:
+                    record.steam_app_id = app_id
+                launcher_path = str(shortcut.get("launcher_path") or "").strip()
+                if launcher_path:
+                    record.launcher_path = launcher_path
+            else:
+                errors.append(
+                    {
+                        "path": source_path,
+                        "title": title,
+                        "reason": str(shortcut.get("reason") or "shortcut_failed"),
+                        "message": str(shortcut.get("message") or "创建 Steam 快捷方式失败"),
+                    }
+                )
+
+            self.store.installed_games.append(record)
+            appended.append(record)
+            if game_id:
+                existing_ids.add(game_id)
+            existing_paths.update(item_paths)
+            view = self._installed_record_to_view(record)
+            view["shortcut_created"] = bool(shortcut.get("ok"))
+            view["planned"] = record.status == "planned"
+            imported_views.append(view)
+
+        if appended:
+            try:
+                await asyncio.to_thread(self.store.save)
+            except Exception as exc:
+                for record in appended:
+                    try:
+                        self.store.installed_games.remove(record)
+                    except ValueError:
+                        pass
+                raise ValueError(f"写入已安装记录失败：{exc}") from exc
+            self._invalidate_panel_cache(installed=True)
+
+        message = f"已导入 {len(imported_views)} 个本地游戏"
+        if skipped:
+            message += f"，跳过 {len(skipped)} 个"
+        if errors:
+            message += f"，{len(errors)} 个快捷方式/路径问题"
+        return {
+            "imported": len(imported_views),
+            "items": imported_views,
+            "errors": errors,
+            "skipped": skipped,
+            "total": len(entries),
+            "message": message,
+        }
+
+    async def _create_local_import_shortcut(self, record: TianyiInstalledGame) -> Dict[str, Any]:
+        """尽力为本地导入的模拟器游戏创建 Steam 快捷方式（失败不抛异常）。"""
+        platform = str(record.platform or "pc").strip().lower() or "pc"
+        rom_path = str(record.rom_path or "").strip()
+        if platform == "pc":
+            return {
+                "ok": False,
+                "reason": "pc_executable_required",
+                "message": "PC 游戏需要可执行文件，本地导入不会复制/解压压缩包",
+            }
+        if not rom_path or not os.path.isfile(rom_path):
+            return {
+                "ok": False,
+                "reason": "rom_missing",
+                "message": "ROM 文件不存在，无法创建 Steam 快捷方式",
+            }
+        try:
+            status = await asyncio.to_thread(emulator_status, platform, self.plugin_dir)
+        except Exception as exc:
+            return {
+                "ok": False,
+                "reason": "emulator_probe_failed",
+                "message": f"检测模拟器失败：{exc}",
+            }
+        if not bool(status.get("available")):
+            return {
+                "ok": False,
+                "reason": "emulator_missing",
+                "message": f"未安装 {platform.upper()} 模拟器，已导入记录，安装模拟器后可重建快捷方式",
+            }
+
+        game_id = str(record.game_id or "").strip()
+        try:
+            overrides = await self._profile_install_overrides(game_id)
+            command = await ensure_emulator(platform, self.plugin_dir, allow_download=False)
+        except Exception as exc:
+            return {
+                "ok": False,
+                "reason": "emulator_unavailable",
+                "message": f"模拟器不可用（可能需要先安装）：{exc}",
+            }
+
+        token = self._derive_tianyi_launch_token(game_id)
+        wrapper_path = os.path.join(
+            self._feature_state_root(), self.LOCAL_IMPORT_SUBDIR, f"{token}.sh"
+        )
+        try:
+            await asyncio.to_thread(
+                create_launch_wrapper,
+                command=command,
+                rom_path=rom_path,
+                wrapper_path=wrapper_path,
+                platform_name=platform,
+                extra_args=str(overrides.get("emulator_args") or ""),
+                env=dict(overrides.get("env") or {}),
+            )
+        except Exception as exc:
+            return {
+                "ok": False,
+                "reason": "launcher_failed",
+                "message": f"生成模拟器启动脚本失败：{exc}",
+            }
+
+        try:
+            shortcut = await add_or_update_tianyi_shortcut(
+                game_id=game_id,
+                display_name=self._derive_display_title_for_steam(
+                    str(record.game_title or os.path.basename(rom_path) or "")
+                ),
+                exe_path=wrapper_path,
+                launch_options=self._profile_install_launch_options(game_id, ""),
+                proton_tool="none",
+                steam_app_id=_safe_int(record.steam_app_id, 0),
+            )
+        except Exception as exc:
+            return {
+                "ok": False,
+                "reason": "shortcut_failed",
+                "message": f"创建 Steam 快捷方式失败：{exc}",
+                "launcher_path": wrapper_path,
+            }
+        if not bool(shortcut.get("ok")):
+            return {
+                "ok": False,
+                "reason": "shortcut_failed",
+                "message": str(shortcut.get("message") or "创建 Steam 快捷方式失败"),
+                "launcher_path": wrapper_path,
+            }
+        return {
+            "ok": True,
+            "reason": "",
+            "message": "已创建 Steam 快捷方式",
+            "launcher_path": wrapper_path,
+            "steam_app_id": _safe_int(shortcut.get("appid_unsigned"), 0),
+        }
+
+    # ------------------------------------------------------------------
+    # 2) Save Vault（本地存档快照索引；只做元数据，不复制存档文件）
+    # ------------------------------------------------------------------
+
+    def _flatten_save_source_paths(
+        self, source_paths: Any, *, max_files: int = 0
+    ) -> Tuple[List[str], Dict[str, Any]]:
+        """把存档候选目录/文件展开为普通文件列表（不跟随符号链接）。"""
+        limit = max_files if max_files and max_files > 0 else save_vault.MAX_FILES_PER_SNAPSHOT
+        files: List[str] = []
+        seen: set = set()
+        errors: List[str] = []
+        checked = 0
+
+        def _add_file(path: str) -> None:
+            real = os.path.realpath(path)
+            if not real or real in seen:
+                return
+            if os.path.islink(path) or os.path.islink(real):
+                return
+            if not os.path.isfile(real):
+                return
+            seen.add(real)
+            files.append(real)
+
+        for raw in list(source_paths or []):
+            if len(files) >= limit:
+                break
+            checked += 1
+            try:
+                path = str(raw or "").strip()
+                if not path:
+                    continue
+                real = os.path.realpath(os.path.expanduser(path))
+                if not real:
+                    continue
+                if os.path.islink(os.path.expanduser(path)) or os.path.islink(real):
+                    continue
+                if os.path.isfile(real):
+                    _add_file(real)
+                    continue
+                if not os.path.isdir(real):
+                    continue
+                base_depth = real.count(os.sep)
+                for dirpath, dirnames, filenames in os.walk(real, followlinks=False):
+                    if len(files) >= limit:
+                        break
+                    depth = max(0, dirpath.count(os.sep) - base_depth)
+                    if depth >= CLOUD_SAVE_SCAN_MAX_DEPTH:
+                        dirnames[:] = []
+                    dirnames[:] = sorted(
+                        name
+                        for name in dirnames
+                        if not name.startswith(".")
+                        and not os.path.islink(os.path.join(dirpath, name))
+                    )
+                    for name in sorted(filenames):
+                        if name.startswith("."):
+                            continue
+                        if len(files) >= limit:
+                            break
+                        _add_file(os.path.join(dirpath, name))
+            except Exception as exc:
+                if len(errors) < 20:
+                    errors.append(f"{raw}: {exc}")
+        files.sort()
+        return files[:limit], {
+            "checked_sources": checked,
+            "file_count": len(files[:limit]),
+            "truncated": len(files) >= limit,
+            "errors": errors,
+        }
+
+    def _build_save_vault_entries(
+        self, files: Sequence[str]
+    ) -> Tuple[List[Dict[str, Any]], str, Dict[str, Any]]:
+        """把文件列表转成 save_vault 快照条目（相对公共基目录 + 大小/哈希）。"""
+        usable: List[str] = []
+        for raw in list(files or []):
+            path = str(raw or "").strip()
+            if not path:
+                continue
+            real = os.path.realpath(os.path.expanduser(path))
+            if real and os.path.isfile(real):
+                usable.append(real)
+        if not usable:
+            return [], "", {"file_count": 0, "skipped": 0, "hashed": 0}
+
+        directories = [os.path.dirname(path) for path in usable]
+        try:
+            base = os.path.commonpath(directories)
+        except (OSError, ValueError):
+            base = os.path.dirname(usable[0])
+
+        entries: List[Dict[str, Any]] = []
+        skipped = 0
+        hashed = 0
+        for path in usable:
+            try:
+                rel_path = os.path.relpath(path, base).replace(os.sep, "/")
+                if not rel_path or rel_path == "." or rel_path.startswith("../"):
+                    skipped += 1
+                    continue
+                size_bytes = max(0, int(os.path.getsize(path)))
+                sha256 = ""
+                if size_bytes <= save_vault.MAX_HASH_BYTES:
+                    sha256 = self._file_sha256(path)
+                    hashed += 1
+                entries.append(
+                    {"path": rel_path, "size_bytes": size_bytes, "sha256": sha256}
+                )
+            except OSError:
+                skipped += 1
+        return entries, base, {"file_count": len(entries), "skipped": skipped, "hashed": hashed}
+
+    async def _discover_save_source_paths(
+        self, record: TianyiInstalledGame
+    ) -> Tuple[List[str], str, Dict[str, Any]]:
+        """发现某个已安装游戏的存档文件/目录候选（best-effort）。"""
+        platform = str(record.platform or "pc").strip().lower() or "pc"
+        diagnostics: Dict[str, Any] = {"platform": platform}
+        source_paths: List[str] = []
+        strategy = ""
+
+        if platform != "pc":
+            try:
+                emulator_result = await asyncio.to_thread(collect_emulator_save_paths, record)
+                source_paths = list(emulator_result.paths or [])
+                strategy = "emulator_saves"
+                diagnostics["emulator_saves"] = emulator_result.to_dict()
+            except Exception as exc:
+                diagnostics["emulator_saves_error"] = str(exc)
+
+        if not source_paths and platform == "pc":
+            try:
+                candidates, candidates_diagnostics = await self._collect_cloud_save_candidates()
+                diagnostics["cloud_candidates"] = candidates_diagnostics
+                target_game_id = str(record.game_id or "").strip()
+                target_install_path = self._normalize_dir_path(str(record.install_path or ""))
+                for candidate in candidates:
+                    if not isinstance(candidate, Mapping):
+                        continue
+                    same_game = bool(
+                        target_game_id
+                        and str(candidate.get("game_id") or "").strip() == target_game_id
+                    )
+                    same_path = bool(
+                        target_install_path
+                        and self._normalize_dir_path(str(candidate.get("install_path") or ""))
+                        == target_install_path
+                    )
+                    if not same_game and not same_path:
+                        continue
+                    source_paths = list(candidate.get("source_paths") or [])
+                    strategy = str(candidate.get("source_strategy") or "cloud_candidates")
+                    diagnostics["cloud_candidate"] = {
+                        "game_id": str(candidate.get("game_id") or ""),
+                        "game_title": str(candidate.get("game_title") or ""),
+                        "source_strategy": strategy,
+                        "skip_reason": str(candidate.get("skip_reason") or ""),
+                    }
+                    break
+            except Exception as exc:
+                diagnostics["cloud_candidates_error"] = str(exc)
+
+        install_path = str(record.install_path or "").strip()
+        if not source_paths and install_path:
+            try:
+                normalized_install = self._normalize_existing_dir(install_path)
+                if normalized_install:
+                    tokens = self._build_cloud_save_match_tokens(
+                        game_id=str(record.game_id or ""),
+                        game_title=str(record.game_title or ""),
+                        install_path=normalized_install,
+                    )
+                    direct_paths: List[str] = []
+                    for name in CLOUD_SAVE_INSTALL_FALLBACK_DIRS:
+                        candidate_path = self._normalize_existing_dir(
+                            os.path.join(normalized_install, name)
+                        )
+                        if candidate_path:
+                            direct_paths.append(candidate_path)
+                    scanned, scan_diagnostics = await asyncio.to_thread(
+                        self._collect_cloud_save_paths_from_install,
+                        install_path=normalized_install,
+                        tokens=tokens,
+                    )
+                    source_paths = self._dedupe_existing_paths([*direct_paths, *scanned])
+                    strategy = "install_fallback"
+                    diagnostics["install_fallback"] = scan_diagnostics
+            except Exception as exc:
+                diagnostics["install_fallback_error"] = str(exc)
+
+        if source_paths:
+            source_paths = self._dedupe_existing_paths(source_paths)
+        diagnostics["source_paths"] = list(source_paths[:32])
+        return source_paths, strategy, diagnostics
+
+    def _append_save_vault_empty_snapshot(
+        self,
+        root: str,
+        game_id: str,
+        reason: str,
+        manifest: Dict[str, Any],
+        now: int,
+    ) -> Dict[str, Any]:
+        """无存档文件时手工写入一个空快照（add_snapshot 不允许空文件列表）。"""
+        target_game_id = str(game_id or "").strip()[: save_vault.MAX_GAME_ID_LENGTH]
+        if not target_game_id:
+            raise ValueError("game_id 不能为空")
+        snapshot: Dict[str, Any] = {
+            "id": uuid.uuid4().hex,
+            "created_at": max(0, int(now)),
+            "reason": str(reason or save_vault.DEFAULT_REASON)[: save_vault.MAX_REASON_LENGTH],
+            "source": save_vault.DEFAULT_SOURCE,
+            "size_bytes": 0,
+            "files": [],
+        }
+        if isinstance(manifest, Mapping) and manifest:
+            try:
+                snapshot["manifest"] = json.loads(json.dumps(dict(manifest), ensure_ascii=False))
+            except (TypeError, ValueError):
+                pass
+        store = save_vault.load_store(root)
+        games = store.setdefault("games", {})
+        raw_game = games.get(target_game_id)
+        snapshots = (
+            list(raw_game.get("snapshots") or [])
+            if isinstance(raw_game, Mapping)
+            else []
+        )
+        snapshots.append(snapshot)
+        if len(snapshots) > save_vault.MAX_SNAPSHOTS_PER_GAME:
+            snapshots.sort(
+                key=lambda item: (
+                    max(0, _safe_int(item.get("created_at"), 0)),
+                    str(item.get("id") or ""),
+                )
+            )
+            snapshots = snapshots[-save_vault.MAX_SNAPSHOTS_PER_GAME :]
+        games[target_game_id] = {"snapshots": snapshots}
+        save_vault.save_store(root, store)
+        return dict(snapshot)
+
+    @staticmethod
+    def _save_vault_snapshot_view(snapshot: Any) -> Dict[str, Any]:
+        """快照列表用的精简视图（不含完整文件清单）。"""
+        raw = snapshot if isinstance(snapshot, Mapping) else {}
+        files = raw.get("files")
+        file_list = list(files) if isinstance(files, list) else []
+        manifest = raw.get("manifest")
+        return {
+            "id": str(raw.get("id") or ""),
+            "created_at": max(0, _safe_int(raw.get("created_at"), 0)),
+            "reason": str(raw.get("reason") or ""),
+            "source": str(raw.get("source") or ""),
+            "size_bytes": max(0, _safe_int(raw.get("size_bytes"), 0)),
+            "file_count": len(file_list),
+            "manifest": dict(manifest) if isinstance(manifest, Mapping) else {},
+        }
+
+    async def create_save_vault_snapshot(
+        self, game_id: str, reason: str = "manual"
+    ) -> Dict[str, Any]:
+        """为已安装游戏创建本地存档快照索引（不复制/不写入存档文件）。
+
+        存档候选优先复用 ``emulator_saves`` / 云存档收集链路（Ludusavi 清单与
+        Proton 前缀扫描），失败时回退安装目录常见存档子目录；没有发现任何文件
+        时仍创建空快照并说明原因。
+        """
+        target = str(game_id or "").strip()
+        if not target:
+            raise ValueError("game_id is empty")
+        record = self._find_installed_record(game_id=target)
+        if record is None:
+            raise ValueError("未找到已安装游戏记录，无法创建存档快照")
+
+        clean_reason = (
+            " ".join(str(reason or save_vault.DEFAULT_REASON).split())[
+                : save_vault.MAX_REASON_LENGTH
+            ]
+            or save_vault.DEFAULT_REASON
+        )
+        source_paths, strategy, diagnostics = await self._discover_save_source_paths(record)
+        files, flatten_diagnostics = await asyncio.to_thread(
+            self._flatten_save_source_paths, source_paths
+        )
+        entries, base, entries_diagnostics = await asyncio.to_thread(
+            self._build_save_vault_entries, files
+        )
+        now = _now_wall_ts()
+        record_game_id = str(record.game_id or target).strip()
+        manifest: Dict[str, Any] = {
+            "base": base,
+            "strategy": strategy,
+            "file_count": len(entries),
+            "created_at": now,
+            "record": {
+                "game_id": record_game_id,
+                "game_title": str(record.game_title or ""),
+                "platform": str(record.platform or "pc"),
+                "emulator": str(record.emulator or ""),
+                "install_path": str(record.install_path or ""),
+                "rom_path": str(record.rom_path or ""),
+            },
+            "source_paths": list(source_paths[:32]),
+        }
+
+        root = self._save_vault_root()
+        if entries:
+            try:
+                snapshot = await asyncio.to_thread(
+                    save_vault.add_snapshot,
+                    root,
+                    record_game_id,
+                    entries,
+                    reason=clean_reason,
+                    source="local",
+                    manifest=manifest,
+                    now=now,
+                )
+            except ValueError as exc:
+                raise ValueError(f"创建存档快照失败：{exc}") from exc
+            message = f"已创建本地存档快照（{len(entries)} 个文件，仅索引元数据，不复制文件）"
+        else:
+            manifest["note"] = "no_save_files"
+            try:
+                snapshot = await asyncio.to_thread(
+                    self._append_save_vault_empty_snapshot,
+                    root,
+                    record_game_id,
+                    clean_reason,
+                    manifest,
+                    now,
+                )
+            except (ValueError, OSError) as exc:
+                raise ValueError(f"创建存档快照失败：{exc}") from exc
+            message = "未发现可快照的存档文件，已创建空快照（不会复制任何文件）"
+
+        return {
+            "game_id": record_game_id,
+            "game_title": str(record.game_title or ""),
+            "snapshot": snapshot,
+            "snapshot_id": str(snapshot.get("id") or ""),
+            "file_count": len(snapshot.get("files") or []),
+            "total_size_bytes": max(0, _safe_int(snapshot.get("size_bytes"), 0)),
+            "base": base,
+            "strategy": strategy,
+            "source_paths": list(source_paths[:32]),
+            "diagnostics": {
+                **diagnostics,
+                "flatten": flatten_diagnostics,
+                "entries": entries_diagnostics,
+            },
+            "message": message,
+        }
+
+    async def list_save_vault(self, game_id: str = "") -> Dict[str, Any]:
+        """列出某个游戏或全部游戏的本地存档快照索引。"""
+        root = self._save_vault_root()
+        target = str(game_id or "").strip()
+
+        def _read() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+            if target:
+                return save_vault.list_snapshots(root, target), []
+            store = save_vault.load_store(root)
+            games = store.get("games") if isinstance(store, Mapping) else {}
+            rows: List[Dict[str, Any]] = []
+            if isinstance(games, Mapping):
+                for raw_key in sorted(str(key) for key in games.keys()):
+                    snapshots = save_vault.list_snapshots(root, raw_key)
+                    rows.append(
+                        {
+                            "game_id": raw_key,
+                            "snapshot_count": len(snapshots),
+                            "latest": (
+                                TianyiService._save_vault_snapshot_view(snapshots[0])
+                                if snapshots
+                                else None
+                            ),
+                        }
+                    )
+            return [], rows
+
+        try:
+            snapshots, rows = await asyncio.to_thread(_read)
+        except Exception as exc:
+            raise ValueError(f"读取本地存档索引失败：{exc}") from exc
+
+        if target:
+            items = [self._save_vault_snapshot_view(item) for item in snapshots]
+            return {
+                "game_id": target,
+                "total": len(items),
+                "items": items,
+                "message": "" if items else "该游戏还没有本地存档快照",
+            }
+        return {
+            "game_id": "",
+            "total": len(rows),
+            "items": rows,
+            "message": "" if rows else "还没有任何本地存档快照",
+        }
+
+    async def list_save_vault_snapshots(self, game_id: str = "") -> Dict[str, Any]:
+        """``list_save_vault`` 的别名（兼容按 save_vault.list_snapshots 命名的调用）。"""
+        return await self.list_save_vault(game_id)
+
+    async def delete_save_vault_snapshot(
+        self, game_id: str = "", snapshot_id: str = ""
+    ) -> Dict[str, Any]:
+        """删除一条本地存档快照索引（只删索引，不删存档文件）。"""
+        target = str(game_id or "").strip()
+        snapshot = str(snapshot_id or "").strip()
+        if not target:
+            raise ValueError("game_id is empty")
+        if not snapshot:
+            raise ValueError("snapshot_id is empty")
+        try:
+            deleted = await asyncio.to_thread(
+                save_vault.delete_snapshot, self._save_vault_root(), target, snapshot
+            )
+        except Exception as exc:
+            raise ValueError(f"删除存档快照失败：{exc}") from exc
+        return {
+            "game_id": target,
+            "snapshot_id": snapshot,
+            "deleted": bool(deleted),
+            "message": "快照已删除" if deleted else "快照不存在或已删除",
+        }
+
+    def _normalize_save_vault_allowed_roots(
+        self, target_root: str, allowed_roots: Any
+    ) -> List[str]:
+        """归一化 build_restore_plan 的允许根目录列表。"""
+        raw_items: List[Any] = []
+        if isinstance(allowed_roots, (str, bytes, os.PathLike)):
+            raw_items = [allowed_roots]
+        elif isinstance(allowed_roots, (list, tuple, set)):
+            raw_items = list(allowed_roots)
+        settings = getattr(self.store, "settings", None)
+        if raw_items:
+            candidates = list(raw_items)
+        else:
+            candidates = [
+                target_root,
+                os.path.expanduser("~"),
+                str(getattr(settings, "install_dir", "") or ""),
+                str(getattr(settings, "download_dir", "") or ""),
+                self._feature_state_root(),
+            ]
+        normalized: List[str] = []
+        seen: set = set()
+        for raw in candidates:
+            text = str(raw or "").strip()
+            if not text:
+                continue
+            path = self._normalize_dir_path(text)
+            if not path or path in seen:
+                continue
+            seen.add(path)
+            normalized.append(path)
+        return normalized
+
+    async def build_save_vault_restore_plan(
+        self,
+        game_id: str = "",
+        snapshot_id: str = "",
+        target_root: str = "",
+        allowed_roots: Any = None,
+    ) -> Dict[str, Any]:
+        """生成存档恢复计划（只读校验，绝不自动执行恢复）。"""
+        target = str(game_id or "").strip()
+        snapshot = str(snapshot_id or "").strip()
+        if not target:
+            raise ValueError("game_id is empty")
+        if not snapshot:
+            raise ValueError("snapshot_id is empty")
+
+        root = self._save_vault_root()
+        try:
+            info = await asyncio.to_thread(save_vault.get_snapshot, root, target, snapshot)
+        except Exception as exc:
+            raise ValueError(f"读取存档快照失败：{exc}") from exc
+        if info is None:
+            raise ValueError(f"快照不存在: {target}/{snapshot}")
+        manifest = info.get("manifest") if isinstance(info.get("manifest"), Mapping) else {}
+        record = self._find_installed_record(game_id=target)
+        settings = getattr(self.store, "settings", None)
+
+        resolved_target = str(target_root or "").strip()
+        if not resolved_target:
+            resolved_target = str(manifest.get("base") or "").strip()
+        if not resolved_target and record is not None:
+            resolved_target = str(record.install_path or "").strip()
+        if not resolved_target:
+            resolved_target = str(getattr(settings, "install_dir", "") or "").strip()
+        if not resolved_target:
+            raise ValueError("无法确定恢复目标目录，请传入 target_root")
+        resolved_target = self._normalize_dir_path(resolved_target)
+        if not resolved_target:
+            raise ValueError(f"target_root 无效: {target_root!r}")
+
+        allowed = self._normalize_save_vault_allowed_roots(resolved_target, allowed_roots)
+        if not allowed:
+            raise ValueError("allowed_roots 不能为空")
+        try:
+            plan = await asyncio.to_thread(
+                save_vault.build_restore_plan,
+                root,
+                target,
+                snapshot,
+                allowed,
+                resolved_target,
+            )
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError(f"生成存档恢复计划失败：{exc}") from exc
+        result = dict(plan) if isinstance(plan, Mapping) else {}
+        result["dry_run"] = True
+        result["message"] = "恢复计划已生成；本接口只读校验，不会写入任何存档文件"
+        return result
+
+    # ------------------------------------------------------------------
+    # 3) 备份 / 迁移（导出与计划；恢复默认 dry-run）
+    # ------------------------------------------------------------------
+
+    async def export_backup(
+        self,
+        zip_path: str = "",
+        include_cloud_index: Any = True,
+        include_covers: Any = False,
+    ) -> Dict[str, Any]:
+        """导出本机插件状态为 zip 备份包（凭据字段会被脱敏）。"""
+        state_dir = self._feature_state_root()
+        try:
+            os.makedirs(state_dir, exist_ok=True)
+        except OSError:
+            pass
+        output_path = self._normalize_backup_output_path(zip_path)
+        include_index = self._feature_bool(include_cloud_index, True)
+        include_cover = self._feature_bool(include_covers, False)
+        try:
+            plan = await asyncio.to_thread(
+                backup_migrate.build_export_plan,
+                state_dir,
+                include_cloud_index=include_index,
+                include_covers=include_cover,
+            )
+            bundle = await asyncio.to_thread(
+                backup_migrate.create_bundle, state_dir, output_path, plan
+            )
+        except backup_migrate.BackupError as exc:
+            raise ValueError(f"导出备份失败：{exc}") from exc
+        except Exception as exc:
+            raise ValueError(f"导出备份失败：{exc}") from exc
+        result = dict(bundle) if isinstance(bundle, Mapping) else {}
+        return {
+            "zip_path": str(result.get("zip_path") or output_path),
+            "size_bytes": max(0, _safe_int(result.get("zip_size"), 0)),
+            "total_bytes": max(0, _safe_int(result.get("total_bytes"), 0)),
+            "file_count": max(0, _safe_int(result.get("file_count"), 0)),
+            "created_at": max(0, _safe_int(result.get("created_at"), 0)),
+            "created_at_text": str(result.get("created_at_text") or ""),
+            "bundle_version": max(0, _safe_int(result.get("bundle_version"), 0)),
+            "source": dict(result.get("source") or {}),
+            "include_cloud_index": bool(result.get("include_cloud_index", include_index)),
+            "include_covers": bool(result.get("include_covers", include_cover)),
+            "warnings": list(result.get("warnings") or [])[:20],
+            "redaction_count": max(0, _safe_int(result.get("redaction_count"), 0)),
+            "message": "备份已导出（不含登录凭据；恢复后需要重新登录）",
+        }
+
+    async def inspect_backup(self, zip_path: str = "") -> Dict[str, Any]:
+        """读取备份包清单（不执行包内内容）。"""
+        target = str(zip_path or "").strip()
+        if not target:
+            raise ValueError("zip_path 不能为空")
+        try:
+            info = await asyncio.to_thread(backup_migrate.inspect_bundle, target)
+        except backup_migrate.BackupError as exc:
+            raise ValueError(f"备份包不可用：{exc}") from exc
+        except Exception as exc:
+            raise ValueError(f"读取备份包失败：{exc}") from exc
+        result = dict(info) if isinstance(info, Mapping) else {"ok": False}
+        result["message"] = "备份包读取成功"
+        return result
+
+    async def build_backup_restore_plan(
+        self,
+        zip_path: str = "",
+        target_state_dir: str = "",
+        path_map: Any = None,
+        overwrite: Any = False,
+    ) -> Dict[str, Any]:
+        """生成备份恢复计划（只读；不自动写入）。"""
+        target = str(zip_path or "").strip()
+        if not target:
+            raise ValueError("zip_path 不能为空")
+        if path_map is not None and not isinstance(path_map, Mapping):
+            raise ValueError("path_map 必须是 {旧路径: 新路径} 对象")
+        target_dir = str(target_state_dir or "").strip() or self._feature_state_root()
+        try:
+            plan = await asyncio.to_thread(
+                backup_migrate.build_restore_plan,
+                target,
+                target_dir,
+                path_map=dict(path_map or {}),
+                overwrite=self._feature_bool(overwrite, False),
+            )
+        except backup_migrate.BackupError as exc:
+            raise ValueError(f"生成恢复计划失败：{exc}") from exc
+        except Exception as exc:
+            raise ValueError(f"生成恢复计划失败：{exc}") from exc
+        result = dict(plan) if isinstance(plan, Mapping) else {}
+        result["message"] = "恢复计划已生成；不会自动写入，请显式执行恢复"
+        return result
+
+    async def restore_backup(
+        self,
+        zip_path: str = "",
+        target_state_dir: str = "",
+        plan: Any = None,
+        dry_run: Any = True,
+    ) -> Dict[str, Any]:
+        """执行备份恢复；``dry_run`` 默认 True，只有显式 False 且传 plan 才写盘。"""
+        target = str(zip_path or "").strip()
+        if not target:
+            raise ValueError("zip_path 不能为空")
+        target_dir = str(target_state_dir or "").strip() or self._feature_state_root()
+        execute = not self._feature_bool(dry_run, True)
+        if execute and not isinstance(plan, Mapping):
+            raise ValueError("执行恢复需要先调用 build_backup_restore_plan 生成恢复计划")
+        live_target = bool(
+            execute
+            and os.path.realpath(os.path.abspath(os.path.expanduser(target_dir)))
+            == os.path.realpath(self._feature_state_root())
+        )
+        try:
+            if execute:
+                result = await asyncio.to_thread(
+                    backup_migrate.restore_bundle,
+                    target,
+                    target_dir,
+                    dict(plan),
+                    dry_run=False,
+                )
+            elif isinstance(plan, Mapping):
+                result = await asyncio.to_thread(
+                    backup_migrate.restore_bundle,
+                    target,
+                    target_dir,
+                    dict(plan),
+                    dry_run=True,
+                )
+            else:
+                generated = await asyncio.to_thread(
+                    backup_migrate.build_restore_plan, target, target_dir
+                )
+                result = await asyncio.to_thread(
+                    backup_migrate.restore_bundle,
+                    target,
+                    target_dir,
+                    generated,
+                    dry_run=True,
+                )
+        except backup_migrate.BackupError as exc:
+            raise ValueError(f"恢复备份失败：{exc}") from exc
+        except Exception as exc:
+            raise ValueError(f"恢复备份失败：{exc}") from exc
+        data = dict(result) if isinstance(result, Mapping) else {}
+        data["dry_run"] = not execute
+        data["executed"] = bool(execute)
+        data["target_state_dir"] = target_dir
+        if not execute:
+            data["requires_restart"] = False
+            data["message"] = "dry-run：未写入任何文件"
+            return data
+        if live_target:
+            # 恢复到当前正在使用的状态目录：重新加载内存态，避免下一次保存覆盖恢复结果。
+            try:
+                await asyncio.to_thread(self.store.load)
+                self._invalidate_panel_cache(all_data=True)
+                reload_ok = True
+            except Exception as exc:
+                reload_ok = False
+                config.logger.warning("恢复备份后重新加载状态失败: %s", exc)
+            data["requires_restart"] = True
+            data["state_reloaded"] = reload_ok
+            data["message"] = (
+                "备份已恢复到当前状态目录（登录凭据不会恢复，需要重新登录；建议重启插件）"
+            )
+            return data
+        data["requires_restart"] = False
+        data["message"] = "备份已恢复（登录凭据不会恢复，需要重新登录）"
+        return data
+
+    # ------------------------------------------------------------------
+    # 4) 下载队列（只读接入，不替换现有 aria2 / 任务流程）
+    # ------------------------------------------------------------------
+
+    def _empty_download_queue_stats(self, state_path: str) -> Dict[str, Any]:
+        by_status = {status: 0 for status in download_queue.ALL_STATUSES}
+        return {
+            "total": 0,
+            "unfinished": 0,
+            "running": 0,
+            "ready": 0,
+            "available_slots": download_queue.DEFAULT_CONCURRENCY,
+            "by_status": by_status,
+            "max_concurrency": download_queue.DEFAULT_CONCURRENCY,
+            "max_queue_size": download_queue.DEFAULT_MAX_QUEUE_SIZE,
+            "max_complete_history": download_queue.DEFAULT_MAX_COMPLETE_HISTORY,
+            "state_path": state_path,
+        }
+
+    def _read_download_queue_snapshot(
+        self, *, status: Any = None, include_complete: Any = True
+    ) -> Dict[str, Any]:
+        """读取独立下载队列的状态快照（只读；不改变现有下载流程）。"""
+        state_path = self._download_queue_state_path()
+        result: Dict[str, Any] = {
+            "available": False,
+            "state_path": state_path,
+            "stats": self._empty_download_queue_stats(state_path),
+            "items": [],
+            "total": 0,
+            "corrupt_backup": "",
+            "message": "",
+        }
+        if not os.path.isfile(state_path):
+            result["message"] = "下载队列状态文件不存在（当前下载仍由插件现有流程执行）"
+            return result
+        status_filter = status
+        if isinstance(status_filter, str):
+            status_filter = status_filter.strip() or None
+        try:
+            queue = download_queue.DownloadQueue(state_path)
+            result["stats"] = queue.stats()
+            corrupt_backup = str(getattr(queue, "last_corrupt_backup", "") or "")
+            items = queue.list(
+                status=status_filter,
+                include_complete=self._feature_bool(include_complete, True),
+            )
+        except Exception as exc:
+            result["message"] = f"读取下载队列失败：{exc}"
+            return result
+        result["available"] = True
+        result["corrupt_backup"] = corrupt_backup
+        result["items"] = items
+        result["total"] = len(items)
+        result["message"] = (
+            f"下载队列文件损坏，已按空队列处理（备份：{os.path.basename(corrupt_backup)}）"
+            if corrupt_backup
+            else "下载队列只读接入，未替换现有 aria2 下载流程"
+        )
+        return result
+
+    async def get_download_queue_stats(
+        self, status: Any = None, include_complete: Any = True
+    ) -> Dict[str, Any]:
+        """下载队列统计 + 任务列表（供 UI 展示）。"""
+        return await asyncio.to_thread(
+            self._read_download_queue_snapshot,
+            status=status,
+            include_complete=include_complete,
+        )
+
+    async def list_download_queue(
+        self, status: Any = None, include_complete: Any = True
+    ) -> Dict[str, Any]:
+        """下载队列任务列表（只读）。"""
+        return await self.get_download_queue_stats(
+            status=status, include_complete=include_complete
+        )
+
+    # ------------------------------------------------------------------
+    # 5) 模拟器健康（只探测，不下载、不写盘）
+    # ------------------------------------------------------------------
+
+    async def get_emulator_health(self, platforms: Any = None) -> Dict[str, Any]:
+        """检查模拟器安装/BIOS/固件/keys/存档目录健康状态（只读探测）。"""
+        try:
+            report = await asyncio.to_thread(emulator_health.check_all, platforms)
+        except ValueError as exc:
+            raise ValueError(f"模拟器平台参数非法：{exc}") from exc
+        except Exception as exc:
+            config.logger.warning("模拟器健康检查失败: %s", exc)
+            return {
+                "ok": False,
+                "items": [],
+                "totals": {
+                    "total": 0,
+                    "ok": 0,
+                    "needs_repair": 0,
+                    "installed": 0,
+                    "missing": 0,
+                    "issues": 0,
+                    "errors": 0,
+                    "warnings": 0,
+                    "infos": 0,
+                },
+                "error": str(exc),
+                "message": f"模拟器健康检查失败：{exc}",
+            }
+        result = dict(report) if isinstance(report, Mapping) else {"ok": False, "items": [], "totals": {}}
+        result.setdefault("message", "模拟器环境体检完成（只读探测，不会下载或写入）")
+        return result
+
+    async def get_emulator_repair_plan(self, platform: Any = None) -> Dict[str, Any]:
+        """根据健康报告生成模拟器修复计划（只描述动作，不执行）。"""
+        platforms = None
+        platform_key = str(platform or "").strip()
+        if platform_key:
+            platforms = [platform_key]
+        try:
+            report = await asyncio.to_thread(emulator_health.check_all, platforms)
+            if platform_key:
+                items = list(report.get("items") or []) if isinstance(report, Mapping) else []
+                if not items:
+                    raise ValueError(f"未找到平台 {platform_key} 的体检报告")
+                plan = await asyncio.to_thread(emulator_health.build_repair_plan, items[0])
+            else:
+                plan = await asyncio.to_thread(emulator_health.build_repair_plan, report)
+        except ValueError as exc:
+            raise ValueError(f"模拟器平台参数非法：{exc}") from exc
+        except Exception as exc:
+            config.logger.warning("生成模拟器修复计划失败: %s", exc)
+            return {
+                "safe": True,
+                "ok": False,
+                "actions": [],
+                "manual_steps": [],
+                "items": [],
+                "requires_user_files": False,
+                "error": str(exc),
+                "message": f"生成模拟器修复计划失败：{exc}",
+            }
+        result = dict(plan) if isinstance(plan, Mapping) else {"safe": True, "ok": False, "actions": []}
+        result["platforms"] = [platform_key] if platform_key else list(emulator_health.SUPPORTED_PLATFORMS)
+        result.setdefault("message", "修复计划已生成（仅描述动作，不会自动执行）")
+        return result
+
+    # ------------------------------------------------------------------
+    # 6) 游玩统计（records 累计 + 内存中的进行中会话）
+    # ------------------------------------------------------------------
+
+    async def _collect_playtime_session_events(self) -> List[Dict[str, Any]]:
+        """把内存中正在进行的游玩会话转成 playtime_stats 的会话事件。"""
+        try:
+            async with self._playtime_lock:
+                sessions = dict(self._playtime_sessions or {})
+        except Exception:
+            return []
+        events: List[Dict[str, Any]] = []
+        for session in sessions.values():
+            if not isinstance(session, Mapping):
+                continue
+            game_id = str(session.get("game_id") or "").strip()
+            install_path = str(session.get("install_path") or "").strip()
+            started_at = max(0, _safe_int(session.get("started_at"), 0))
+            if started_at <= 0:
+                continue
+            record = self._find_installed_record(game_id=game_id, install_path=install_path)
+            if record is None and game_id:
+                record = self._find_installed_record(game_id=game_id)
+            events.append(
+                {
+                    "game_id": game_id,
+                    "title": str(getattr(record, "game_title", "") or ""),
+                    "platform": str(getattr(record, "platform", "") or ""),
+                    "started_at": started_at,
+                }
+            )
+        return events
+
+    async def get_playtime_stats(
+        self, period: str = "week", now: Any = None
+    ) -> Dict[str, Any]:
+        """游玩统计 / 周报 / 月报。
+
+        - ``period``：``week`` / ``month`` / ``all``；
+        - 用已安装记录的累计时长 + 内存中的进行中会话聚合；
+        - 没有会话历史时仍返回 records 的累计值（周/月报表为空但不会报错）。
+        """
+        normalized = str(period or "week").strip().lower()
+        if normalized in {"weekly", "week"}:
+            normalized = "week"
+        elif normalized in {"monthly", "month"}:
+            normalized = "month"
+        elif normalized == "all":
+            normalized = "all"
+        else:
+            raise ValueError("period 仅支持 week / month / all")
+
+        now_ts = self._feature_timestamp(now)
+        records = list(self.store.installed_games or [])
+        sessions = await self._collect_playtime_session_events()
+        try:
+            overview = await asyncio.to_thread(
+                playtime_stats.aggregate,
+                records,
+                sessions,
+                now=now_ts,
+                top_n=5,
+            )
+        except Exception as exc:
+            raise ValueError(f"聚合游玩统计失败：{exc}") from exc
+
+        result: Dict[str, Any] = {
+            "period": normalized,
+            "generated_at": now_ts,
+            "totals": dict(overview.get("totals") or {}),
+            "per_game": list(overview.get("per_game") or []),
+            "per_platform": list(overview.get("per_platform") or []),
+            "top": list(overview.get("top") or []),
+            "recent": list(overview.get("recent") or []),
+            "session_events": len(sessions),
+            "sessions_available": bool(sessions),
+        }
+        try:
+            if normalized == "week":
+                report = await asyncio.to_thread(
+                    playtime_stats.weekly_report,
+                    records,
+                    sessions,
+                    week_start=now_ts,
+                    now=now_ts,
+                    top_n=5,
+                )
+                result["label"] = str(report.get("label") or "")
+                result["period_seconds"] = max(0, _safe_int(report.get("total_seconds"), 0))
+                result["period_sessions"] = max(0, _safe_int(report.get("total_sessions"), 0))
+                result["report"] = report
+            elif normalized == "month":
+                report = await asyncio.to_thread(
+                    playtime_stats.monthly_report,
+                    records,
+                    sessions,
+                    month_start=now_ts,
+                    now=now_ts,
+                    top_n=5,
+                )
+                result["label"] = str(report.get("label") or "")
+                result["period_seconds"] = max(0, _safe_int(report.get("total_seconds"), 0))
+                result["period_sessions"] = max(0, _safe_int(report.get("total_sessions"), 0))
+                result["report"] = report
+            else:
+                result["label"] = "全部"
+                result["period_seconds"] = max(0, _safe_int(result["totals"].get("playtime_seconds"), 0))
+                result["period_sessions"] = max(0, _safe_int(result["totals"].get("sessions"), 0))
+                result["report"] = overview
+        except ValueError as exc:
+            raise ValueError(f"生成游玩周/月报失败：{exc}") from exc
+
+        if sessions:
+            result["message"] = "统计已包含当前进行中的游玩会话"
+        elif not records:
+            result["message"] = "还没有已安装游戏记录，暂无游玩数据"
+        else:
+            result["message"] = "没有历史会话明细，仅返回已安装记录的累计时长"
+        return result
+
+    # ------------------------------------------------------------------
+    # 7) 共享配置评分（1-5 星）
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _shared_rating_average(value: Any) -> float:
+        """评分均值归一化（0.0 ~ 5.0，保留两位小数）。"""
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return 0.0
+        if number != number:  # NaN
+            return 0.0
+        return round(min(5.0, max(0.0, number)), 2)
+
+    @staticmethod
+    def _shared_profile_tags(value: Any) -> List[str]:
+        """兼容列表/逗号字符串两种兼容标签格式，去重并限制数量。"""
+        raw_items: List[Any]
+        if isinstance(value, (list, tuple, set)):
+            raw_items = list(value)
+        elif value is None:
+            return []
+        else:
+            text = str(value or "").strip()
+            if not text:
+                return []
+            raw_items = re.split(r"[,|，、]+", text)
+        tags: List[str] = []
+        for raw in raw_items:
+            text = " ".join(str(raw or "").split())[:40]
+            if text and text not in tags:
+                tags.append(text)
+            if len(tags) >= 20:
+                break
+        return tags
+
+    async def rate_shared_game_profile(
+        self, profile_id: str = "", rating: Any = 0
+    ) -> Dict[str, Any]:
+        """给一条共享启动配置评 1-5 星（写操作，服务端 400/403 返回可读错误）。"""
+        target = str(profile_id or "").strip()
+        if not target:
+            raise ValueError("profile_id is empty")
+        if isinstance(rating, bool):
+            raise ValueError("评分必须是 1-5 的整数")
+        if isinstance(rating, float):
+            if not rating.is_integer():
+                raise ValueError("评分必须是 1-5 的整数")
+            score = int(rating)
+        else:
+            try:
+                score = int(rating)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("评分必须是 1-5 的整数") from exc
+        if score < 1 or score > 5:
+            raise ValueError("评分必须是 1-5 的整数")
+
+        try:
+            base, device_id = await self.profile_share_context()
+        except ValueError as exc:
+            raise ValueError("网络不可用，请稍后重试") from exc
+        try:
+            remote = await profile_share_client.rate_profile(
+                target, device_id, score, base_url=base
+            )
+        except asyncio.CancelledError:
+            raise
+        except profile_share_client.ProfileShareError as exc:
+            raise ValueError(str(exc) or "评分失败") from exc
+        except community_client.CommunityBannedError as exc:
+            raise ValueError(str(exc) or COMMUNITY_BANNED_MESSAGE) from exc
+        except Exception as exc:
+            config.logger.warning("共享配置评分失败 id=%s: %s", target, exc)
+            remote = None
+        if not isinstance(remote, Mapping):
+            raise ValueError("评分失败，请稍后重试")
+
+        my_rating = max(1, min(5, _safe_int(remote.get("my_rating"), score) or score))
+        return {
+            "profile_id": target,
+            "rating": score,
+            "rating_avg": self._shared_rating_average(remote.get("rating_avg")),
+            "rating_count": max(0, self._community_safe_int(remote.get("rating_count"))),
+            "my_rating": my_rating,
+            "message": str(remote.get("message") or "评分成功"),
+            "source": "server",
+            "offline": False,
+        }

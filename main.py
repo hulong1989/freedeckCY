@@ -1273,3 +1273,317 @@ class Plugin:
             return {"status": "success", "data": data}
         except Exception as exc:
             return {"status": "error", "message": str(exc), "data": {}}
+
+    # ------------------- 新能力：本地导入 / 存档 / 备份 / 队列 / 体检 / 统计 -------------------
+
+    @staticmethod
+    def _feature_bool(value: Any, default: bool = False) -> bool:
+        """前端 payload 的 bool 可能是字符串，统一归一化。"""
+        if isinstance(value, bool):
+            return value
+        if value is None:
+            return default
+        if isinstance(value, (int, float)):
+            return bool(value)
+        text = str(value).strip().lower()
+        if text in {"1", "true", "yes", "on", "y"}:
+            return True
+        if text in {"0", "false", "no", "off", "n", ""}:
+            return False
+        return default
+
+    @staticmethod
+    def _feature_ok(data: Any, message: str = "") -> dict:
+        """新能力 callable 统一成功外壳：{status, message, data}。"""
+        payload = data if isinstance(data, dict) else {"value": data}
+        text = str(message or "").strip()
+        if not text:
+            text = str(payload.get("message") or "")
+        return {"status": "success", "message": text, "data": payload}
+
+    @staticmethod
+    def _feature_error(exc: BaseException) -> dict:
+        """新能力 callable 统一错误外壳：{status, message, data}。"""
+        text = str(exc or "").strip() or "操作失败"
+        return {"status": "error", "message": text, "data": {}}
+
+    async def scan_tianyi_local_games(
+        self,
+        payload=None,
+        roots=None,
+        max_depth: int = 6,
+    ) -> dict:
+        """扫描本地 ROM/游戏目录，返回导入计划（默认下载目录 + 安装目录）。"""
+        try:
+            if isinstance(payload, dict):
+                if "roots" in payload:
+                    roots = payload.get("roots")
+                if "max_depth" in payload:
+                    max_depth = payload.get("max_depth")
+            elif isinstance(payload, (list, tuple)) and roots is None:
+                roots = list(payload)
+            data = await self._get_tianyi_service().scan_local_games(
+                roots,
+                max_depth=max_depth,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def import_tianyi_local_games(self, payload=None, items=None) -> dict:
+        """导入选中的本地游戏条目（去重、不复制/解压文件、尽力建快捷方式）。"""
+        try:
+            if isinstance(payload, dict):
+                items = payload.get("items", items)
+            elif isinstance(payload, (list, tuple)) and items is None:
+                items = list(payload)
+            data = await self._get_tianyi_service().import_local_games(items)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def create_tianyi_save_vault_snapshot(
+        self,
+        payload=None,
+        game_id: str = "",
+        reason: str = "manual",
+    ) -> dict:
+        """为已安装游戏创建本地存档快照索引（只索引，不复制存档）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                reason = str(payload.get("reason", reason) or "manual")
+            data = await self._get_tianyi_service().create_save_vault_snapshot(
+                game_id,
+                reason=reason,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def list_tianyi_save_vault(self, payload=None, game_id: str = "") -> dict:
+        """列出本地存档快照（传 game_id 时只列该游戏）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+            data = await self._get_tianyi_service().list_save_vault(game_id)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def delete_tianyi_save_vault_snapshot(
+        self,
+        payload=None,
+        game_id: str = "",
+        snapshot_id: str = "",
+    ) -> dict:
+        """删除一条本地存档快照索引（不删除真实存档文件）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                snapshot_id = str(payload.get("snapshot_id", snapshot_id) or "")
+            data = await self._get_tianyi_service().delete_save_vault_snapshot(
+                game_id=game_id,
+                snapshot_id=snapshot_id,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def build_tianyi_save_vault_restore_plan(
+        self,
+        payload=None,
+        game_id: str = "",
+        snapshot_id: str = "",
+        target_root: str = "",
+        allowed_roots=None,
+    ) -> dict:
+        """生成存档恢复计划（只读；不会自动执行恢复）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                snapshot_id = str(payload.get("snapshot_id", snapshot_id) or "")
+                target_root = str(payload.get("target_root", target_root) or "")
+                allowed_roots = payload.get("allowed_roots", allowed_roots)
+            data = await self._get_tianyi_service().build_save_vault_restore_plan(
+                game_id=game_id,
+                snapshot_id=snapshot_id,
+                target_root=target_root,
+                allowed_roots=allowed_roots,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def export_tianyi_backup(
+        self,
+        payload=None,
+        zip_path: str = "",
+        include_cloud_index: bool = True,
+        include_covers: bool = False,
+    ) -> dict:
+        """导出插件状态备份 zip（默认写到下载目录，不含登录凭据）。"""
+        try:
+            if isinstance(payload, dict):
+                zip_path = str(payload.get("zip_path", zip_path) or "")
+                include_cloud_index = payload.get("include_cloud_index", include_cloud_index)
+                include_covers = payload.get("include_covers", include_covers)
+            elif isinstance(payload, str) and not zip_path:
+                zip_path = payload
+            data = await self._get_tianyi_service().export_backup(
+                zip_path=zip_path,
+                include_cloud_index=self._feature_bool(include_cloud_index, True),
+                include_covers=self._feature_bool(include_covers, False),
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def inspect_tianyi_backup(self, payload=None, zip_path: str = "") -> dict:
+        """读取备份包清单（不执行包内内容）。"""
+        try:
+            if isinstance(payload, dict):
+                zip_path = str(payload.get("zip_path", zip_path) or "")
+            elif isinstance(payload, str) and not zip_path:
+                zip_path = payload
+            data = await self._get_tianyi_service().inspect_backup(zip_path)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def build_tianyi_backup_restore_plan(
+        self,
+        payload=None,
+        zip_path: str = "",
+        target_state_dir: str = "",
+        path_map=None,
+        overwrite: bool = False,
+    ) -> dict:
+        """生成备份恢复计划（只读；不会自动写入）。"""
+        try:
+            if isinstance(payload, dict):
+                zip_path = str(payload.get("zip_path", zip_path) or "")
+                target_state_dir = str(payload.get("target_state_dir", target_state_dir) or "")
+                path_map = payload.get("path_map", path_map)
+                overwrite = payload.get("overwrite", overwrite)
+            elif isinstance(payload, str) and not zip_path:
+                zip_path = payload
+            data = await self._get_tianyi_service().build_backup_restore_plan(
+                zip_path=zip_path,
+                target_state_dir=target_state_dir,
+                path_map=path_map,
+                overwrite=self._feature_bool(overwrite, False),
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def restore_tianyi_backup(
+        self,
+        payload=None,
+        zip_path: str = "",
+        target_state_dir: str = "",
+        plan=None,
+        dry_run: bool = True,
+    ) -> dict:
+        """恢复备份（默认 dry_run=True；显式 false 且传 plan 才会写盘）。"""
+        try:
+            if isinstance(payload, dict):
+                zip_path = str(payload.get("zip_path", zip_path) or "")
+                target_state_dir = str(payload.get("target_state_dir", target_state_dir) or "")
+                plan = payload.get("plan", plan)
+                if "dry_run" in payload:
+                    dry_run = payload.get("dry_run")
+            elif isinstance(payload, str) and not zip_path:
+                zip_path = payload
+            data = await self._get_tianyi_service().restore_backup(
+                zip_path=zip_path,
+                target_state_dir=target_state_dir,
+                plan=plan,
+                dry_run=self._feature_bool(dry_run, True),
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def get_tianyi_download_queue(
+        self,
+        payload=None,
+        status: str = "",
+        include_complete: bool = True,
+    ) -> dict:
+        """读取独立下载队列统计与任务列表（只读，不替换现有下载流程）。"""
+        try:
+            if isinstance(payload, dict):
+                status = str(payload.get("status", status) or "")
+                include_complete = payload.get("include_complete", include_complete)
+            elif isinstance(payload, str) and not status:
+                status = payload
+            data = await self._get_tianyi_service().get_download_queue_stats(
+                status=status or None,
+                include_complete=self._feature_bool(include_complete, True),
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def get_tianyi_emulator_health(self, payload=None, platforms=None) -> dict:
+        """模拟器环境体检（只探测，不下载/不写盘）。"""
+        try:
+            if isinstance(payload, dict):
+                platforms = payload.get("platforms", platforms)
+            elif isinstance(payload, (str, list, tuple)) and platforms is None:
+                platforms = payload
+            data = await self._get_tianyi_service().get_emulator_health(platforms)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def get_tianyi_emulator_repair_plan(self, payload=None, platform: str = "") -> dict:
+        """模拟器修复计划（只返回动作描述，不执行）。"""
+        try:
+            if isinstance(payload, dict):
+                platform = str(payload.get("platform", platform) or "")
+            elif isinstance(payload, str) and not platform:
+                platform = payload
+            data = await self._get_tianyi_service().get_emulator_repair_plan(platform or None)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def get_tianyi_playtime_stats(self, payload=None, period: str = "week", now=None) -> dict:
+        """游玩统计 / 周报 / 月报（period=week|month|all）。"""
+        try:
+            if isinstance(payload, dict):
+                period = str(payload.get("period", period) or "week")
+                now = payload.get("now", now)
+            elif isinstance(payload, str) and payload.strip():
+                period = payload
+            data = await self._get_tianyi_service().get_playtime_stats(
+                period=period,
+                now=now,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def rate_tianyi_shared_profile(
+        self,
+        payload=None,
+        profile_id: str = "",
+        rating=0,
+    ) -> dict:
+        """给共享启动配置评分（1-5 星；服务端 400/403 返回可读错误）。"""
+        try:
+            if isinstance(payload, dict):
+                profile_id = str(payload.get("profile_id", profile_id) or "")
+                rating = payload.get("rating", rating)
+            elif isinstance(payload, str) and not profile_id:
+                profile_id = payload
+            data = await self._get_tianyi_service().rate_shared_game_profile(
+                profile_id=profile_id,
+                rating=rating,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)

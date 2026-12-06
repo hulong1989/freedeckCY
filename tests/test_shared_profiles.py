@@ -283,6 +283,11 @@ _SHARED_ITEM_KEYS = {
     "notes",
     "updated_at",
     "downloads",
+    "rating_avg",
+    "rating_count",
+    "my_rating",
+    "compat_tags",
+    "tested_app_version",
 }
 
 
