@@ -207,6 +207,11 @@ const listTianyiGameModProfiles = callable("list_tianyi_game_mod_profiles");
 const createTianyiGameModProfile = callable("create_tianyi_game_mod_profile");
 const applyTianyiGameModProfile = callable("apply_tianyi_game_mod_profile");
 const deleteTianyiGameModProfile = callable("delete_tianyi_game_mod_profile");
+const getTianyiGameModLoader = callable("get_tianyi_game_mod_loader");
+const installTianyiGameModLoader = callable("install_tianyi_game_mod_loader");
+const getTianyiGameModDependencies = callable("get_tianyi_game_mod_dependencies");
+const checkTianyiGameModGameUpdates = callable("check_tianyi_game_mod_game_updates");
+const openTianyiGameModFolder = callable("open_tianyi_game_mod_folder");
 const PANEL_REQUEST_TIMEOUT_MS = 6000;
 const PANEL_POLL_MODE_ACTIVE = "active";
 const PANEL_POLL_MODE_IDLE = "idle";
@@ -5048,11 +5053,104 @@ function GameLaunchProfileSection({ item, installed }) {
     return (SP_JSX.jsx("div", { className: "fdc-detail-section fdc-launch-profile", children: SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs(DFL.PanelSection, { title: "启动配置", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "为本游戏单独设置启动参数、Proton 工具与模拟器参数；保存后按安装状态应用。" }) }), loading ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.8 }, children: "读取启动配置中..." }) })) : null, isPc ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "启动参数", description: "PC 启动参数，追加在启动命令之后", placeholder: "例如 -windowed -novid", value: launchArgs, disabled: busy, onChange: (event) => setLaunchArgs(getTextFieldValue(event)) }) })) : null, isPc ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "Proton 工具", description: "auto 为自动检测；none 表示不写 Proton 映射", placeholder: "auto / experimental / GE-Proton9-xx / none", value: protonTool, disabled: busy, onChange: (event) => setProtonTool(getTextFieldValue(event)) }) })) : null, showEmulatorArgs ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "模拟器参数", description: "模拟器额外参数，追加在启动命令中", placeholder: "例如 -fullscreen", value: emulatorArgs, disabled: busy, onChange: (event) => setEmulatorArgs(getTextFieldValue(event)) }) })) : null, showEnvField ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "环境变量", description: "每行一个 KEY=VALUE；仅对模拟器游戏生效", placeholder: "KEY=VALUE，每行一个", value: envText, disabled: busy, onChange: (event) => setEnvText(getTextFieldValue(event)) }) })) : null, SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "备注", description: "可选，仅保存在本机", placeholder: "可选，仅保存在本机", value: notes, disabled: busy, onChange: (event) => setNotes(getTextFieldValue(event)) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" }, children: [SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onSave(), disabled: controlsDisabled, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: saving ? "保存中..." : "保存配置" }), SP_JSX.jsx(DFL.DialogButton, { onClick: onReset, disabled: controlsDisabled, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: resetting ? "恢复中..." : "恢复默认配置" }), SP_JSX.jsx(DFL.DialogButton, { onClick: onShareProfile, disabled: controlsDisabled || !hasLocalProfile, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: "分享到社区" }), SP_JSX.jsx(DFL.DialogButton, { onClick: onToggleSharedProfiles, disabled: controlsDisabled, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: sharedOpen ? "收起社区配置" : "社区配置" }), error ? (SP_JSX.jsx(DFL.DialogButton, { onClick: () => void load(), disabled: busy, style: { width: "auto", minWidth: "90px", flex: "0 0 auto" }, children: "重试" })) : null] }) }), !loading && !error && !hasLocalProfile ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75 }, children: "先保存本机配置后再分享" }) })) : null, statusText ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: statusColor, wordBreak: "break-word" }, children: statusText }) })) : null] }), sharedSection] }) }));
 }
 const MOD_PICK_START_PATH = "/home/deck/Downloads";
+// 与后端 mod_archive.SUPPORTED_EXTENSIONS 保持一致；长后缀在前，便于阅读。
+const MOD_ARCHIVE_SUFFIXES = [".tar.gz", ".tgz", ".zip", ".tar", ".7z", ".rar"];
+function isGameModArchivePath(path) {
+    const lowered = String(path || "").trim().toLowerCase();
+    if (!lowered)
+        return false;
+    return MOD_ARCHIVE_SUFFIXES.some((suffix) => lowered.endsWith(suffix));
+}
+const GAME_MOD_LOADER_DEFAULT_KINDS = [
+    { kind: "beplinex", name: "BepInEx" },
+    { kind: "melonloader", name: "MelonLoader" },
+    { kind: "smapi", name: "SMAPI" },
+    { kind: "skse", name: "SKSE" },
+    { kind: "reshade", name: "ReShade" },
+];
+const GAME_MOD_LOADER_LABELS = {
+    beplinex: "BepInEx",
+    bepinex: "BepInEx",
+    melonloader: "MelonLoader",
+    smapi: "SMAPI",
+    skse: "SKSE",
+    reshade: "ReShade",
+    thunderstore: "Thunderstore",
+    generic: "通用",
+};
+const GAME_MOD_KIND_LABELS = {
+    "code-mod": "代码 Mod",
+    "content-pack": "内容包",
+    "shader": "着色器",
+    "preset": "预设",
+    "unknown": "未知类型",
+};
 function gameModConflictCount(value) {
     if (Array.isArray(value))
         return value.length;
     const count = Number(value || 0);
     return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+}
+function gameModLoaderLabel(kind) {
+    const key = String(kind || "").trim().toLowerCase();
+    if (!key)
+        return "";
+    if (Object.prototype.hasOwnProperty.call(GAME_MOD_LOADER_LABELS, key))
+        return GAME_MOD_LOADER_LABELS[key];
+    return String(kind || "").trim();
+}
+function gameModLoaderName(entry) {
+    const name = String((entry && entry.name) || "").trim();
+    if (name)
+        return name;
+    return gameModLoaderLabel(entry && entry.kind);
+}
+function gameModKindLabel(kind) {
+    const key = String(kind || "").trim().toLowerCase();
+    if (!key)
+        return "";
+    if (Object.prototype.hasOwnProperty.call(GAME_MOD_KIND_LABELS, key))
+        return GAME_MOD_KIND_LABELS[key];
+    return String(kind || "").trim();
+}
+function normalizeGameModWarnings(value) {
+    const list = Array.isArray(value) ? value : [];
+    const warnings = [];
+    for (const entry of list) {
+        const text = String(entry || "").trim();
+        if (text && !warnings.includes(text))
+            warnings.push(text);
+    }
+    return warnings;
+}
+function normalizeGameModDependencyList(value) {
+    const result = [];
+    const pushDependency = (rawId, rawVersion, rawRequired) => {
+        const id = String(rawId || "").trim();
+        if (!id || result.some((entry) => entry.id === id))
+            return;
+        result.push({
+            id: id,
+            version: String(rawVersion || "").trim(),
+            required: rawRequired === undefined ? true : Boolean(rawRequired),
+        });
+    };
+    if (Array.isArray(value)) {
+        for (const entry of value) {
+            if (typeof entry === "string") {
+                pushDependency(entry, "", true);
+                continue;
+            }
+            if (!entry || typeof entry !== "object")
+                continue;
+            pushDependency(entry.id || entry.unique_id || entry.uniqueId || entry.name, entry.version, entry.required);
+        }
+    }
+    else if (value && typeof value === "object") {
+        for (const key of Object.keys(value))
+            pushDependency(key, value[key], true);
+    }
+    return result;
 }
 function normalizeGameModConflicts(value) {
     const list = Array.isArray(value) ? value : [];
@@ -5101,10 +5199,12 @@ function normalizeGameModItems(value) {
         if (!id)
             continue;
         const priority = Number(entry.priority);
+        const metadata = entry.metadata && typeof entry.metadata === "object" ? entry.metadata : {};
+        const rawConfidence = Number(entry.confidence !== undefined ? entry.confidence : metadata.confidence);
         items.push({
             id: id,
-            name: String(entry.name || id).trim() || id,
-            version: String(entry.version || "").trim(),
+            name: String(entry.name || metadata.name || id).trim() || id,
+            version: String(entry.version || metadata.version || "").trim(),
             enabled: Boolean(entry.enabled),
             priority: Number.isFinite(priority) ? priority : 100,
             file_count: Math.max(0, Math.floor(Number(entry.file_count || 0) || 0)),
@@ -5112,6 +5212,13 @@ function normalizeGameModItems(value) {
             conflicts: Array.isArray(entry.conflicts) ? entry.conflicts : [],
             conflicts_count: gameModConflictCount(entry.conflicts),
             created_at: Number(entry.created_at || 0),
+            author: String(entry.author || metadata.author || "").trim(),
+            description: String(entry.description || metadata.description || "").trim(),
+            loader: String(entry.loader || metadata.loader || "").trim(),
+            kind: String(entry.kind || metadata.kind || "").trim(),
+            confidence: Number.isFinite(rawConfidence) ? Math.max(0, Math.min(1, rawConfidence)) : -1,
+            warnings: normalizeGameModWarnings(entry.warnings !== undefined ? entry.warnings : metadata.warnings),
+            dependencies: normalizeGameModDependencyList(entry.dependencies !== undefined ? entry.dependencies : metadata.dependencies),
         });
     }
     items.sort((left, right) => {
@@ -5124,6 +5231,341 @@ function normalizeGameModItems(value) {
     });
     return items;
 }
+function normalizeGameModLoaderCandidates(value) {
+    const list = Array.isArray(value) ? value : [];
+    const candidates = [];
+    const seen = new Set();
+    for (const entry of list) {
+        if (!entry || typeof entry !== "object")
+            continue;
+        const kind = String(entry.kind || entry.loader_kind || entry.id || "").trim().toLowerCase();
+        if (!kind || seen.has(kind))
+            continue;
+        seen.add(kind);
+        const name = String(entry.name || entry.display_name || "").trim() || gameModLoaderLabel(kind);
+        candidates.push({
+            kind: kind,
+            name: name,
+            installed: Boolean(entry.installed),
+            version: String(entry.version || "").trim(),
+            marker: String(entry.marker || "").trim(),
+            mod_dir: String(entry.mod_dir || "").trim(),
+            recommended: Boolean(entry.recommended),
+            reason: String(entry.reason || "").trim(),
+        });
+    }
+    return candidates;
+}
+function normalizeGameModLoaderInstalled(value) {
+    const installed = [];
+    const pushInstalled = (rawKind, rawVersion, rawModDir) => {
+        const kind = String(rawKind || "").trim().toLowerCase();
+        if (!kind)
+            return;
+        const version = String(rawVersion || "").trim();
+        const modDir = String(rawModDir || "").trim();
+        const existing = installed.find((entry) => entry.kind === kind);
+        if (existing) {
+            if (!existing.version && version)
+                existing.version = version;
+            if (!existing.mod_dir && modDir)
+                existing.mod_dir = modDir;
+            return;
+        }
+        installed.push({ kind: kind, name: gameModLoaderLabel(kind), version: version, mod_dir: modDir });
+    };
+    if (Array.isArray(value)) {
+        for (const entry of value) {
+            if (typeof entry === "string")
+                pushInstalled(entry, "", "");
+            else if (entry && typeof entry === "object")
+                pushInstalled(entry.kind || entry.loader_kind || entry.id, entry.version, entry.mod_dir);
+        }
+    }
+    else if (typeof value === "string") {
+        pushInstalled(value, "", "");
+    }
+    else if (value && typeof value === "object") {
+        if (value.kind || value.loader_kind) {
+            pushInstalled(value.kind || value.loader_kind, value.version, value.mod_dir);
+        }
+        else {
+            for (const key of Object.keys(value)) {
+                const entry = value[key];
+                if (entry === false || entry === null || entry === undefined)
+                    continue;
+                if (entry && typeof entry === "object")
+                    pushInstalled(entry.kind || entry.loader_kind || key, entry.version, entry.mod_dir);
+                else
+                    pushInstalled(key, typeof entry === "string" ? entry : "", "");
+            }
+        }
+    }
+    return installed;
+}
+function normalizeGameModLoaderState(value) {
+    const data = value && typeof value === "object" ? value : {};
+    const candidates = normalizeGameModLoaderCandidates(data.candidates);
+    const installed = normalizeGameModLoaderInstalled(data.installed);
+    for (const candidate of candidates) {
+        if (!candidate.installed)
+            continue;
+        if (installed.some((entry) => entry.kind === candidate.kind))
+            continue;
+        installed.push({ kind: candidate.kind, name: candidate.name, version: candidate.version, mod_dir: candidate.mod_dir });
+    }
+    const installedKinds = new Set(installed.map((entry) => entry.kind));
+    for (const candidate of candidates)
+        candidate.installed = candidate.installed || installedKinds.has(candidate.kind);
+    let recommended = "";
+    const rawRecommended = data.recommended;
+    if (typeof rawRecommended === "string")
+        recommended = rawRecommended.trim().toLowerCase();
+    else if (rawRecommended && typeof rawRecommended === "object")
+        recommended = String(rawRecommended.kind || rawRecommended.loader_kind || "").trim().toLowerCase();
+    let recommendedCandidate = candidates.find((candidate) => candidate.recommended) || null;
+    if (!recommendedCandidate && recommended)
+        recommendedCandidate = candidates.find((candidate) => candidate.kind === recommended) || null;
+    if (!recommended && recommendedCandidate)
+        recommended = recommendedCandidate.kind;
+    const recommendedInstalled = Boolean(recommended) && installedKinds.has(recommended);
+    const modDir = String(data.mod_dir || data.modDir || "").trim()
+        || (recommendedCandidate ? recommendedCandidate.mod_dir : "")
+        || (installed.length > 0 ? installed[0].mod_dir : "");
+    return {
+        game_id: String(data.game_id || "").trim(),
+        game_root: String(data.game_root || "").trim(),
+        unity: Boolean(data.unity),
+        mono: Boolean(data.mono),
+        il2cpp: Boolean(data.il2cpp),
+        candidates: candidates,
+        installed: installed,
+        recommended: recommended,
+        recommendedCandidate: recommendedCandidate,
+        recommendedInstalled: recommendedInstalled,
+        mod_dir: modDir,
+    };
+}
+function normalizeGameModDependencyName(value) {
+    if (typeof value === "string")
+        return value.trim();
+    if (!value || typeof value !== "object")
+        return "";
+    return String(value.id || value.name || value.mod_id || "").trim();
+}
+function normalizeGameModDependencies(value) {
+    const data = value && typeof value === "object" ? value : {};
+    const missing = [];
+    const rawMissing = Array.isArray(data.missing) ? data.missing : [];
+    for (const entry of rawMissing) {
+        if (!entry || typeof entry !== "object")
+            continue;
+        const mod = String(entry.mod || entry.mod_id || entry.mod_name || entry.name || "").trim();
+        const id = String(entry.id || entry.dependency || entry.dep_id || "").trim();
+        if (!mod && !id)
+            continue;
+        missing.push({ mod: mod, id: id, version: String(entry.version || "").trim() });
+    }
+    const mismatched = [];
+    const rawMismatched = Array.isArray(data.mismatched) ? data.mismatched : [];
+    for (const entry of rawMismatched) {
+        if (!entry || typeof entry !== "object")
+            continue;
+        const mod = String(entry.mod || entry.mod_id || entry.mod_name || entry.name || "").trim();
+        const id = String(entry.id || entry.dependency || entry.dep_id || "").trim();
+        if (!mod && !id)
+            continue;
+        mismatched.push({
+            mod: mod,
+            id: id,
+            version: String(entry.version || entry.required || "").trim(),
+            actual: String(entry.actual || entry.actual_version || entry.installed || "").trim(),
+            optional: Boolean(entry.optional),
+        });
+    }
+    const cycles = [];
+    const rawCycles = Array.isArray(data.cycles) ? data.cycles : [];
+    for (const entry of rawCycles) {
+        let ids = [];
+        if (Array.isArray(entry))
+            ids = entry.map(normalizeGameModDependencyName).filter(Boolean);
+        else if (typeof entry === "string")
+            ids = entry.split(/\s*(?:->|→|>|,|;)\s*/).map((item) => item.trim()).filter(Boolean);
+        else {
+            const name = normalizeGameModDependencyName(entry);
+            if (name)
+                ids = [name];
+        }
+        if (ids.length > 0 && !cycles.some((cycle) => cycle.join("\u0000") === ids.join("\u0000")))
+            cycles.push(ids);
+    }
+    const warnings = normalizeGameModWarnings(data.warnings);
+    const order = [];
+    const rawOrder = Array.isArray(data.order) ? data.order : [];
+    for (const entry of rawOrder) {
+        const id = typeof entry === "string" ? entry.trim() : String((entry && (entry.id || entry.mod_id || entry.name)) || "").trim();
+        if (id && !order.includes(id))
+            order.push(id);
+    }
+    const modNames = {};
+    const rawMods = Array.isArray(data.mods) ? data.mods : [];
+    for (const entry of rawMods) {
+        if (!entry || typeof entry !== "object")
+            continue;
+        const name = String(entry.name || "").trim();
+        if (!name)
+            continue;
+        const nodeId = String(entry.id || "").trim();
+        const modId = String(entry.mod_id || "").trim();
+        if (nodeId)
+            modNames[nodeId] = name;
+        if (modId)
+            modNames[modId] = name;
+    }
+    const requiredMismatch = mismatched.some((entry) => !entry.optional);
+    const ok = data.ok === undefined || data.ok === null
+        ? (missing.length === 0 && cycles.length === 0 && !requiredMismatch)
+        : Boolean(data.ok);
+    return {
+        ok: ok,
+        missing: missing,
+        mismatched: mismatched,
+        cycles: cycles,
+        warnings: warnings,
+        order: order,
+        modNames: modNames,
+        hasErrors: !ok || missing.length > 0 || cycles.length > 0 || requiredMismatch,
+        issueCount: missing.length + mismatched.length + cycles.length,
+    };
+}
+function normalizeGameModGameUpdate(value) {
+    const data = value && typeof value === "object" ? value : {};
+    const normalizeSnapshot = (snapshot) => {
+        if (!snapshot || typeof snapshot !== "object")
+            return null;
+        const buildid = String(snapshot.buildid || snapshot.build_id || "").trim();
+        const lastUpdated = Number(snapshot.last_updated || 0);
+        return {
+            buildid: buildid,
+            last_updated: Number.isFinite(lastUpdated) ? lastUpdated : 0,
+            version_key: String(snapshot.version_key || "").trim(),
+        };
+    };
+    const changed = (Array.isArray(data.changed_fields) ? data.changed_fields : [])
+        .map((entry) => String(entry || "").trim())
+        .filter(Boolean);
+    const previous = normalizeSnapshot(data.previous);
+    const current = normalizeSnapshot(data.current);
+    const previousVersionKey = previous ? previous.version_key : "";
+    const currentVersionKey = current ? current.version_key : "";
+    // 只有双方都有 version_key 时才能可靠比较版本；有历史记录但版本未知时，
+    // 后端 updated=false 只代表“无法判断”，不能当成“未更新”（P2-1）。
+    const versionKnown = Boolean(previousVersionKey) && Boolean(currentVersionKey);
+    return {
+        updated: Boolean(data.updated),
+        previous: previous,
+        current: current,
+        version_known: versionKnown,
+        changed_fields: changed,
+        message: String(data.message || "").trim(),
+    };
+}
+function normalizeGameModInstallResult(value) {
+    const data = value && typeof value === "object" ? value : {};
+    const mod = data.mod && typeof data.mod === "object" ? data.mod : {};
+    const metadata = data.metadata && typeof data.metadata === "object"
+        ? data.metadata
+        : (mod.metadata && typeof mod.metadata === "object" ? mod.metadata : {});
+    const rawConfidence = Number(metadata.confidence !== undefined ? metadata.confidence : mod.confidence);
+    const rawDependencies = data.dependencies;
+    const dependencyReport = rawDependencies && typeof rawDependencies === "object" && !Array.isArray(rawDependencies)
+        && (rawDependencies.missing !== undefined || rawDependencies.mismatched !== undefined || rawDependencies.cycles !== undefined || rawDependencies.order !== undefined || rawDependencies.ok !== undefined)
+        ? normalizeGameModDependencies(rawDependencies)
+        : null;
+    let dependencySource = null;
+    if (Array.isArray(rawDependencies))
+        dependencySource = rawDependencies;
+    else if (metadata.dependencies !== undefined)
+        dependencySource = metadata.dependencies;
+    else if (mod.dependencies !== undefined)
+        dependencySource = mod.dependencies;
+    return {
+        name: String(metadata.name || mod.name || "").trim(),
+        version: String(metadata.version || mod.version || "").trim(),
+        author: String(metadata.author || "").trim(),
+        description: String(metadata.description || "").trim(),
+        loader: String(metadata.loader || mod.loader || "").trim(),
+        kind: String(metadata.kind || mod.kind || "").trim(),
+        confidence: Number.isFinite(rawConfidence) ? Math.max(0, Math.min(1, rawConfidence)) : -1,
+        warnings: normalizeGameModWarnings(metadata.warnings !== undefined ? metadata.warnings : mod.warnings),
+        dependencies: normalizeGameModDependencyList(dependencySource),
+        dependencyReport: dependencyReport,
+    };
+}
+function gameModDependencyIssueRows(report, modNameOf, keyPrefix, limit) {
+    const rows = [];
+    if (!report || typeof report !== "object")
+        return rows;
+    const nameOf = typeof modNameOf === "function" ? modNameOf : (value) => String(value || "");
+    const maxRows = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.floor(Number(limit)) : 12;
+    const pushRow = (key, color, children) => {
+        rows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { display: "flex", flexDirection: "column", gap: "2px", width: "100%", fontSize: "11px", lineHeight: 1.45, color: color, wordBreak: "break-word" }, children: children }) }, `${keyPrefix}_${key}`));
+    };
+    let shown = 0;
+    const missing = Array.isArray(report.missing) ? report.missing : [];
+    for (let index = 0; index < missing.length && shown < maxRows; index += 1) {
+        const entry = missing[index];
+        const modName = nameOf(entry.mod) || entry.mod || "Mod";
+        const depLabel = nameOf(entry.id) || entry.id || "未知依赖";
+        pushRow(`missing_${index}`, "#ffb4a8", SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+                "• ",
+                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: modName }),
+                " 需要 ",
+                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: depLabel }),
+                entry.version ? SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: ` ${entry.version}` }) : null,
+            ] }));
+        shown += 1;
+    }
+    const mismatched = Array.isArray(report.mismatched) ? report.mismatched : [];
+    for (let index = 0; index < mismatched.length && shown < maxRows; index += 1) {
+        const entry = mismatched[index];
+        const modName = nameOf(entry.mod) || entry.mod || "Mod";
+        const depLabel = nameOf(entry.id) || entry.id || "未知依赖";
+        pushRow(`mismatched_${index}`, entry.optional ? "#ffd479" : "#ffb4a8", SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+                "• ",
+                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: modName }),
+                " 需要 ",
+                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: depLabel }),
+                entry.version ? SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: ` ${entry.version}` }) : null,
+                "，",
+                SP_JSX.jsx("span", { children: "已安装版本：" }),
+                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: entry.actual || "未知" }),
+            ] }));
+        shown += 1;
+    }
+    const cycles = Array.isArray(report.cycles) ? report.cycles : [];
+    for (let index = 0; index < cycles.length && shown < maxRows; index += 1) {
+        const cycle = Array.isArray(cycles[index]) ? cycles[index] : [];
+        pushRow(`cycle_${index}`, "#ffb4a8", SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+                "• ",
+                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: cycle.map((modId) => nameOf(modId) || String(modId || "")).filter(Boolean).join(" → ") }),
+            ] }));
+        shown += 1;
+    }
+    const warnings = Array.isArray(report.warnings) ? report.warnings : [];
+    for (let index = 0; index < warnings.length && shown < maxRows; index += 1) {
+        pushRow(`warning_${index}`, "#ffd479", SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+                "• ",
+                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: String(warnings[index] || "") }),
+            ] }));
+        shown += 1;
+    }
+    const total = missing.length + mismatched.length + cycles.length + warnings.length;
+    if (total > shown) {
+        rows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", opacity: 0.7 }, children: [`…另有 ${total - shown} 个`, " 依赖问题"] }) }, `${keyPrefix}_more`));
+    }
+    return rows;
+}
 function GameModSection({ item, installed }) {
     const gameId = String(item?.game_id || "").trim();
     const [loading, setLoading] = SP_REACT.useState(Boolean(gameId));
@@ -5135,6 +5577,21 @@ function GameModSection({ item, installed }) {
     const [warning, setWarning] = SP_REACT.useState("");
     const [profileDraft, setProfileDraft] = SP_REACT.useState("");
     const [profileBusy, setProfileBusy] = SP_REACT.useState("");
+    const [loaderLoading, setLoaderLoading] = SP_REACT.useState(Boolean(gameId) && Boolean(installed));
+    const [loaderError, setLoaderError] = SP_REACT.useState("");
+    const [loaderState, setLoaderState] = SP_REACT.useState(null);
+    const [loaderPickPath, setLoaderPickPath] = SP_REACT.useState("");
+    const [loaderInstallBusy, setLoaderInstallBusy] = SP_REACT.useState(false);
+    const [depsLoading, setDepsLoading] = SP_REACT.useState(Boolean(gameId) && Boolean(installed));
+    const [depsError, setDepsError] = SP_REACT.useState("");
+    const [depsData, setDepsData] = SP_REACT.useState(null);
+    const [depsOpen, setDepsOpen] = SP_REACT.useState(false);
+    const [updateLoading, setUpdateLoading] = SP_REACT.useState(Boolean(gameId) && Boolean(installed));
+    const [updateError, setUpdateError] = SP_REACT.useState("");
+    const [updateData, setUpdateData] = SP_REACT.useState(null);
+    const [updateBusy, setUpdateBusy] = SP_REACT.useState(false);
+    const [folderBusy, setFolderBusy] = SP_REACT.useState(false);
+    const [installResult, setInstallResult] = SP_REACT.useState(null);
     const load = SP_REACT.useCallback(async () => {
         if (!gameId) {
             setLoading(false);
@@ -5177,9 +5634,95 @@ function GameModSection({ item, installed }) {
             setLoading(false);
         }
     }, [gameId]);
+    const loadLoader = SP_REACT.useCallback(async () => {
+        if (!gameId || !installed) {
+            setLoaderLoading(false);
+            setLoaderError("");
+            setLoaderState(null);
+            return;
+        }
+        setLoaderLoading(true);
+        setLoaderError("");
+        try {
+            const result = await withTimeout(getTianyiGameModLoader({ game_id: gameId }), 15000, "读取 Mod 加载器超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "读取 Mod 加载器失败");
+            setLoaderState(normalizeGameModLoaderState((result.data && typeof result.data === "object") ? result.data : {}));
+        }
+        catch (err) {
+            setLoaderError(errorText(err));
+            setLoaderState(null);
+        }
+        finally {
+            setLoaderLoading(false);
+        }
+    }, [gameId, installed]);
+    const loadDependencies = SP_REACT.useCallback(async () => {
+        if (!gameId || !installed) {
+            setDepsLoading(false);
+            setDepsError("");
+            setDepsData(null);
+            return;
+        }
+        setDepsLoading(true);
+        setDepsError("");
+        try {
+            const result = await withTimeout(getTianyiGameModDependencies({ game_id: gameId }), 15000, "读取 Mod 依赖超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "读取 Mod 依赖失败");
+            const normalized = normalizeGameModDependencies((result.data && typeof result.data === "object") ? result.data : {});
+            setDepsData(normalized);
+            if (normalized.hasErrors)
+                setDepsOpen(true);
+        }
+        catch (err) {
+            setDepsError(errorText(err));
+            setDepsData(null);
+        }
+        finally {
+            setDepsLoading(false);
+        }
+    }, [gameId, installed]);
+    const refreshGameModUpdate = SP_REACT.useCallback(async (manual) => {
+        if (!gameId || !installed) {
+            setUpdateLoading(false);
+            setUpdateError("");
+            setUpdateData(null);
+            return;
+        }
+        if (manual)
+            setUpdateBusy(true);
+        setUpdateLoading(true);
+        setUpdateError("");
+        try {
+            const result = await withTimeout(checkTianyiGameModGameUpdates({ game_id: gameId }), 20000, "检查游戏更新超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "检查游戏更新失败");
+            setUpdateData(normalizeGameModGameUpdate((result.data && typeof result.data === "object") ? result.data : {}));
+        }
+        catch (err) {
+            setUpdateError(errorText(err));
+            if (manual)
+                toastError(err);
+        }
+        finally {
+            setUpdateLoading(false);
+            if (manual)
+                setUpdateBusy(false);
+        }
+    }, [gameId, installed]);
     SP_REACT.useEffect(() => {
         void load();
     }, [load]);
+    SP_REACT.useEffect(() => {
+        void loadLoader();
+    }, [loadLoader]);
+    SP_REACT.useEffect(() => {
+        void loadDependencies();
+    }, [loadDependencies]);
+    SP_REACT.useEffect(() => {
+        void refreshGameModUpdate(false);
+    }, [refreshGameModUpdate]);
     const mods = data ? data.items : [];
     const conflicts = data ? data.conflicts : [];
     const profiles = data ? data.profiles : [];
@@ -5195,16 +5738,216 @@ function GameModSection({ item, installed }) {
         const matched = mods.find((mod) => mod.id === id);
         return matched ? matched.name : id;
     };
+    const dependencyNameById = (dependencyId) => {
+        const id = String(dependencyId || "").trim();
+        if (!id)
+            return "";
+        if (depsData && depsData.modNames && depsData.modNames[id])
+            return depsData.modNames[id];
+        if (installResult && installResult.dependencyReport && installResult.dependencyReport.modNames && installResult.dependencyReport.modNames[id])
+            return installResult.dependencyReport.modNames[id];
+        return modNameById(id);
+    };
     const buttonStyle = { width: "auto", minWidth: "96px", flex: "0 0 auto" };
     const rowStyle = { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" };
     const mutedTextStyle = { fontSize: "11px", lineHeight: 1.5, opacity: 0.78, wordBreak: "break-word" };
+    const cardStyle = { display: "flex", flexDirection: "column", gap: "5px", width: "100%", padding: "10px 12px", border: "1px solid rgba(255,255,255,0.10)", borderRadius: "10px", background: "rgba(255,255,255,0.04)" };
+    const baseBadgeStyle = { padding: "1px 8px", borderRadius: "999px", fontSize: "10px", fontWeight: 800, color: "#c3ccd6", background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.14)" };
+    const installedBadgeStyle = { padding: "1px 8px", borderRadius: "999px", fontSize: "10px", fontWeight: 800, color: "#dff7e4", background: "rgba(20,105,56,0.72)", border: "1px solid rgba(160,255,190,0.42)" };
+    const recommendedBadgeStyle = { padding: "1px 8px", borderRadius: "999px", fontSize: "10px", fontWeight: 800, color: "#0d2b2a", background: "rgba(101,214,192,0.85)", border: "1px solid rgba(101,214,192,0.55)" };
+    const chipTextStyle = { display: "inline-flex", alignItems: "center", gap: "4px", padding: "2px 8px", borderRadius: "999px", fontSize: "10px", color: "#dbe6f2", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)" };
+    const chipButtonStyle = { width: "auto", minWidth: "0", flex: "0 0 auto", padding: "5px 9px", minHeight: "28px", borderRadius: "999px", fontSize: "11px" };
+    const errorTextStyle = { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" };
+    const okTextStyle = { fontSize: "11px", lineHeight: 1.5, color: "#9fe6a8", wordBreak: "break-word" };
+    const warnTextStyle = { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" };
+    const infoTextStyle = { fontSize: "11px", lineHeight: 1.5, color: "#9eacbb", wordBreak: "break-word" };
+    const loaderCandidates = loaderState ? loaderState.candidates : [];
+    const loaderInstalled = loaderState ? loaderState.installed : [];
+    const loaderRecommendedKind = loaderState ? loaderState.recommended : "";
+    const loaderRecommendedCandidate = loaderState ? loaderState.recommendedCandidate : null;
+    const loaderRecommendedInstalled = loaderState ? Boolean(loaderState.recommendedInstalled) : false;
+    const loaderModDir = loaderState ? loaderState.mod_dir : "";
+    const loaderGameRoot = loaderState ? loaderState.game_root : "";
+    const loaderRuntimeLabels = [];
+    if (loaderState && loaderState.unity)
+        loaderRuntimeLabels.push("Unity");
+    if (loaderState && loaderState.mono)
+        loaderRuntimeLabels.push("Mono");
+    if (loaderState && loaderState.il2cpp)
+        loaderRuntimeLabels.push("IL2CPP");
+    const doInstallLoader = SP_REACT.useCallback(async (loaderKind, sourcePath) => {
+        const kind = String(loaderKind || "").trim().toLowerCase();
+        const path = String(sourcePath || "").trim();
+        if (!gameId || !installed || !kind || !path || loaderInstallBusy)
+            return;
+        setLoaderInstallBusy(true);
+        setLoaderError("");
+        setMessage("");
+        setWarning("");
+        setInstallResult(null);
+        try {
+            const result = await withTimeout(installTianyiGameModLoader({ game_id: gameId, loader_kind: kind, source_path: path }), 180000, "安装加载器超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "安装加载器失败");
+            const payload = (result.data && typeof result.data === "object") ? result.data : {};
+            const installedKind = String(payload.kind || kind).trim().toLowerCase();
+            const loaderLabel = gameModLoaderLabel(installedKind);
+            const installedVersion = String(payload.version || "").trim();
+            const successText = `加载器已安装：${loaderLabel}${installedVersion ? " " + installedVersion : ""}`;
+            toaster.toast({ title: "freedeckCY", body: successText });
+            setMessage(successText);
+            setLoaderPickPath("");
+            await Promise.all([loadLoader(), load()]);
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setLoaderInstallBusy(false);
+        }
+    }, [gameId, installed, load, loadLoader, loaderInstallBusy]);
+    const confirmLoaderInstall = SP_REACT.useCallback((loaderKind, sourcePath) => {
+        const kind = String(loaderKind || "").trim().toLowerCase();
+        const path = String(sourcePath || "").trim();
+        if (!kind || !path || loaderInstallBusy)
+            return;
+        const loaderLabel = gameModLoaderLabel(kind) || kind;
+        const installedEntry = loaderInstalled.find((entry) => entry.kind === kind) || null;
+        const installedVersionText = installedEntry && installedEntry.version ? ` ${installedEntry.version}` : "";
+        // P3-4：安装加载器会向游戏目录写入 DLL / 可执行文件，写入前明确二次确认。
+        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+            strTitle: translateString(installedEntry ? "确认重新安装 Mod 加载器？" : "确认安装 Mod 加载器？"),
+            strDescription: `${translateString("将向游戏目录写入 DLL / 可执行文件；被覆盖的原文件会先备份，安装失败会回滚。请只使用可信来源。")}\n${loaderLabel}${installedVersionText}\n${path}`,
+            strOKButtonText: translateString(installedEntry ? "重新安装" : "继续安装"),
+            strCancelButtonText: translateString("取消"),
+            onOK: () => {
+                void doInstallLoader(kind, path);
+            },
+            onCancel: () => { },
+        }));
+    }, [doInstallLoader, loaderInstallBusy, loaderInstalled]);
+    const beginLoaderInstall = SP_REACT.useCallback((sourcePath) => {
+        const path = String(sourcePath || "").trim();
+        if (!gameId || !installed || !path || loaderInstallBusy)
+            return;
+        setMessage("");
+        setWarning("");
+        const recommendedKind = String(loaderState && loaderState.recommended ? loaderState.recommended : "").trim().toLowerCase();
+        if (recommendedKind) {
+            setLoaderPickPath("");
+            confirmLoaderInstall(recommendedKind, path);
+            return;
+        }
+        setLoaderPickPath(path);
+    }, [confirmLoaderInstall, gameId, installed, loaderInstallBusy, loaderState]);
+    const onInstallLoader = SP_REACT.useCallback(async () => {
+        if (!gameId || !installed || loaderInstallBusy)
+            return;
+        let picked = null;
+        try {
+            picked = await openFilePicker(0 /* FileSelectionType.FILE */, MOD_PICK_START_PATH, true, false);
+        }
+        catch (pickError) {
+            toastError(pickError);
+            return;
+        }
+        const sourcePath = String(picked?.realpath || picked?.path || "").trim();
+        if (!sourcePath)
+            return;
+        if (!isGameModArchivePath(sourcePath)) {
+            toaster.toast({ title: "freedeckCY", body: "请选择 zip/tar/tgz/7z/rar 加载器压缩包，或使用「选择文件夹」" });
+            return;
+        }
+        beginLoaderInstall(sourcePath);
+    }, [beginLoaderInstall, gameId, installed, loaderInstallBusy]);
+    const onInstallLoaderFolder = SP_REACT.useCallback(async () => {
+        if (!gameId || !installed || loaderInstallBusy)
+            return;
+        let picked = null;
+        try {
+            picked = await openFilePicker(1 /* FileSelectionType.FOLDER */, MOD_PICK_START_PATH, false, true);
+        }
+        catch (pickError) {
+            toastError(pickError);
+            return;
+        }
+        const sourcePath = String(picked?.realpath || picked?.path || "").trim();
+        if (!sourcePath)
+            return;
+        beginLoaderInstall(sourcePath);
+    }, [beginLoaderInstall, gameId, installed, loaderInstallBusy]);
+    const onChooseLoaderKind = SP_REACT.useCallback((loaderKind) => {
+        if (!loaderPickPath || loaderInstallBusy)
+            return;
+        // P3-4：选定加载器类型后同样需要二次确认再写文件。
+        confirmLoaderInstall(loaderKind, loaderPickPath);
+    }, [confirmLoaderInstall, loaderInstallBusy, loaderPickPath]);
+    const onCancelLoaderKind = SP_REACT.useCallback(() => {
+        setLoaderPickPath("");
+    }, []);
+    const onOpenModFolder = SP_REACT.useCallback(async () => {
+        if (!gameId || folderBusy)
+            return;
+        setFolderBusy(true);
+        try {
+            const result = await withTimeout(openTianyiGameModFolder({ game_id: gameId }), 20000, "打开 Mod 目录超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "打开 Mod 目录失败");
+            const payload = (result.data && typeof result.data === "object") ? result.data : {};
+            const path = String(payload.path || payload.folder || payload.mod_dir || "").trim();
+            // P3-7：打开的是插件 Mod 管理目录（后端返回 path），不是加载器原生 Mod 目录。
+            toaster.toast({ title: "freedeckCY", body: path ? `${translateString("已打开 Mod 管理目录：")}${path}` : translateString("已打开 Mod 管理目录") });
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setFolderBusy(false);
+        }
+    }, [folderBusy, gameId]);
+    const onRefreshAll = SP_REACT.useCallback(() => {
+        void load();
+        void loadLoader();
+        void loadDependencies();
+        void refreshGameModUpdate(false);
+    }, [load, loadDependencies, loadLoader, refreshGameModUpdate]);
+    const doInstallMod = SP_REACT.useCallback(async (sourcePath) => {
+        const path = String(sourcePath || "").trim();
+        if (!gameId || !installed || !path || addBusy)
+            return;
+        setAddBusy(true);
+        setMessage("");
+        setWarning("");
+        setInstallResult(null);
+        try {
+            const result = await withTimeout(installTianyiGameMod({ game_id: gameId, source_path: path }), 120000, "安装 Mod 超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "安装 Mod 失败");
+            const payload = (result.data && typeof result.data === "object") ? result.data : {};
+            const installedMod = payload.mod && typeof payload.mod === "object" ? payload.mod : null;
+            const installedName = String(installedMod?.name || installedMod?.id || path.split("/").pop() || "").trim();
+            const warning = String(payload.warning || "").trim();
+            const normalizedResult = normalizeGameModInstallResult(payload);
+            setInstallResult(normalizedResult);
+            const successText = installedName ? `已安装 Mod：${installedName}` : "Mod 已安装";
+            toaster.toast({ title: "freedeckCY", body: successText });
+            setMessage(successText);
+            setWarning(warning);
+            await load();
+            void loadDependencies();
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setAddBusy(false);
+        }
+    }, [addBusy, gameId, installed, load, loadDependencies]);
     const onAddMod = SP_REACT.useCallback(async () => {
         if (!gameId || !installed || addBusy || busyKey)
             return;
         let picked = null;
         setAddBusy(true);
-        setMessage("");
-        setWarning("");
         try {
             try {
                 picked = await openFilePicker(0 /* FileSelectionType.FILE */, MOD_PICK_START_PATH, true, false);
@@ -5216,26 +5959,22 @@ function GameModSection({ item, installed }) {
             const sourcePath = String(picked?.realpath || picked?.path || "").trim();
             if (!sourcePath)
                 return;
-            const result = await withTimeout(installTianyiGameMod({ game_id: gameId, source_path: sourcePath }), 120000, "安装 Mod 超时");
-            if (!result || result.status !== "success")
-                throw new Error((result && result.message) || "安装 Mod 失败");
-            const payload = (result.data && typeof result.data === "object") ? result.data : {};
-            const installedMod = payload.mod && typeof payload.mod === "object" ? payload.mod : null;
-            const installedName = String(installedMod?.name || installedMod?.id || sourcePath.split("/").pop() || "").trim();
-            const warning = String(payload.warning || "").trim();
-            const successText = installedName ? `已安装 Mod：${installedName}` : "Mod 已安装";
-            toaster.toast({ title: "freedeckCY", body: successText });
-            setMessage(successText);
-            setWarning(warning);
-            await load();
-        }
-        catch (err) {
-            toastError(err);
+            // P3-4：Mod 同样可能携带 DLL / 可执行代码，安装前做二次确认。
+            DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+                strTitle: translateString("确认安装 Mod？"),
+                strDescription: `${translateString("Mod 可能包含 DLL / 可执行代码，会写入游戏目录并可能覆盖原文件；被覆盖的原文件会先备份。请只安装可信来源。")}\n${sourcePath}`,
+                strOKButtonText: translateString("继续安装"),
+                strCancelButtonText: translateString("取消"),
+                onOK: () => {
+                    void doInstallMod(sourcePath);
+                },
+                onCancel: () => { },
+            }));
         }
         finally {
             setAddBusy(false);
         }
-    }, [addBusy, busyKey, gameId, installed, load]);
+    }, [addBusy, busyKey, doInstallMod, gameId, installed]);
     const onToggleMod = SP_REACT.useCallback(async (mod, enabled) => {
         const modId = String(mod?.id || "").trim();
         if (!gameId || !modId || busyKey || addBusy || Boolean(profileBusy))
@@ -5243,12 +5982,14 @@ function GameModSection({ item, installed }) {
         setBusyKey(`toggle:${modId}`);
         setMessage("");
         setWarning("");
+        setInstallResult(null);
         try {
             const result = await withTimeout(setTianyiGameModEnabled({ game_id: gameId, mod_id: modId, enabled: Boolean(enabled) }), 15000, "更新 Mod 状态超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "更新 Mod 状态失败");
             toaster.toast({ title: "freedeckCY", body: enabled ? "已启用 Mod" : "已禁用 Mod" });
             await load();
+            void loadDependencies();
         }
         catch (err) {
             toastError(err);
@@ -5256,7 +5997,7 @@ function GameModSection({ item, installed }) {
         finally {
             setBusyKey("");
         }
-    }, [addBusy, busyKey, gameId, load, profileBusy]);
+    }, [addBusy, busyKey, gameId, load, loadDependencies, profileBusy]);
     const onMoveModPriority = SP_REACT.useCallback(async (mod, direction) => {
         const modId = String(mod?.id || "").trim();
         if (!gameId || !modId || busyKey || addBusy || Boolean(profileBusy))
@@ -5272,12 +6013,14 @@ function GameModSection({ item, installed }) {
         setBusyKey(`priority:${modId}`);
         setMessage("");
         setWarning("");
+        setInstallResult(null);
         try {
             const result = await withTimeout(setTianyiGameModPriority({ game_id: gameId, mod_id: modId, priority: priority }), 15000, "更新 Mod 优先级超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "更新 Mod 优先级失败");
             toaster.toast({ title: "freedeckCY", body: "优先级已更新" });
             await load();
+            void loadDependencies();
         }
         catch (err) {
             toastError(err);
@@ -5285,7 +6028,7 @@ function GameModSection({ item, installed }) {
         finally {
             setBusyKey("");
         }
-    }, [addBusy, busyKey, data, gameId, load, profileBusy]);
+    }, [addBusy, busyKey, data, gameId, load, loadDependencies, profileBusy]);
     const doUninstallMod = SP_REACT.useCallback(async (mod) => {
         const modId = String(mod?.id || "").trim();
         if (!gameId || !modId)
@@ -5293,12 +6036,14 @@ function GameModSection({ item, installed }) {
         setBusyKey(`uninstall:${modId}`);
         setMessage("");
         setWarning("");
+        setInstallResult(null);
         try {
             const result = await withTimeout(uninstallTianyiGameMod({ game_id: gameId, mod_id: modId }), 30000, "卸载 Mod 超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "卸载 Mod 失败");
             toaster.toast({ title: "freedeckCY", body: "Mod 已卸载" });
             await load();
+            void loadDependencies();
         }
         catch (err) {
             toastError(err);
@@ -5306,7 +6051,7 @@ function GameModSection({ item, installed }) {
         finally {
             setBusyKey("");
         }
-    }, [gameId, load]);
+    }, [gameId, load, loadDependencies]);
     const onUninstallMod = SP_REACT.useCallback((mod) => {
         if (busyKey || addBusy || Boolean(profileBusy))
             return;
@@ -5327,12 +6072,14 @@ function GameModSection({ item, installed }) {
         setBusyKey("restore");
         setMessage("");
         setWarning("");
+        setInstallResult(null);
         try {
             const result = await withTimeout(restoreTianyiGameModsVanilla({ game_id: gameId }), 60000, "恢复原版超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "恢复原版失败");
             toaster.toast({ title: "freedeckCY", body: "已恢复原版" });
             await load();
+            void loadDependencies();
         }
         catch (err) {
             toastError(err);
@@ -5340,7 +6087,7 @@ function GameModSection({ item, installed }) {
         finally {
             setBusyKey("");
         }
-    }, [gameId, load]);
+    }, [gameId, load, loadDependencies]);
     const onRestoreVanilla = SP_REACT.useCallback(() => {
         if (busyKey || addBusy || Boolean(profileBusy))
             return;
@@ -5388,12 +6135,14 @@ function GameModSection({ item, installed }) {
         setProfileBusy(`apply:${name}`);
         setMessage("");
         setWarning("");
+        setInstallResult(null);
         try {
             const result = await withTimeout(applyTianyiGameModProfile({ game_id: gameId, name: name }), 30000, "应用 Mod 配置超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "应用 Mod 配置失败");
             toaster.toast({ title: "freedeckCY", body: `已应用配置：${name}` });
             await load();
+            void loadDependencies();
         }
         catch (err) {
             toastError(err);
@@ -5401,7 +6150,7 @@ function GameModSection({ item, installed }) {
         finally {
             setProfileBusy("");
         }
-    }, [gameId, load, profileBusy]);
+    }, [gameId, load, loadDependencies, profileBusy]);
     const doDeleteProfile = SP_REACT.useCallback(async (profileName) => {
         const name = String(profileName || "").trim();
         if (!gameId || !name)
@@ -5458,20 +6207,79 @@ function GameModSection({ item, installed }) {
         statusRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: mutedTextStyle, children: backendMessage }) }, "game_mod_backend_message"));
     if (!loading && !error && gameRoot)
         statusRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", width: "100%", fontSize: "11px", lineHeight: 1.5, minWidth: 0 }, children: [
-                    SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "Mod 目录：" }),
+                    // 后端 game_root 是游戏安装目录；Mod 管理目录由「打开目录」返回，避免标错语义。
+                    SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "游戏目录：" }),
                     SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { flex: "1 1 auto", minWidth: 0, wordBreak: "break-all" }, children: gameRoot }),
                 ] }) }, "game_mod_root"));
     if (!loading && !error && gameId && mods.length === 0)
         statusRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75 }, children: "还没有 Mod" }) }, "game_mod_empty"));
+    const installResultRows = [];
+    if (!loading && !error && installResult) {
+        const resultConfidenceText = installResult.confidence > 0 ? `识别置信度 ${Math.round(installResult.confidence * 100)}%` : "";
+        const resultLoaderLabel = gameModLoaderLabel(installResult.loader);
+        const resultKindLabel = gameModKindLabel(installResult.kind);
+        const resultDependencyLabel = installResult.dependencies.map((dependency) => {
+            const name = dependencyNameById(dependency.id);
+            return dependency.version ? `${name} ${dependency.version}` : name;
+        }).filter(Boolean).join(" / ");
+        installResultRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", fontWeight: 700, color: "#9fe6a8" }, children: "安装结果" }) }, "game_mod_install_result_title"));
+        installResultRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { className: "fdc-mod-install-result", style: { ...cardStyle, border: "1px solid rgba(101,214,192,0.30)" }, children: [
+                    SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", minWidth: 0 }, children: [
+                            installResult.name ? (SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "13px", fontWeight: 700, wordBreak: "break-word" }, children: installResult.name })) : (SP_JSX.jsx("span", { style: { fontSize: "13px", fontWeight: 700 }, children: "Mod 已安装" })),
+                            installResult.version ? (SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "10px", opacity: 0.75 }, children: installResult.version })) : null,
+                            resultLoaderLabel ? (SP_JSX.jsx("span", { style: chipTextStyle, children: SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: resultLoaderLabel }) })) : null,
+                            resultKindLabel ? (SP_JSX.jsx("span", { style: chipTextStyle, children: resultKindLabel })) : null,
+                            resultConfidenceText ? (SP_JSX.jsx("span", { style: chipTextStyle, children: resultConfidenceText })) : null,
+                        ] }),
+                    installResult.author ? (SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.5 }, children: [
+                            SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "作者：" }),
+                            SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: installResult.author }),
+                        ] })) : null,
+                    installResult.description ? (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.86, wordBreak: "break-word", display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }, children: installResult.description })) : null,
+                    resultDependencyLabel ? (SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.5 }, children: [
+                            SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "依赖：" }),
+                            SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: resultDependencyLabel }),
+                        ] })) : null,
+                    installResult.warnings.length > 0 ? (SP_JSX.jsx("div", { style: { display: "flex", flexDirection: "column", gap: "2px" }, children: installResult.warnings.slice(0, 3).map((item, index) => (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: warnTextStyle, children: `• ${item}` }, `game_mod_install_warning_${index}`))) })) : null,
+                    installResult.dependencyReport ? (SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "2px", fontSize: "11px", lineHeight: 1.5, color: installResult.dependencyReport.hasErrors ? "#ffb4a8" : "#ffd479" }, children: [
+                            SP_JSX.jsx("span", { children: "依赖问题" }),
+                            SP_JSX.jsxs("span", { style: { opacity: 0.85, display: "flex", flexWrap: "wrap", gap: "4px" }, children: [SP_JSX.jsx("span", { children: "缺少依赖" }), SP_JSX.jsxs("span", { children: [" ", `${installResult.dependencyReport.missing.length}`, " "] }), SP_JSX.jsx("span", { children: "版本不匹配" }), SP_JSX.jsxs("span", { children: [" ", `${installResult.dependencyReport.mismatched.length}`, " "] }), SP_JSX.jsx("span", { children: "循环依赖" }), SP_JSX.jsxs("span", { children: [" ", `${installResult.dependencyReport.cycles.length}`] })] }),
+                        ] })) : null,
+                ] }) }, "game_mod_install_result_card"));
+        installResultRows.push(...gameModDependencyIssueRows(installResult.dependencyReport, dependencyNameById, "game_mod_install_dep", 6));
+        installResultRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: SP_JSX.jsx(DFL.DialogButton, { onClick: () => setInstallResult(null), style: buttonStyle, children: "关闭" }) }) }, "game_mod_install_result_dismiss"));
+    }
     const modCards = mods.map((mod, modIndex) => {
         const toggleBusy = busyKey === `toggle:${mod.id}`;
         const uninstallBusy = busyKey === `uninstall:${mod.id}`;
+        const loaderLabel = mod.loader && mod.loader.toLowerCase() !== "generic" ? gameModLoaderLabel(mod.loader) : "";
+        const kindLabel = mod.kind && mod.kind.toLowerCase() !== "unknown" ? gameModKindLabel(mod.kind) : "";
+        const confidenceText = mod.confidence > 0 ? `识别置信度 ${Math.round(mod.confidence * 100)}%` : "";
+        const dependencyLabel = mod.dependencies.map((dependency) => {
+            const name = dependencyNameById(dependency.id);
+            return dependency.version ? `${name} ${dependency.version}` : name;
+        }).filter(Boolean).join(" / ");
         return (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { className: "fdc-mod-item", style: { display: "flex", flexDirection: "column", gap: "5px", width: "100%", padding: "10px 12px", border: "1px solid rgba(255,255,255,0.10)", borderRadius: "10px", background: "rgba(255,255,255,0.04)" }, children: [
                     SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", fontSize: "13px", fontWeight: 700, minWidth: 0 }, children: [
                             SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: mod.name }),
                             mod.version ? (SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "10px", fontWeight: 400, opacity: 0.75 }, children: mod.version })) : null,
                             SP_JSX.jsx("span", { style: { marginLeft: "auto", padding: "1px 8px", borderRadius: "999px", fontSize: "10px", fontWeight: 800, color: mod.enabled ? "#dff7e4" : "#c3ccd6", background: mod.enabled ? "rgba(20,105,56,0.72)" : "rgba(255,255,255,0.08)", border: mod.enabled ? "1px solid rgba(160,255,190,0.42)" : "1px solid rgba(255,255,255,0.14)" }, children: mod.enabled ? "已启用" : "已禁用" }),
                         ] }),
+                    loaderLabel || kindLabel || confidenceText ? (SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center", fontSize: "10px" }, children: [
+                            loaderLabel ? (SP_JSX.jsx("span", { style: chipTextStyle, children: SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: loaderLabel }) })) : null,
+                            kindLabel ? (SP_JSX.jsx("span", { style: chipTextStyle, children: kindLabel })) : null,
+                            confidenceText ? (SP_JSX.jsx("span", { style: chipTextStyle, children: confidenceText })) : null,
+                        ] })) : null,
+                    mod.author ? (SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.45 }, children: [
+                            SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "作者：" }),
+                            SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: mod.author }),
+                        ] })) : null,
+                    mod.description ? (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.45, opacity: 0.84, wordBreak: "break-word", display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }, children: mod.description })) : null,
+                    dependencyLabel ? (SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.45 }, children: [
+                            SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "依赖：" }),
+                            SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: dependencyLabel }),
+                        ] })) : null,
+                    mod.warnings.length > 0 ? (SP_JSX.jsx("div", { style: { display: "flex", flexDirection: "column", gap: "2px" }, children: mod.warnings.slice(0, 3).map((item, index) => (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: warnTextStyle, children: `• ${item}` }, `game_mod_warning_${mod.id}_${index}`))) })) : null,
                     SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "10px", fontSize: "11px", color: "#9eacbb" }, children: [
                             SP_JSX.jsx("span", { children: `大小 ${formatBytesText(mod.size_bytes)}` }),
                             SP_JSX.jsx("span", { children: `${mod.file_count} 个文件` }),
@@ -5520,18 +6328,226 @@ function GameModSection({ item, installed }) {
     }
     profileRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "配置名称", description: "留空自动使用默认名称", placeholder: "例如：配置 1", value: profileDraft, disabled: !canManage || Boolean(profileBusy), onChange: (event) => setProfileDraft(getTextFieldValue(event)) }) }, "game_mod_profile_name"));
     profileRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: SP_JSX.jsx(DFL.DialogButton, { onClick: () => void doCreateProfile(), disabled: !canManage || actionBusy, style: buttonStyle, children: profileBusy === "create" ? "创建中..." : "创建当前配置" }) }) }, "game_mod_profile_create"));
+    const loaderRows = [];
+    // P3-2：推荐加载器已安装时不再隐藏按钮，改为「重新安装 / 更新加载器」，
+    // 允许重新选包覆盖安装（后端会先备份被覆盖文件）。
+    const loaderShowInstall = !loaderPickPath;
+    const loaderInstallButtonLabel = loaderRecommendedInstalled ? "重新安装 / 更新加载器" : "安装加载器";
+    if (!installed) {
+        loaderRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffd479" }, children: "游戏未安装，安装后才能检测 Mod 加载器。" }) }, "game_mod_loader_not_installed"));
+    }
+    else {
+        if (loaderLoading && !loaderState)
+            loaderRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.8 }, children: "读取 Mod 加载器状态中..." }) }, "game_mod_loader_loading"));
+        if (loaderError)
+            loaderRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                        SP_JSX.jsxs("span", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: ["读取 Mod 加载器失败：", SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: loaderError })] }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadLoader(), disabled: loaderLoading || loaderInstallBusy, style: buttonStyle, children: "重试" }),
+                    ] }) }, "game_mod_loader_error"));
+        if (loaderState) {
+            const recommendedName = loaderRecommendedCandidate ? loaderRecommendedCandidate.name : gameModLoaderLabel(loaderRecommendedKind);
+            const recommendedVersion = loaderRecommendedCandidate ? loaderRecommendedCandidate.version : "";
+            const installedLoadersText = loaderInstalled.map((entry) => (entry.version ? `${entry.name} ${entry.version}` : entry.name)).filter(Boolean).join(" / ");
+            const candidateNames = loaderCandidates.map((candidate) => candidate.name).filter(Boolean);
+            loaderRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { className: "fdc-mod-loader", style: cardStyle, children: [
+                        SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", minWidth: 0 }, children: [
+                                SP_JSX.jsx("span", { style: { fontSize: "12px", fontWeight: 700 }, children: "推荐加载器" }),
+                                recommendedName ? (SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "13px", fontWeight: 700, wordBreak: "break-word" }, children: recommendedName })) : (SP_JSX.jsx("span", { style: { fontSize: "12px", opacity: 0.8 }, children: "未检测到" })),
+                                recommendedName ? (SP_JSX.jsx("span", { style: loaderRecommendedInstalled ? installedBadgeStyle : baseBadgeStyle, children: loaderRecommendedInstalled ? "已安装" : "未安装" })) : null,
+                                loaderRecommendedCandidate && loaderRecommendedCandidate.recommended ? (SP_JSX.jsx("span", { style: recommendedBadgeStyle, children: "推荐" })) : null,
+                            ] }),
+                        loaderRuntimeLabels.length > 0 ? (SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center", fontSize: "11px" }, children: [
+                                    SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "运行时" }),
+                                    loaderRuntimeLabels.map((label) => (SP_JSX.jsx("span", { style: chipTextStyle, children: label }, `game_mod_loader_runtime_${label}`))),
+                                ] })) : (SP_JSX.jsx("div", { style: infoTextStyle, children: "未检测到 Unity 运行时" })),
+                        recommendedVersion ? (SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.5 }, children: [
+                                    SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "版本：" }),
+                                    SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: recommendedVersion }),
+                                ] })) : null,
+                        installedLoadersText ? (SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.5 }, children: [
+                                    SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "已安装加载器：" }),
+                                    SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: installedLoadersText }),
+                                ] })) : null,
+                        loaderModDir ? (SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.5 }, children: [
+                                    SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "原生 Mod 目录：" }),
+                                    SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-all" }, children: loaderModDir }),
+                                ] })) : null,
+                        loaderGameRoot && loaderGameRoot !== gameRoot ? (SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.5 }, children: [
+                                    SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "游戏目录：" }),
+                                    SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-all" }, children: loaderGameRoot }),
+                                ] })) : null,
+                        loaderRecommendedCandidate && loaderRecommendedCandidate.reason ? (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: infoTextStyle, children: loaderRecommendedCandidate.reason })) : null,
+                        candidateNames.length > 1 ? (SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, flexWrap: "wrap", fontSize: "11px", lineHeight: 1.5 }, children: [
+                                    SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "可用加载器：" }),
+                                    SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: candidateNames.join(" / ") }),
+                                ] })) : null,
+                    ] }) }, "game_mod_loader_card"));
+        }
+        if (loaderPickPath) {
+            const pickedName = String(loaderPickPath.split("/").pop() || loaderPickPath || "").trim();
+            const loaderKindChoices = [];
+            const seenLoaderKinds = new Set();
+            for (const candidate of loaderCandidates) {
+                if (seenLoaderKinds.has(candidate.kind))
+                    continue;
+                seenLoaderKinds.add(candidate.kind);
+                loaderKindChoices.push({ kind: candidate.kind, name: candidate.name, installed: candidate.installed });
+            }
+            for (const entry of GAME_MOD_LOADER_DEFAULT_KINDS) {
+                if (seenLoaderKinds.has(entry.kind))
+                    continue;
+                seenLoaderKinds.add(entry.kind);
+                loaderKindChoices.push({ kind: entry.kind, name: entry.name, installed: false });
+            }
+            loaderRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "4px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: [
+                        SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0 }, children: [
+                                SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "已选择：" }),
+                                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-all", color: "#dbe6f2" }, children: pickedName || loaderPickPath }),
+                            ] }),
+                        SP_JSX.jsx("div", { style: { color: "#ffd479" }, children: "未检测到明确的推荐加载器，请选择要安装的加载器类型。" }),
+                    ] }) }, "game_mod_loader_pick_hint"));
+            loaderRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-loader-kinds", "flow-children": "row", style: rowStyle, children: [
+                        SP_JSX.jsx("span", { style: { fontSize: "11px", opacity: 0.72 }, children: "选择加载器类型" }),
+                        loaderKindChoices.map((choice) => (SP_JSX.jsx(DFL.DialogButton, { onClick: () => onChooseLoaderKind(choice.kind), disabled: loaderInstallBusy, style: chipButtonStyle, children: [SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: choice.name }), choice.installed ? (SP_JSX.jsx("span", { style: { marginLeft: "4px", opacity: 0.75 }, children: "已安装" })) : null] }, `game_mod_loader_kind_${choice.kind}`))),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: onCancelLoaderKind, disabled: loaderInstallBusy, style: buttonStyle, children: "取消" }),
+                    ] }) }, "game_mod_loader_kind_choices"));
+        }
+        loaderRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-loader-actions", "flow-children": "row", style: rowStyle, children: [
+                    loaderShowInstall ? (SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onInstallLoader(), disabled: !canManage || loaderInstallBusy, style: buttonStyle, children: loaderInstallBusy ? "安装中..." : loaderInstallButtonLabel })) : null,
+                    loaderShowInstall ? (SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onInstallLoaderFolder(), disabled: !canManage || loaderInstallBusy, style: buttonStyle, children: "选择文件夹" })) : null,
+                    SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onOpenModFolder(), disabled: !canManage || folderBusy, style: buttonStyle, children: folderBusy ? "打开中..." : "打开目录" }),
+                    SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadLoader(), disabled: loaderLoading || loaderInstallBusy, style: buttonStyle, children: loaderLoading ? "刷新中..." : "刷新状态" }),
+                ] }) }, "game_mod_loader_actions"));
+        // P3-7：明确「打开目录」打开的是插件 Mod 管理目录，避免与加载器原生 Mod 目录混淆。
+        loaderRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: infoTextStyle, children: "「打开目录」打开的是插件 Mod 管理目录（不是加载器卡片里的原生 Mod 目录）。" }) }, "game_mod_loader_open_hint"));
+        loaderRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: infoTextStyle, children: "仅接受你本地的加载器文件夹或压缩包（zip/tar/tgz/7z/rar），不会自动下载或执行；7z/rar 使用插件内置 7zz 或系统 7z 解压。" }) }, "game_mod_loader_note"));
+    }
+    const depsRows = [];
+    if (!installed) {
+        depsRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffd479" }, children: "游戏未安装，无法分析 Mod 依赖。" }) }, "game_mod_deps_not_installed"));
+    }
+    else {
+        const depsIssueCount = depsData ? depsData.issueCount : 0;
+        depsRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-deps-toolbar", "flow-children": "row", style: rowStyle, children: [
+                    SP_JSX.jsx(DFL.DialogButton, { onClick: () => setDepsOpen((value) => !value), disabled: depsLoading, style: buttonStyle, children: depsOpen ? "收起依赖与加载顺序" : "依赖与加载顺序" }),
+                    depsData && depsIssueCount > 0 ? (SP_JSX.jsx("span", { style: { fontSize: "11px", lineHeight: 1.5, color: depsData.hasErrors ? "#ffb4a8" : "#ffd479", wordBreak: "break-word" }, children: [SP_JSX.jsx("span", { children: "依赖问题：" }), SP_JSX.jsx("span", { children: `${depsIssueCount}` })] })) : null,
+                    depsData && depsIssueCount === 0 ? (SP_JSX.jsx("span", { style: okTextStyle, children: "未发现依赖问题" })) : null,
+                    SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadDependencies(), disabled: depsLoading, style: buttonStyle, children: depsLoading ? "刷新中..." : "重新分析" }),
+                ] }) }, "game_mod_deps_toolbar"));
+        if (depsError)
+            depsRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                        SP_JSX.jsxs("span", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: ["读取 Mod 依赖失败：", SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: depsError })] }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadDependencies(), disabled: depsLoading, style: buttonStyle, children: "重试" }),
+                    ] }) }, "game_mod_deps_error"));
+        else if (depsLoading && !depsData)
+            depsRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.8 }, children: "读取 Mod 依赖中..." }) }, "game_mod_deps_loading"));
+        if (depsOpen && depsData) {
+            depsRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", fontWeight: 700, color: depsData.hasErrors ? "#ffb4a8" : "#e6f0fa" }, children: "加载顺序" }) }, "game_mod_deps_order_title"));
+            if (depsData.order.length === 0) {
+                depsRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: mutedTextStyle, children: "没有需要排序的 Mod" }) }, "game_mod_deps_order_empty"));
+            }
+            else {
+                depsData.order.forEach((modId, orderIndex) => {
+                    depsRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.45, wordBreak: "break-word", color: "#cfdbe6" }, children: `${orderIndex + 1}. ${dependencyNameById(modId)}` }) }, `game_mod_deps_order_${orderIndex}`));
+                });
+            }
+            depsRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: mutedTextStyle, children: "按依赖关系排序的 Mod 加载顺序。" }) }, "game_mod_deps_order_hint"));
+            if (depsData.missing.length > 0) {
+                depsRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", fontWeight: 700, color: "#ffb4a8" }, children: `缺少依赖 (${depsData.missing.length})` }) }, "game_mod_deps_missing_title"));
+                depsRows.push(...gameModDependencyIssueRows({ missing: depsData.missing, mismatched: [], cycles: [], warnings: [] }, dependencyNameById, "game_mod_deps_missing", 20));
+            }
+            if (depsData.mismatched.length > 0) {
+                depsRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", fontWeight: 700, color: depsData.mismatched.some((entry) => !entry.optional) ? "#ffb4a8" : "#ffd479" }, children: `依赖版本不匹配 (${depsData.mismatched.length})` }) }, "game_mod_deps_mismatch_title"));
+                depsRows.push(...gameModDependencyIssueRows({ missing: [], mismatched: depsData.mismatched, cycles: [], warnings: [] }, dependencyNameById, "game_mod_deps_mismatch", 20));
+            }
+            if (depsData.cycles.length > 0) {
+                depsRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", fontWeight: 700, color: "#ffb4a8" }, children: `循环依赖 (${depsData.cycles.length})` }) }, "game_mod_deps_cycle_title"));
+                depsRows.push(...gameModDependencyIssueRows({ missing: [], mismatched: [], cycles: depsData.cycles, warnings: [] }, dependencyNameById, "game_mod_deps_cycle", 20));
+            }
+            if (depsData.warnings.length > 0) {
+                depsRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", fontWeight: 700, color: "#ffd479" }, children: `警告 (${depsData.warnings.length})` }) }, "game_mod_deps_warning_title"));
+                depsRows.push(...gameModDependencyIssueRows({ missing: [], mismatched: [], cycles: [], warnings: depsData.warnings }, modNameById, "game_mod_deps_warning", 20));
+            }
+            if (depsData.missing.length === 0 && depsData.mismatched.length === 0 && depsData.cycles.length === 0) {
+                depsRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: okTextStyle, children: "未发现依赖问题" }) }, "game_mod_deps_ok"));
+            }
+            depsRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: mutedTextStyle, children: "不会自动安装依赖，请手动下载后通过「添加 Mod」安装。" }) }, "game_mod_deps_note"));
+        }
+    }
+    const updateRows = [];
+    if (!installed) {
+        updateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffd479" }, children: "游戏未安装，无法检查游戏更新。" }) }, "game_mod_update_not_installed"));
+    }
+    else {
+        if (updateLoading && !updateData)
+            updateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.8 }, children: "检查游戏更新中..." }) }, "game_mod_update_loading"));
+        if (updateError)
+            updateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                        SP_JSX.jsxs("span", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: ["检查游戏更新失败：", SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: updateError })] }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void refreshGameModUpdate(true), disabled: updateBusy || updateLoading, style: buttonStyle, children: updateBusy ? "重新检查中..." : "重新检查" }),
+                    ] }) }, "game_mod_update_error"));
+        if (updateData) {
+            if (updateData.updated) {
+                const previousBuild = updateData.previous && updateData.previous.buildid ? updateData.previous.buildid : "";
+                const currentBuild = updateData.current && updateData.current.buildid ? updateData.current.buildid : "";
+                updateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, fontWeight: 700, color: "#ffd479", wordBreak: "break-word" }, children: "游戏已更新，Mod 可能失效" }) }, "game_mod_update_warning"));
+                updateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.5 }, children: [
+                            SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "旧版本 buildid：" }),
+                            SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-all" }, children: previousBuild || "未记录" }),
+                        ] }) }, "game_mod_update_previous"));
+                updateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.5 }, children: [
+                            SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "新版本 buildid：" }),
+                            SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-all" }, children: currentBuild || "未知" }),
+                        ] }) }, "game_mod_update_current"));
+                if (updateData.changed_fields.length > 0) {
+                    updateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.5 }, children: [
+                                SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "变化字段：" }),
+                                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: updateData.changed_fields.join(" / ") }),
+                            ] }) }, "game_mod_update_changed"));
+                }
+                if (updateData.message)
+                    updateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: mutedTextStyle, children: updateData.message }) }, "game_mod_update_message"));
+                updateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: warnTextStyle, children: "不会自动删除或重装 Mod；如游戏异常，请检查 Mod 的兼容性。" }) }, "game_mod_update_hint"));
+            }
+            else if (!updateData.previous) {
+                updateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: mutedTextStyle, children: "尚未记录 Mod 安装时的游戏版本，暂时无法判断更新。" }) }, "game_mod_update_no_record"));
+            }
+            else if (!updateData.version_known) {
+                // P2-1：有历史版本记录但任一侧 version_key 为空时，后端 updated=false
+                // 只代表无法比较，不能显示成“未检测到游戏更新”。
+                updateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: warnTextStyle, children: "无法判断：游戏版本信息未知" }) }, "game_mod_update_unknown"));
+                if (updateData.message) {
+                    updateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: mutedTextStyle, children: updateData.message }) }, "game_mod_update_unknown_message"));
+                }
+                else {
+                    updateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: mutedTextStyle, children: "缺少游戏版本信息（如 appmanifest），无法比较新旧版本。" }) }, "game_mod_update_unknown_hint"));
+                }
+            }
+            else {
+                updateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: okTextStyle, children: "未检测到游戏更新。" }) }, "game_mod_update_ok"));
+            }
+        }
+        updateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-update-actions", "flow-children": "row", style: rowStyle, children: [
+                    SP_JSX.jsx(DFL.DialogButton, { onClick: () => void refreshGameModUpdate(true), disabled: updateBusy || updateLoading, style: buttonStyle, children: updateBusy || updateLoading ? "重新检查中..." : "重新检查" }),
+                ] }) }, "game_mod_update_actions"));
+    }
     return (SP_JSX.jsx("div", { className: "fdc-detail-section fdc-game-mod", children: SP_JSX.jsxs(SP_JSX.Fragment, { children: [
                 SP_JSX.jsxs(DFL.PanelSection, { title: "Mod", children: [
                         SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, color: "#ffd479", wordBreak: "break-word" }, children: "Mod 会执行第三方代码，安装前请备份存档；不联机 / 反作弊游戏请谨慎。" }) }),
+                        SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: mutedTextStyle, children: "支持 zip / tar / tgz / 7z / rar 压缩包；7z / rar 使用插件内置 7zz 或系统 7z 解压，失败会原样提示错误。" }) }, "game_mod_archive_hint"),
                         SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-toolbar", "flow-children": "row", style: rowStyle, children: [
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onAddMod(), disabled: !canManage || actionBusy, style: buttonStyle, children: addBusy ? "添加中..." : "添加 Mod" }),
-                                    SP_JSX.jsx(DFL.DialogButton, { onClick: () => void load(), disabled: loading || addBusy || Boolean(busyKey) || Boolean(profileBusy), style: buttonStyle, children: loading ? "刷新中..." : "刷新" }),
+                                    SP_JSX.jsx(DFL.DialogButton, { onClick: onRefreshAll, disabled: loading || addBusy || Boolean(busyKey) || Boolean(profileBusy), style: buttonStyle, children: loading ? "刷新中..." : "刷新" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onRestoreVanilla, disabled: !canManage || actionBusy || mods.length === 0, style: buttonStyle, children: "恢复原版" }),
                                 ] }) }),
                         ...statusRows,
+                        ...installResultRows,
                         ...modCards,
                         ...conflictRows,
                     ] }),
+                gameId ? SP_JSX.jsxs(DFL.PanelSection, { title: "Mod 加载器", children: loaderRows }) : null,
+                gameId ? SP_JSX.jsxs(DFL.PanelSection, { title: "Mod 依赖与顺序", children: depsRows }) : null,
+                gameId ? SP_JSX.jsxs(DFL.PanelSection, { title: "游戏更新", children: updateRows }) : null,
                 SP_JSX.jsxs(DFL.PanelSection, { title: "Mod 配置", children: [
                         SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "把当前 Mod 启用状态与优先级保存为配置，随时切换；应用配置会覆盖当前启用状态。" }) }),
                         ...profileRows,
