@@ -2,7 +2,7 @@
 
 # freedeckCY Architecture
 
-This document is aimed at secondary developers and maintainers. It describes the implementation structure of **this repository (the `main` branch)** of freedeckCY, and its content is synchronized with the freedeckCY **v0.35.0** (2026-11) code. Code references use repository-relative paths; `file:line` points to the current workspace and may drift after refactoring, while function names serve as stable anchors.
+This document is aimed at secondary developers and maintainers. It describes the implementation structure of **this repository (the `main` branch)** of freedeckCY, and its content is synchronized with the freedeckCY **v0.36.0** (2026-11) code. Code references use repository-relative paths; `file:line` points to the current workspace and may drift after refactoring, while function names serve as stable anchors.
 
 ---
 
@@ -24,7 +24,7 @@ This is the easiest trap when reading this repository: **the finished releases o
 
 | Location | Content | Notes |
 |---|---|---|
-| This repo, `main` | `package.json` version `0.35.0`, Tianyi Cloud Drive + Baidu Netdisk + multi-platform catalog, adapted to Steam Deck / DroidDeck | Forked from the early 2026-02 upstream Freedeck version (0.2), with version numbers restarting from 0.1.0; v0.1.1 completed the "four-piece set"; v0.2.0 completed catalog platformization / cover index / category filtering; v0.3.0 completed the full catalog and platform filtering UI; v0.3.1 did category cleanup and catalog data health checks; v0.4.0 did DroidDeck (Android/ARM64) adaptation; v0.5.0 completed first-tier browsing/paging/sorting/installed tab plus diagnostics export/update check; v0.6.0~v0.6.2 did the GBA emulator closed loop and remote JSON catalog; v0.7.0 built the generic emulator registry and integrated PSP/NDS; v0.8.0 did Ludusavi + gamewatch automatic cloud saves; v0.9.0 expanded the emulator registry to PS1/FC/MD (6 platforms); v0.10.0 switched all emulators to online download (no emulator bundled in the plugin); v0.11.0 completed 10 platforms + architecture capability matrix; v0.12.0 did emulator BIOS/firmware deployment + portable config; v0.13.0 did repository game submission (Issue/PR → catalog); v0.14.0 integrated the Baidu Netdisk official OpenAPI; v0.14.1 fixed 3DS (Azahar) compatibility on SteamOS 3.9.5 (prefer official Flatpak); v0.15.0 brought emulator saves into cloud save upload; v0.16.0 did emulator save restore + per-game splitting + PS1 multi-disc m3u; v0.17.0 changed Baidu Netdisk to QR-code login (BDUSS/Cookie main path, OpenAPI optional fallback); v0.18.0 did installed game scanning + Baidu QR error diagnostics; v0.19.0 made download/install directories support SD card selection; v0.20.0 did the Decky native game library (no longer depending on the web page); v0.21.0 moved "scan installed" to settings and auto-added Steam shortcuts; v0.22.0 did diagnostics self-check + one-click diagnostics bundle; v0.23.0 did native library fallback + Baidu QR timeout/click feedback; v0.24.0 fixed native library back/close; v0.25.0 stopped showing the plugin playtime block for existing Steam games; v0.26.x did architecture splitting and stability fixes; v0.27.0–v0.27.20 did the game library visual refactor, detail page/search/filter/update button alignment, and Steam Deck controller/trackpad adaptation; v0.28.14 added Chinese/English bilingual UI, first-run language selection, and install-reliability improvements (installed-game check/repair, health check, failure diagnostics/source fallback, pre-install environment preflight); v0.28.15 added Range resume probing (quarantine partial data and restart when recovery does not support resuming); v0.28.16 added batch retry of failed tasks; v0.28.17 added one-click plugin update, storage cleanup center, and reinstall from health/verify; v0.28.18 added detail-page reviews/likes/dislikes (local storage); v0.28.19 added favorites/recent/hidden, batch install and shared-review server integration; v0.35.0 added community moderation, review likes/reports/sorting, nicknames and an offline queue |
+| This repo, `main` | `package.json` version `0.36.0`, Tianyi Cloud Drive + Baidu Netdisk + multi-platform catalog, adapted to Steam Deck / DroidDeck | Forked from the early 2026-02 upstream Freedeck version (0.2), with version numbers restarting from 0.1.0; v0.1.1 completed the "four-piece set"; v0.2.0 completed catalog platformization / cover index / category filtering; v0.3.0 completed the full catalog and platform filtering UI; v0.3.1 did category cleanup and catalog data health checks; v0.4.0 did DroidDeck (Android/ARM64) adaptation; v0.5.0 completed first-tier browsing/paging/sorting/installed tab plus diagnostics export/update check; v0.6.0~v0.6.2 did the GBA emulator closed loop and remote JSON catalog; v0.7.0 built the generic emulator registry and integrated PSP/NDS; v0.8.0 did Ludusavi + gamewatch automatic cloud saves; v0.9.0 expanded the emulator registry to PS1/FC/MD (6 platforms); v0.10.0 switched all emulators to online download (no emulator bundled in the plugin); v0.11.0 completed 10 platforms + architecture capability matrix; v0.12.0 did emulator BIOS/firmware deployment + portable config; v0.13.0 did repository game submission (Issue/PR → catalog); v0.14.0 integrated the Baidu Netdisk official OpenAPI; v0.14.1 fixed 3DS (Azahar) compatibility on SteamOS 3.9.5 (prefer official Flatpak); v0.15.0 brought emulator saves into cloud save upload; v0.16.0 did emulator save restore + per-game splitting + PS1 multi-disc m3u; v0.17.0 changed Baidu Netdisk to QR-code login (BDUSS/Cookie main path, OpenAPI optional fallback); v0.18.0 did installed game scanning + Baidu QR error diagnostics; v0.19.0 made download/install directories support SD card selection; v0.20.0 did the Decky native game library (no longer depending on the web page); v0.21.0 moved "scan installed" to settings and auto-added Steam shortcuts; v0.22.0 did diagnostics self-check + one-click diagnostics bundle; v0.23.0 did native library fallback + Baidu QR timeout/click feedback; v0.24.0 fixed native library back/close; v0.25.0 stopped showing the plugin playtime block for existing Steam games; v0.26.x did architecture splitting and stability fixes; v0.27.0–v0.27.20 did the game library visual refactor, detail page/search/filter/update button alignment, and Steam Deck controller/trackpad adaptation; v0.28.14 added Chinese/English bilingual UI, first-run language selection, and install-reliability improvements (installed-game check/repair, health check, failure diagnostics/source fallback, pre-install environment preflight); v0.28.15 added Range resume probing (quarantine partial data and restart when recovery does not support resuming); v0.28.16 added batch retry of failed tasks; v0.28.17 added one-click plugin update, storage cleanup center, and reinstall from health/verify; v0.28.18 added detail-page reviews/likes/dislikes (local storage); v0.28.19 added favorites/recent/hidden, batch install and shared-review server integration; v0.36.0 added community moderation, review likes/reports/sorting, nicknames and an offline queue |
 | Releases v0.2.3 → v0.6 | Release packages about 50 MB | Add **Baidu Netdisk** support, **emulator integration**, **resource pool (user uploads)**, CRT filter, likes, and more |
 | Releases NewFreedeck v0.1 → v0.3 | 2026-08 ~ 09 refactored versions | Emulators playable, "play later" tab, multi-volume download fix |
 
@@ -171,7 +171,7 @@ repo/
 │   ├── merge_v06_catalog.py    # 从上游 v0.6 目录合并生成 freedeckcy_catalog.csv + cover_index.csv（可复现）
 │   ├── normalize_catalog_categories.py  # 原地清洗分类（去平台名/去重/模拟器兜底，--check 只检查）
 │   └── validate_catalog.py     # 目录数据体检（--strict 用于 CI：重复/非法链接/分类混平台名/封面覆盖率…）
-├── tests/                      # pytest 单测（2399 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
+├── tests/                      # pytest 单测（2549 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
 ├── docs/                       # 项目文档（ARCHITECTURE / DEVELOPMENT / ROADMAP / DROIDDECK / UPSTREAM_SERVER）
 ├── .github/workflows/ci.yml    # CI：pytest + 目录数据体检（validate_catalog --strict）+ pnpm build
 ├── gl/                         # 作者手工囤的数据：按日期 dump 的 CSV、模拟器分享链接 emu.csv
@@ -789,7 +789,7 @@ There are two UI entry points: a new "Environment" Tab in settings (`InstallPref
 - The detail page shows "Shared" or "Local" based on source, plus "Offline" when applicable.
 - **Deployment boundary**: the Web side needs 1.7.0; on older versions `sort` is ignored and like/report/ban endpoints 404, so the plugin falls back locally.
 
-### 5.24 Community moderation / review enhancements / offline queue (v0.35.0, Web 1.7.0)
+### 5.24 Community moderation / review enhancements / offline queue (v0.36.0, Web 1.7.0)
 
 - Web 1.7.0:
   * Three new tables: `community_comment_likes`, `community_reports`, `community_bans`.
@@ -805,7 +805,7 @@ There are two UI entry points: a new "Environment" Tab in settings (`InstallPref
   * `get_tianyi_game_community` gains `sort`; data always includes `banned/source/offline/pending_count`.
 - **Boundary**: device_id is forgeable, so bans only raise the cost of abuse; rate limits are per-process memory; the admin UI is Web-only.
 
-### 5.25 Game launch profile center (v0.35.0)
+### 5.25 Game launch profile center (v0.36.0)
 
 - Storage: `<DECKY_SEND_DIR>/game_profiles.json`, `{version, profiles: {game_id: {...}}}`; dir 0700/file 0600, atomic writes, 5000-entry cap; fields `launch_args/emulator_args/env/proton_tool/notes/updated_at`.
 - Detail page: `get/update/reset_tianyi_game_profile`; load/save/reset with "applied / applies after install / Steam restart required" status.
@@ -814,7 +814,7 @@ There are two UI entry points: a new "Environment" Tab in settings (`InstallPref
 - Install/shortcut-recovery reads the profile and applies it; uninstalled games only save.
 - Boundaries: PC `env` is stored but not applied; `proton_tool=none/skip` skips mapping; missing shortcuts are not created implicitly; `applied` is a real LaunchOptions/wrapper content check.
 
-### 5.26 Shared launch profiles (v0.35.0, Web 1.10.0)
+### 5.26 Shared launch profiles (v0.36.0, Web 1.10.0)
 
 - Web adds `shared_profiles` (pending/approved/hidden/rejected, downloads/review fields) and `profile_reports`; anonymous `POST /api/profiles/share`, approved-only `GET /api/profiles/game/{id}` and `GET /api/profiles/{id}`, download counter, report; admin list/approve/reject/hide/restore/report handling.
 - Review-before-publish; public items never include device_id. The server filters dangerous env keys (PATH/HOME/LD_*/PYTHON*/STEAM_COMPAT_*/PROTON_*/WINE*/XDG_* etc.); the plugin filters again.
@@ -822,7 +822,7 @@ There are two UI entry points: a new "Environment" Tab in settings (`InstallPref
 - UI: share dialog (env keys default off), community profile list, read-only preview, apply/report; apply disabled on platform mismatch.
 - Boundaries: downloads are call counts; the public list has no read rate limit; shared env values are public once published (UI warns); admin approval is the only publication gate.
 
-### 5.27 Library expansion and data safety (v0.35.0, Web 1.13.0)
+### 5.27 Library expansion and data safety (v0.36.0, Web 1.13.0)
 
 - **Local import** `local_import.py`: scan download/install roots, detect 11 platforms/emulators, title-match catalog and dedupe; Settings → Tools → Local Import scans and imports compatible entries (ROM records/shortcuts; archives planned).
 - **Save Vault** `save_vault.py`: version index under `<DECKY_SEND_DIR>/save_vault`; detail page lists/creates/deletes snapshots and shows a read-only restore plan; no save copies.
@@ -834,7 +834,7 @@ There are two UI entry points: a new "Environment" Tab in settings (`InstallPref
 - **Web 1.13.0**: ratings, popular sorting, compat tags and public discovery/rating.
 - Boundaries: local archives are planned only; Save Vault stores metadata; backup defaults to dry-run; health checks are read-only; ratings/downloads can be gamed and need moderation.
 
-### 5.28 Local mod manager (v0.35.0, P0)
+### 5.28 Local mod manager (v0.36.0, P0)
 
 - `mod_manager.py`: pure stdlib; `mods_root/<game_id>/mods/<id>/files` source files, `originals/` backups and `profiles.json`; manifest records files/hashes/priority/enabled.
 - Install from zip/folder (5000 files/2GB; path traversal/absolute paths/symlinks rejected); targets the game install directory; original files are backed up before overwrite.
@@ -843,7 +843,7 @@ There are two UI entry points: a new "Environment" Tab in settings (`InstallPref
 - Detail-page Mods section: add (zip picker), list, enable/disable, priority up/down, uninstall, conflicts, restore vanilla, profiles.
 - Boundaries: 7z/rar unsupported; no remote sources; mods are executable third-party code and the UI warns; backups/rollback are the P0 safety baseline.
 
-### 5.29 Full local mod lifecycle (v0.35.0)
+### 5.29 Full local mod lifecycle (v0.36.0)
 
 - **Archives** `mod_archive.py`: zip/tar/tgz are fully validated before writing; 7z/rar use bundled 7zz/system 7z with post-extract validation; path traversal/symlinks/encrypted/split archives/size limits rejected; temp cleanup.
 - **Loaders** `mod_loader.py`: detect Unity/Mono/IL2CPP, SMAPI/SKSE/ReShade; candidates/installed/recommended/mod_dir; install from user-provided local loader folders/archives with preflight, backup and rollback; native enable/disable for BepInEx/MelonLoader/SMAPI.
@@ -853,7 +853,7 @@ There are two UI entry points: a new "Environment" Tab in settings (`InstallPref
 - **UI**: loader card, dependency/order card, game-update card, open folder, metadata/install result.
 - Boundaries: loaders are installed only from local archives, never downloaded automatically; update detection depends on Steam appmanifest; dependency issues do not block install; remote mod sources remain out of scope.
 
-### 5.30 Loader lifecycle (v0.35.0)
+### 5.30 Loader lifecycle (v0.36.0)
 
 - **Backup list/restore** `list_loader_backups` / `restore_loader_backup`: scan `.freedeckcy-loader-backup/<ts>`, full preflight, path/symlink validation, rollback on failure; backups are retained and repeatable.
 - **Native mods** `scan_native_mods`: BepInEx/MelonLoader/SMAPI plugin files/dirs and enabled state; `set_native_mod_enabled` toggles `.dll ↔ .dll.disabled` and dirs ↔ `Mods.disabled`; SKSE/ReShade explicitly unsupported.
@@ -861,12 +861,20 @@ There are two UI entry points: a new "Environment" Tab in settings (`InstallPref
 - Six new callables wired; UI adds uninstall/delete, backup list/restore, native mod toggles and open native directory.
 - Boundaries: only the primary loader is managed; restore copies only files in the backup; native toggles only for the listed loaders.
 
-### 5.31 Install mods from URLs (v0.35.0)
+### 5.31 Install mods from URLs (v0.36.0)
 
 - `mod_source.py`: parse Thunderstore page/version/download URLs and https direct zip links; rejects http/userinfo/non-443/localhost/private IP literals/path traversal; stable source_key; no network.
 - `install_game_mod_from_url`: aiohttp streamed download (≤2GB, 300s, per-redirect https validation, ≤3 redirects), sha256; 0700 temp dir; reuses inspect/extract/metadata/mod_manager install; source sidecar; dependencies warnings only.
 - Callable `install_tianyi_game_mod_from_url`; UI "Install from URL" input/confirmation/result card/source display.
 - Boundaries: no site search/scraping; only user-provided links; direct links must be https zip; DNS rebinding is not blocked at this layer; dependencies are still not auto-downloaded.
+
+### 5.32 Mod Profile export/import (v0.36.0)
+
+- `mod_profile_io.py`: schema=1 JSON, profile/mods (id/name/version/priority/enabled/source/metadata whitelist); no absolute paths/device_id/tokens/env; ≤1MB/≤500 mods; 0600 atomic write + sha256.
+- Export: current active profile or enabled set; default `<download_dir>/freedeckCY-mod-profile-<game>-<ts>.json`, custom JSON path allowed.
+- Import: inspect summary → plan matching (id+name → name+version → unique name; missing/version_mismatch/unknown) → apply only matched entries after confirmation (toggle + priority).
+- Four callables; UI export confirmation/result card and import inspect/plan/confirm/apply.
+- Boundaries: version mismatches are not auto-applied; only matching available mods are applied; no mod files/source archives are included.
 
 ---
 

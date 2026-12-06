@@ -3,6 +3,15 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.36.0
+
+### Mod Profile export/import
+
+- Game detail Mod Profiles gains export: current active profile or enabled set → JSON file (default Downloads/custom path), 0600 atomic write, sha256.
+- Import: pick JSON → inspect summary (profile/game/mod count/time/warnings) → match plan (matched/missing/version_mismatch/unknown) → apply matched entries (toggle + priority); version mismatches are not auto-applied.
+- Export is redacted: no absolute paths/device_id/tokens/env; ≤1MB/≤500 mods.
+- 2549 plugin tests passed.
+
 ## v0.35.0
 
 ### Install mods from URLs (Thunderstore / direct)

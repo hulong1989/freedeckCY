@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **About this project**: freedeckCY is a derivative fork of [Freedeck](https://github.com/panyiwei-home/Freedeck);
-> its version numbers start at **0.1.0** and are currently at **0.35.0**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
+> its version numbers start at **0.1.0** and are currently at **0.36.0**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
 > Differences from upstream (already aligned / stronger here / not adopted) are documented in [docs/ARCHITECTURE.en.md](docs/ARCHITECTURE.en.md) §13.
 >
 > QQ group: **1136434612** (usage discussion / issue reports; please mention freedeckCY when joining)
@@ -30,9 +30,9 @@ A **Decky Loader plugin** for the Steam Deck: using resource catalogs from Tiany
 
 | | Description |
 |---|---|
-| Current version | **0.35.0** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
+| Current version | **0.36.0** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
 | Code baseline | Forked from upstream Freedeck's early version (0.2) dated 2026-02; upstream is no longer maintained |
-| Tests | **2399 passed**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
+| Tests | **2549 passed**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
 | CI | Python tests / UI build / frontend hooks scope check / x86_64 and aarch64 runtime smoke tests |
 | Data directory | `~/.local/share/freedeckCY/` (`state.json` permissions 0600, directory 0700) |
 | Resource catalog | `defaults/tianyi_catalog/freedeckcy_catalog.csv` (7084 entries) |
@@ -62,7 +62,7 @@ A **Decky Loader plugin** for the Steam Deck: using resource catalogs from Tiany
 - **Profile sharing**: submit a local launch profile to the community (environment variables opt-in and default off), reviewed by admins before publication; other users can browse by game, preview and apply with one click, and report unsuitable profiles.
 - **Local import / Save Vault / backup migration**: scan local games, snapshot saves with a read-only restore plan, and export a state backup with a migration plan.
 - **Environment health / playtime stats / profile ratings**: emulator environment checks, weekly/monthly playtime, and shared-profile ratings with compatibility tags.
-- **Local mod manager**: import local zip/tar/7z/rar/folders with install/uninstall, enable/disable, priority conflicts, backup/restore vanilla and per-game Mod Profiles; loader detect/install/uninstall/backup restore, native mod enable/disable, metadata/dependencies/load order and game-update detection; install from Thunderstore/direct URLs (no in-app search).
+- **Local mod manager**: import local zip/tar/7z/rar/folders with install/uninstall, enable/disable, priority conflicts, backup/restore vanilla and per-game Mod Profile export/import; loader detect/install/uninstall/backup restore, native mod enable/disable, metadata/dependencies/load order and game-update detection; install from Thunderstore/direct URLs (no in-app search).
 - **Single/dual cloud-drive resources**:
   - A single Tianyi entry or a single Baidu entry can both go directly into the catalog.
   - When the same game exists on both Tianyi and Baidu, the entries are merged automatically, and the detail page lets the user choose "Tianyi Cloud Drive / Baidu Netdisk".
@@ -154,8 +154,8 @@ Releases provide installation packages with bundled runtime binaries:
 
 | Package | Applicable device |
 |---|---|
-| `freedeckCY-v0.35.0.zip` | Steam Deck / x86_64 Linux |
-| `freedeckCY-v0.35.0-arm64.zip` | DroidDeck / Android ARM64 |
+| `freedeckCY-v0.36.0.zip` | Steam Deck / x86_64 Linux |
+| `freedeckCY-v0.36.0-arm64.zip` | DroidDeck / Android ARM64 |
 
 After downloading, use **Decky → Developer → Install plugin from file**, select the corresponding zip, and restart Decky Loader.
 Checksums are available in the `.sha256` files attached to the Release.
@@ -165,7 +165,7 @@ Checksums are available in the `.sha256` files attached to the Release.
 ```bash
 git clone <this-repo> freedeckCY && cd freedeckCY
 make runtime              # download aria2c / 7zz / node to defaults/runtime/
-make package              # produces dist-artifacts/freedeckCY-v0.35.0.zip
+make package              # produces dist-artifacts/freedeckCY-v0.36.0.zip
 ```
 
 ### Option C: DroidDeck / ARM64
@@ -207,7 +207,7 @@ pnpm check:ui       # hooks dependency scope check
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q          # or make test; currently 2399 cases
+.venv/bin/pytest -q          # or make test; currently 2549 cases
 make check-ui                # frontend hooks scope check
 make doctor                  # environment diagnostics (read-only)
 make package-droiddeck       # ARM64 package

@@ -2,6 +2,15 @@
 
 本项目从 v0.1.0 起使用独立版本号（fork 自 Freedeck，与上游 0.2–0.3 不连续）。
 
+## v0.36.0
+
+### Mod Profile 导出/导入
+
+- 游戏详情「Mod 配置」新增导出：当前已应用 Profile 或当前启用集合 → JSON 文件（下载目录默认/自定义路径），0600 原子写，sha256。
+- 导入：选择 JSON → 检查摘要（配置名/游戏/Mod 数/时间/警告）→ 匹配计划（matched/missing/version_mismatch/unknown）→ 确认后应用匹配项（启停 + priority）；版本不匹配不自动应用。
+- 导出内容脱敏：不含绝对路径/device_id/token/env；单文件 ≤1MB、≤500 Mod。
+- 插件 2549 tests passed。
+
 ## v0.35.0
 
 ### 从链接安装 Mod（Thunderstore / 直链）
