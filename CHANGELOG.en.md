@@ -3,6 +3,16 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.34.0
+
+### Mod loader lifecycle
+
+- Uninstall a loader (mods preserved by default) and a destructive "uninstall and delete mods" confirmation.
+- Loader install-backup listing/restore with confirmation and rollback on failure.
+- Native mod scanning/enable/disable for BepInEx/MelonLoader/SMAPI; explicit unsupported state for SKSE/ReShade.
+- Open the native mod directory, clearly separated from the plugin's mod-manager directory.
+- 2017 plugin tests passed.
+
 ## v0.33.0
 
 ### Full local mod lifecycle

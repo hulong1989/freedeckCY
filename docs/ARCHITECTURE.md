@@ -2,7 +2,7 @@
 
 > [English](ARCHITECTURE.en.md) | 中文
 
-本文面向二次开发者与维护者，说明 freedeckCY **本仓库（`main` 分支）**的实现结构，内容已同步到 freedeckCY **v0.33.0**（2026-11）的代码。文中代码引用均使用仓库内相对路径；`文件:行号` 指向当前工作区，重构后可能偏移，函数名可作稳定锚点。
+本文面向二次开发者与维护者，说明 freedeckCY **本仓库（`main` 分支）**的实现结构，内容已同步到 freedeckCY **v0.34.0**（2026-11）的代码。文中代码引用均使用仓库内相对路径；`文件:行号` 指向当前工作区，重构后可能偏移，函数名可作稳定锚点。
 
 ---
 
@@ -24,7 +24,7 @@ freedeckCY 是一个运行在 **Steam Deck / SteamOS** 上的 **Decky Loader 插
 
 | 位置 | 内容 | 说明 |
 |---|---|---|
-| 本仓库 `main` | `package.json` 版本 `0.33.0`，天翼云盘 + 百度网盘 + 多平台目录，适配 Steam Deck / DroidDeck | 从上游 Freedeck 2026-02 的早期版本（0.2）fork 而来，版本号重新从 0.1.0 起步；v0.1.1 完成"四件套"，v0.2.0 完成目录平台化/封面索引/分类筛选，v0.3.0 补齐全量目录与平台筛选 UI，v0.3.1 做分类清洗与目录数据体检，v0.4.0 做 DroidDeck（Android/ARM64）适配，v0.5.0 完成第一梯队浏览/分页/排序/已安装页签与诊断导出/更新检查，v0.6.0~v0.6.2 做 GBA 模拟器闭环与远程 JSON 目录，v0.7.0 做通用模拟器注册表并接入 PSP/NDS，v0.8.0 做 Ludusavi + gamewatch 自动云存档，v0.9.0 把模拟器注册表扩到 PS1/FC/MD（6 平台），v0.10.0 改为全部模拟器在线下载（插件包不集成），v0.11.0 补齐 10 平台 + 架构能力矩阵，v0.12.0 做模拟器 BIOS/固件部署 + portable 配置，v0.13.0 做仓库游戏提交（Issue/PR → 目录），v0.14.0 接入百度网盘官方 OpenAPI，v0.14.1 修复 3DS（Azahar）在 SteamOS 3.9.5 的兼容问题（优先官方 Flatpak），v0.15.0 把模拟器存档纳入云存档上传，v0.16.0 做模拟器存档恢复 + 按游戏拆分 + PS1 多碟 m3u，v0.17.0 百度网盘改为扫码登录（BDUSS/Cookie 主链路，OpenAPI 可选回退），v0.18.0 做扫描已安装游戏 + 百度扫码错误诊断，v0.19.0 下载/安装目录支持 SD 卡选择，v0.20.0 做 Decky 原生游戏库（不再依赖网页），v0.21.0 扫描已安装移到设置并自动补 Steam 快捷方式，v0.22.0 做诊断自检 + 一键诊断包，v0.23.0 原生库兜底 + 百度扫码超时/点击反馈，v0.24.0 修复原生库返回/关闭，v0.25.0 让 Steam 原有游戏不再显示插件时长块；v0.26.x 做架构拆分与稳定性修复；v0.27.0–v0.27.20 做游戏库视觉重构、详情页/搜索/筛选/更新按钮对齐、Steam Deck 手柄与触控板适配；v0.28.14 增加中英双语/首次语言选择与安装可靠性增强（已安装校验/修复、体检、失败诊断/换源、安装前环境自检）；v0.28.15 增加 Range 续传探测（恢复路径不支持续传时隔离半成品重下）；v0.28.16 增加失败任务批量重试；v0.28.17 增加插件内一键更新、存储清理中心、体检/校验直接重装；v0.28.18 增加详情页评论/点赞/点踩（本机存储）；v0.28.19 增加收藏/最近/隐藏、批量安装与共享评论服务端接入；v0.33.0 增加社区治理、评论点赞/举报/排序、昵称与离线队列 |
+| 本仓库 `main` | `package.json` 版本 `0.34.0`，天翼云盘 + 百度网盘 + 多平台目录，适配 Steam Deck / DroidDeck | 从上游 Freedeck 2026-02 的早期版本（0.2）fork 而来，版本号重新从 0.1.0 起步；v0.1.1 完成"四件套"，v0.2.0 完成目录平台化/封面索引/分类筛选，v0.3.0 补齐全量目录与平台筛选 UI，v0.3.1 做分类清洗与目录数据体检，v0.4.0 做 DroidDeck（Android/ARM64）适配，v0.5.0 完成第一梯队浏览/分页/排序/已安装页签与诊断导出/更新检查，v0.6.0~v0.6.2 做 GBA 模拟器闭环与远程 JSON 目录，v0.7.0 做通用模拟器注册表并接入 PSP/NDS，v0.8.0 做 Ludusavi + gamewatch 自动云存档，v0.9.0 把模拟器注册表扩到 PS1/FC/MD（6 平台），v0.10.0 改为全部模拟器在线下载（插件包不集成），v0.11.0 补齐 10 平台 + 架构能力矩阵，v0.12.0 做模拟器 BIOS/固件部署 + portable 配置，v0.13.0 做仓库游戏提交（Issue/PR → 目录），v0.14.0 接入百度网盘官方 OpenAPI，v0.14.1 修复 3DS（Azahar）在 SteamOS 3.9.5 的兼容问题（优先官方 Flatpak），v0.15.0 把模拟器存档纳入云存档上传，v0.16.0 做模拟器存档恢复 + 按游戏拆分 + PS1 多碟 m3u，v0.17.0 百度网盘改为扫码登录（BDUSS/Cookie 主链路，OpenAPI 可选回退），v0.18.0 做扫描已安装游戏 + 百度扫码错误诊断，v0.19.0 下载/安装目录支持 SD 卡选择，v0.20.0 做 Decky 原生游戏库（不再依赖网页），v0.21.0 扫描已安装移到设置并自动补 Steam 快捷方式，v0.22.0 做诊断自检 + 一键诊断包，v0.23.0 原生库兜底 + 百度扫码超时/点击反馈，v0.24.0 修复原生库返回/关闭，v0.25.0 让 Steam 原有游戏不再显示插件时长块；v0.26.x 做架构拆分与稳定性修复；v0.27.0–v0.27.20 做游戏库视觉重构、详情页/搜索/筛选/更新按钮对齐、Steam Deck 手柄与触控板适配；v0.28.14 增加中英双语/首次语言选择与安装可靠性增强（已安装校验/修复、体检、失败诊断/换源、安装前环境自检）；v0.28.15 增加 Range 续传探测（恢复路径不支持续传时隔离半成品重下）；v0.28.16 增加失败任务批量重试；v0.28.17 增加插件内一键更新、存储清理中心、体检/校验直接重装；v0.28.18 增加详情页评论/点赞/点踩（本机存储）；v0.28.19 增加收藏/最近/隐藏、批量安装与共享评论服务端接入；v0.34.0 增加社区治理、评论点赞/举报/排序、昵称与离线队列 |
 | Releases v0.2.3 → v0.6 | 发布包约 50 MB | 增加**百度网盘**支持、**模拟器整合**、**资源池（用户上传）**、CRT 滤镜、点赞等 |
 | Releases NewFreedeck v0.1 → v0.3 | 2026-08 ~ 09 重构版 | 模拟器可玩、稍后再玩 tab、分卷下载修复 |
 
@@ -171,7 +171,7 @@ repo/
 │   ├── merge_v06_catalog.py    # 从上游 v0.6 目录合并生成 freedeckcy_catalog.csv + cover_index.csv（可复现）
 │   ├── normalize_catalog_categories.py  # 原地清洗分类（去平台名/去重/模拟器兜底，--check 只检查）
 │   └── validate_catalog.py     # 目录数据体检（--strict 用于 CI：重复/非法链接/分类混平台名/封面覆盖率…）
-├── tests/                      # pytest 单测（1913 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
+├── tests/                      # pytest 单测（2017 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
 ├── docs/                       # 项目文档（ARCHITECTURE / DEVELOPMENT / ROADMAP / DROIDDECK / UPSTREAM_SERVER）
 ├── .github/workflows/ci.yml    # CI：pytest + 目录数据体检（validate_catalog --strict）+ pnpm build
 ├── gl/                         # 作者手工囤的数据：按日期 dump 的 CSV、模拟器分享链接 emu.csv
@@ -789,7 +789,7 @@ UI 有两处入口：设置页新增「环境」Tab（`InstallPreflightSection`�
 - UI 详情页按 source 显示「共享」或「本机」，离线额外显示「离线」。
 - **部署边界**：Web 端需 1.7.0；低于该版本时 `sort` 被忽略、评论点赞/举报/封禁接口 404，插件自动回退本机。
 
-### 5.24 社区治理 / 评论增强 / 离线队列（v0.33.0，Web 1.7.0）
+### 5.24 社区治理 / 评论增强 / 离线队列（v0.34.0，Web 1.7.0）
 
 - Web 1.7.0：
   * `community_comment_likes`、`community_reports`、`community_bans` 三张表。
@@ -805,7 +805,7 @@ UI 有两处入口：设置页新增「环境」Tab（`InstallPreflightSection`�
   * `get_tianyi_game_community` 增加 `sort` 参数，data 恒含 `banned/source/offline/pending_count`。
 - **边界**：device_id 可伪造，封禁只能提高作恶成本；限流为单进程内存；管理 UI 仅 Web 端。
 
-### 5.25 游戏启动配置中心（v0.33.0）
+### 5.25 游戏启动配置中心（v0.34.0）
 
 - 存储：`<DECKY_SEND_DIR>/game_profiles.json`，`{version, profiles: {game_id: {...}}}`；目录 0700/文件 0600，原子写，5000 条上限；字段 `launch_args/emulator_args/env/proton_tool/notes/updated_at`。
 - 详情页：`get/update/reset_tianyi_game_profile`；加载/保存/恢复默认，显示「已应用 / 安装后生效 / 需要重启 Steam」。
@@ -814,7 +814,7 @@ UI 有两处入口：设置页新增「环境」Tab（`InstallPreflightSection`�
 - 安装/扫描补快捷方式时读取 profile 自动应用；未安装只保存。
 - 边界：PC 的 `env` 仅保存不应用；`proton_tool=none/skip` 跳过映射；快捷方式不存在时应用不隐式创建；`applied` 为真实探测（LaunchOptions/wrapper 内容比对）。
 
-### 5.26 启动配置社区分享（v0.33.0，Web 1.10.0）
+### 5.26 启动配置社区分享（v0.34.0，Web 1.10.0）
 
 - Web 新增 `shared_profiles`（pending/approved/hidden/rejected，下载量/审核信息）与 `profile_reports`；`POST /api/profiles/share` 匿名分享、`GET /api/profiles/game/{id}` 仅返回 approved、`GET /api/profiles/{id}` 单条、download 计数、report 举报；管理端列表/通过/拒绝/隐藏/恢复/举报处理。
 - 先审后发；公开 item 不含 device_id。env 服务端过滤危险 key（PATH/HOME/LD_*/PYTHON*/STEAM_COMPAT_*/PROTON_*/WINE*/XDG_* 等），插件端二次过滤。
@@ -822,7 +822,7 @@ UI 有两处入口：设置页新增「环境」Tab（`InstallPreflightSection`�
 - 前端：分享弹窗（env key 默认全不选）、社区配置列表、只读预览、应用/举报；平台不匹配禁用应用。
 - 边界：下载量仅调用计数；公开列表无读限流；环境变量值一旦分享即公开（UI 警告）；管理员审批是唯一发布闸门。
 
-### 5.27 库扩展与数据安全（v0.33.0，Web 1.13.0）
+### 5.27 库扩展与数据安全（v0.34.0，Web 1.13.0）
 
 - **本地导入** `local_import.py`：扫描下载/安装根，识别 11 平台/模拟器、标题匹配目录、去重；设置页「工具 → 本地导入」扫描并导入可导入项（ROM 记录/快捷方式；压缩包 planned）。
 - **Save Vault** `save_vault.py`：`<DECKY_SEND_DIR>/save_vault` 版本索引；详情页列出/创建/删除快照、只读恢复计划；不复制存档。
@@ -834,7 +834,7 @@ UI 有两处入口：设置页新增「环境」Tab（`InstallPreflightSection`�
 - **Web 1.13.0**：评分表、热门排序、兼容标签、公共详情页社区配置发现/评分。
 - 边界：本地导入压缩包只记录 planned；Save Vault 只存元数据；备份默认 dry-run；健康检查只读；评分/下载量可被刷，需后台治理。
 
-### 5.28 本地 Mod 管理器（v0.33.0，P0）
+### 5.28 本地 Mod 管理器（v0.34.0，P0）
 
 - `mod_manager.py`：纯 stdlib；`mods_root/<game_id>/mods/<id>/files` 源文件、`originals/` 原文件备份、`profiles.json`；manifest 记录文件/哈希/priority/enabled。
 - 安装 zip/目录（5000 文件/2GB，拒绝路径穿越/绝对路径/符号链接）；目标=游戏安装目录；首次覆盖前备份原文件。
@@ -843,7 +843,7 @@ UI 有两处入口：设置页新增「环境」Tab（`InstallPreflightSection`�
 - 详情页「Mod」：添加（文件选择 zip）、列表、启停、优先级上移/下移、卸载、冲突、恢复原版、Profile。
 - 边界：7z/rar 暂不支持；不接远程源；Mod 是可执行第三方代码，UI 警告；备份/回滚是 P0 安全底线。
 
-### 5.29 Mod 完整本地生命周期（v0.33.0）
+### 5.29 Mod 完整本地生命周期（v0.34.0）
 
 - **压缩包** `mod_archive.py`：zip/tar/tgz 全量写前校验；7z/rar 通过 7zz/系统 7z，解压后复检；拒绝路径穿越/符号链接/加密/分卷/大小上限；临时目录清理。
 - **加载器** `mod_loader.py`：检测 Unity/Mono/IL2CPP、SMAPI/SKSE/ReShade，候选/已安装/推荐/mod_dir；从用户本地 loader 目录/压缩包安装，预检、备份覆盖文件、失败回滚；BepInEx/MelonLoader/SMAPI 原生启停。
@@ -852,6 +852,14 @@ UI 有两处入口：设置页新增「环境」Tab（`InstallPreflightSection`�
 - **接线**：`install_tianyi_game_mod` 支持全格式与 metadata/dependencies 返回；新增 loader/deps/update/open-folder 5 个 callables。
 - **UI**：加载器卡、依赖/顺序卡、游戏更新卡、打开目录、metadata/安装结果。
 - 边界：加载器只从本地包安装，不自动下载；更新检测依赖 Steam appmanifest；依赖问题不阻断安装；远程 Mod 源仍不接。
+
+### 5.30 加载器生命周期（v0.34.0）
+
+- **备份列表/恢复** `list_loader_backups` / `restore_loader_backup`：扫描 `.freedeckcy-loader-backup/<ts>`，恢复前全量预检、路径/符号链接校验、失败回滚；备份保留可重复恢复。
+- **原生 Mod** `scan_native_mods`：BepInEx/MelonLoader/SMAPI 的插件文件/目录、启用/禁用状态；`set_native_mod_enabled` 做 `.dll ↔ .dll.disabled`、目录 ↔ `Mods.disabled`；SKSE/ReShade 明确不支持。
+- **卸载加载器** `uninstall_loader`：默认保留 Mod；可选同时删除 Mod；幂等。
+- 接线 6 个 callables；UI 增加卸载/删除、备份列表/恢复、原生 Mod 启停、打开原生目录。
+- 边界：多加载器时只操作主加载器；恢复只复制备份内文件；原生启停只支持上述 loader。
 
 ---
 
@@ -1269,7 +1277,7 @@ apply          → 校验 plan_id + confirm → 覆盖前把同名文件/目录�
 
 ### P2：工程性
 
-21. `tianyi_service.py` 约 10700 行、单类 100+ 方法；`src/index.tsx` 约 3705 行单文件。已补 `tests/`（1913 个用例）与 GitHub Actions CI，但**仍无 Python 类型检查**（mypy/ruff 未接入，见 ROADMAP）。
+21. `tianyi_service.py` 约 10700 行、单类 100+ 方法；`src/index.tsx` 约 3705 行单文件。已补 `tests/`（2017 个用例）与 GitHub Actions CI，但**仍无 Python 类型检查**（mypy/ruff 未接入，见 ROADMAP）。
 22. 全硬编码中文，**无 i18n**；大量 `unknown` / `as` 断言绕过 TS 类型。（已知问题）
 23. ~~`clear_freedeckcy_tasks.sh` 写死 `/home/deck`~~：**本次补全已修复**——改用 `$HOME` 并支持 `FREEDECKCY_STATE_FILE` 覆盖。
 24. 日志路径仍写死 `/tmp/freedeckcy.log`，不可配置（已轮转，不再是无限增长）。（已知问题）
