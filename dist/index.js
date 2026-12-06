@@ -812,6 +812,60 @@ const EN_MISSING = {
     "未知类型": "Unknown type",
     "通用": "Generic",
     "支持 zip / tar / tgz / 7z / rar 压缩包；7z / rar 使用插件内置 7zz 或系统 7z 解压，失败会原样提示错误。": "Supports zip / tar / tgz / 7z / rar archives; 7z / rar are extracted with the bundled 7zz or system 7z, and failures show the original error.",
+    // 游戏详情 Mod：加载器生命周期（备份 / 恢复 / 卸载 / 原生 Mod）
+    "卸载加载器": "Uninstall Loader",
+    "卸载并删除 Mod": "Uninstall & Delete Mods",
+    "卸载（保留 Mod）": "Uninstall (Keep Mods)",
+    "同时删除 Mod": "Delete Mods Too",
+    "卸载加载器超时": "Uninstalling the loader timed out",
+    "卸载加载器失败": "Failed to uninstall the loader",
+    "加载器已卸载，Mod 已保留": "Loader uninstalled; mods kept",
+    "加载器与原生 Mod 已删除": "Loader and native mods deleted",
+    "确认卸载 Mod 加载器？": "Uninstall Mod Loader?",
+    "确认卸载加载器并删除 Mod？": "Uninstall Loader and Delete Mods?",
+    "将删除加载器自身文件，默认保留原生 Mod（如 BepInEx/plugins、Mods）。": "This deletes the loader's own files and keeps native mods by default (e.g. BepInEx/plugins, Mods).",
+    "将删除加载器自身文件以及它的原生 Mod 目录（如 BepInEx/plugins、Mods），此操作不可恢复，建议先备份。": "This deletes the loader's own files and its native Mod folders (e.g. BepInEx/plugins, Mods). This cannot be undone; back up first.",
+    "卸载加载器默认保留原生 Mod；如需同时删除 Mod，请使用「卸载并删除 Mod」。": "Uninstalling the loader keeps native mods by default; use \"Uninstall & Delete Mods\" to delete them too.",
+    "打开原生 Mod 目录": "Open Native Mod Folder",
+    "打开原生 Mod 目录超时": "Opening the native Mod folder timed out",
+    "打开原生 Mod 目录失败": "Failed to open the native Mod folder",
+    "已打开加载器原生 Mod 目录：": "Opened native loader Mod folder: ",
+    "已打开加载器原生 Mod 目录": "Opened native loader Mod folder",
+    "加载器备份": "Loader Backups",
+    "收起加载器备份": "Hide Loader Backups",
+    "刷新备份": "Refresh Backups",
+    "读取加载器备份中...": "Loading loader backups...",
+    "读取加载器备份超时": "Loading loader backups timed out",
+    "读取加载器备份失败": "Failed to load loader backups",
+    "读取加载器备份失败：": "Failed to load loader backups: ",
+    "还没有加载器备份": "No loader backups yet",
+    "安装 / 重装加载器时会自动备份被覆盖的加载器文件。": "Overwritten loader files are backed up automatically when installing / reinstalling a loader.",
+    "备份时间：": "Backup time: ",
+    "恢复": "Restore",
+    "确认恢复加载器备份？": "Restore Loader Backup?",
+    "将把备份中的加载器文件恢复到游戏目录，并覆盖当前同名文件；建议先关闭游戏。": "This restores the loader files from the backup into the game folder, overwriting current files with the same names; close the game first.",
+    "恢复加载器备份超时": "Restoring the loader backup timed out",
+    "恢复加载器备份失败": "Failed to restore the loader backup",
+    "已恢复加载器备份": "Loader backup restored",
+    "已恢复加载器备份：": "Loader backup restored: ",
+    "原生 Mod（加载器目录）": "Native Mods (Loader Folder)",
+    "这里显示加载器自己原生 Mod 目录中的 Mod，与上方插件的 Mod 管理互相独立。": "These are mods in the loader's own native Mod folder; they are managed independently from the plugin's Mod manager above.",
+    "安装加载器后，可在这里扫描并启用 / 禁用加载器原生 Mod。": "Install a loader to scan and enable / disable its native mods here.",
+    "刷新原生 Mod": "Refresh Native Mods",
+    "扫描原生 Mod 中...": "Scanning native mods...",
+    "扫描原生 Mod 超时": "Scanning native mods timed out",
+    "扫描原生 Mod 失败": "Failed to scan native mods",
+    "扫描原生 Mod 失败：": "Failed to scan native mods: ",
+    "当前加载器不支持原生 Mod 启停（ReShade / SKSE 等）。": "This loader does not support toggling native mods (ReShade / SKSE, etc.).",
+    "原生 Mod 目录中还没有 Mod。": "There are no mods in the native Mod folder yet.",
+    "更新原生 Mod 状态超时": "Updating native mod status timed out",
+    "更新原生 Mod 状态失败": "Failed to update native mod status",
+    "已启用原生 Mod": "Native mod enabled",
+    "已禁用原生 Mod": "Native mod disabled",
+    "当前加载器不支持原生 Mod 启停": "This loader does not support toggling native mods",
+    "该加载器不支持原生 Mod 启停": "This loader does not support toggling native mods",
+    "当前加载器：": "Current loader: ",
+    "大小：": "Size: ",
 };
 
 // @ts-nocheck
@@ -1542,6 +1596,12 @@ const installTianyiGameModLoader = callable("install_tianyi_game_mod_loader");
 const getTianyiGameModDependencies = callable("get_tianyi_game_mod_dependencies");
 const checkTianyiGameModGameUpdates = callable("check_tianyi_game_mod_game_updates");
 const openTianyiGameModFolder = callable("open_tianyi_game_mod_folder");
+const listTianyiGameModLoaderBackups = callable("list_tianyi_game_mod_loader_backups");
+const restoreTianyiGameModLoaderBackup = callable("restore_tianyi_game_mod_loader_backup");
+const scanTianyiGameNativeMods = callable("scan_tianyi_game_native_mods");
+const setTianyiGameNativeModEnabled = callable("set_tianyi_game_native_mod_enabled");
+const uninstallTianyiGameModLoader = callable("uninstall_tianyi_game_mod_loader");
+const openTianyiGameLoaderFolder = callable("open_tianyi_game_loader_folder");
 const PANEL_REQUEST_TIMEOUT_MS = 6000;
 const PANEL_POLL_MODE_ACTIVE = "active";
 const PANEL_POLL_MODE_IDLE = "idle";
@@ -1674,6 +1734,30 @@ function formatBytesText(size) {
         index += 1;
     }
     return `${value.toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
+}
+function formatDateTimeText(date) {
+    const pad = (value) => String(value).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+// 加载器备份的 created_at 兼容 ISO 字符串 / 秒或毫秒时间戳 / YYYYmmdd-HHMMSS 目录名。
+function formatBackupTimeText(value) {
+    const raw = String(value ?? "").trim();
+    const numeric = Number(value);
+    if (raw && Number.isFinite(numeric) && numeric > 0) {
+        const milliseconds = numeric < 1e12 ? numeric * 1000 : numeric;
+        const date = new Date(milliseconds);
+        if (!Number.isNaN(date.getTime()))
+            return formatDateTimeText(date);
+    }
+    if (!raw)
+        return "";
+    const compact = raw.match(/^(\d{4})(\d{2})(\d{2})[-_T ]?(\d{2})(\d{2})(\d{2})?/);
+    if (compact)
+        return `${compact[1]}-${compact[2]}-${compact[3]} ${compact[4]}:${compact[5]}${compact[6] ? ":" + compact[6] : ""}`;
+    const parsed = Date.parse(raw);
+    if (!Number.isNaN(parsed))
+        return formatDateTimeText(new Date(parsed));
+    return raw;
 }
 function formatPlaytimeText(seconds, fallback) {
     const fallbackText = String(fallback || "").trim();
@@ -6670,6 +6754,96 @@ function normalizeGameModLoaderState(value) {
         mod_dir: modDir,
     };
 }
+function gameModBackupFileCount(entry) {
+    const explicit = Number(entry.file_count ?? entry.files_count);
+    if (Number.isFinite(explicit) && explicit >= 0)
+        return Math.floor(explicit);
+    if (Array.isArray(entry.files))
+        return entry.files.length;
+    const fallback = Number(entry.files);
+    return Number.isFinite(fallback) && fallback > 0 ? Math.floor(fallback) : 0;
+}
+function normalizeGameModLoaderBackups(value) {
+    const data = value && typeof value === "object" ? value : {};
+    const rawItems = Array.isArray(data.items) ? data.items : (Array.isArray(data.backups) ? data.backups : []);
+    const items = [];
+    for (const entry of rawItems) {
+        if (!entry || typeof entry !== "object")
+            continue;
+        const path = String(entry.path || entry.backup_dir || entry.dir || "").trim();
+        const id = String(entry.id || entry.backup_id || entry.name || (path ? path.split("/").pop() : "")).trim();
+        if (!id)
+            continue;
+        const size = Number(entry.size_bytes ?? entry.size ?? 0);
+        items.push({
+            id: id,
+            path: path,
+            created_at: entry.created_at ?? entry.created ?? entry.timestamp ?? entry.time ?? "",
+            files: gameModBackupFileCount(entry),
+            size_bytes: Number.isFinite(size) && size > 0 ? Math.floor(size) : 0,
+            loader_kind: String(entry.loader_kind || "").trim().toLowerCase(),
+        });
+    }
+    const rawTotal = Number(data.total);
+    return {
+        items: items,
+        total: Number.isFinite(rawTotal) && rawTotal >= items.length ? Math.floor(rawTotal) : items.length,
+        backup_dir: String(data.backup_dir || "").trim(),
+    };
+}
+// 原生 Mod 类型：后端 kind 是 file / dir；未知 kind 返回空串，由界面按用户数据（skip）展示原文。
+function gameModNativeKindLabel(kind, isDir) {
+    const key = String(kind || "").trim().toLowerCase();
+    const labels = {
+        file: "文件",
+        dir: "目录",
+        directory: "目录",
+        folder: "目录",
+        archive: "压缩包",
+    };
+    if (Object.prototype.hasOwnProperty.call(labels, key))
+        return labels[key];
+    if (isDir)
+        return "目录";
+    if (!key)
+        return "文件";
+    return "";
+}
+function normalizeGameModNativeMods(value, fallbackKind) {
+    const data = value && typeof value === "object" ? value : {};
+    const items = [];
+    for (const entry of Array.isArray(data.items) ? data.items : []) {
+        if (!entry || typeof entry !== "object")
+            continue;
+        const path = String(entry.path || entry.mod_path || entry.rel_path || "").trim();
+        const name = String(entry.name || (path ? path.split("/").pop() : "")).trim();
+        if (!name && !path)
+            continue;
+        const isDir = Boolean(entry.is_dir ?? entry.is_directory);
+        const rawKind = String(entry.kind || entry.type || "").trim();
+        const size = Number(entry.size_bytes ?? entry.size ?? 0);
+        items.push({
+            name: name || path,
+            path: path,
+            kind: gameModNativeKindLabel(rawKind, isDir),
+            raw_kind: rawKind,
+            enabled: Boolean(entry.enabled),
+            size_bytes: Number.isFinite(size) && size > 0 ? Math.floor(size) : 0,
+            is_dir: isDir,
+        });
+    }
+    const enabledCount = items.filter((item) => item.enabled).length;
+    return {
+        loader_kind: String(data.loader_kind || data.kind || fallbackKind || "").trim().toLowerCase(),
+        loader_name: String(data.loader_name || "").trim(),
+        mod_dir: String(data.mod_dir || data.path || "").trim(),
+        supported: data.supported === undefined ? true : Boolean(data.supported),
+        items: items,
+        enabled_count: enabledCount,
+        disabled_count: items.length - enabledCount,
+        message: String(data.message || ""),
+    };
+}
 function normalizeGameModDependencyName(value) {
     if (typeof value === "string")
         return value.trim();
@@ -6906,6 +7080,17 @@ function GameModSection({ item, installed }) {
     const [loaderState, setLoaderState] = SP_REACT.useState(null);
     const [loaderPickPath, setLoaderPickPath] = SP_REACT.useState("");
     const [loaderInstallBusy, setLoaderInstallBusy] = SP_REACT.useState(false);
+    const [loaderFolderBusy, setLoaderFolderBusy] = SP_REACT.useState(false);
+    const [loaderUninstallBusy, setLoaderUninstallBusy] = SP_REACT.useState("");
+    const [backupsLoading, setBackupsLoading] = SP_REACT.useState(Boolean(gameId) && Boolean(installed));
+    const [backupsError, setBackupsError] = SP_REACT.useState("");
+    const [backupsData, setBackupsData] = SP_REACT.useState(null);
+    const [backupsOpen, setBackupsOpen] = SP_REACT.useState(false);
+    const [backupRestoreBusy, setBackupRestoreBusy] = SP_REACT.useState("");
+    const [nativeLoading, setNativeLoading] = SP_REACT.useState(false);
+    const [nativeError, setNativeError] = SP_REACT.useState("");
+    const [nativeData, setNativeData] = SP_REACT.useState(null);
+    const [nativeBusyPath, setNativeBusyPath] = SP_REACT.useState("");
     const [depsLoading, setDepsLoading] = SP_REACT.useState(Boolean(gameId) && Boolean(installed));
     const [depsError, setDepsError] = SP_REACT.useState("");
     const [depsData, setDepsData] = SP_REACT.useState(null);
@@ -7098,6 +7283,196 @@ function GameModSection({ item, installed }) {
         loaderRuntimeLabels.push("Mono");
     if (loaderState && loaderState.il2cpp)
         loaderRuntimeLabels.push("IL2CPP");
+    // 生命周期操作（卸载 / 打开原生目录 / 原生 Mod 扫描）统一作用在“主加载器”上：
+    // 优先推荐且已安装的加载器，否则取第一个已安装的加载器。
+    const loaderPrimaryKind = loaderState
+        ? (loaderRecommendedInstalled && loaderRecommendedKind ? loaderRecommendedKind : (loaderInstalled.length > 0 ? loaderInstalled[0].kind : ""))
+        : "";
+    const loaderPrimaryLabel = gameModLoaderLabel(loaderPrimaryKind) || loaderPrimaryKind;
+    const loadBackups = SP_REACT.useCallback(async () => {
+        if (!gameId || !installed) {
+            setBackupsLoading(false);
+            setBackupsError("");
+            setBackupsData(null);
+            return;
+        }
+        setBackupsLoading(true);
+        setBackupsError("");
+        try {
+            const result = await withTimeout(listTianyiGameModLoaderBackups({ game_id: gameId }), 15000, "读取加载器备份超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "读取加载器备份失败");
+            setBackupsData(normalizeGameModLoaderBackups((result.data && typeof result.data === "object") ? result.data : {}));
+        }
+        catch (err) {
+            setBackupsError(errorText(err));
+            setBackupsData(null);
+        }
+        finally {
+            setBackupsLoading(false);
+        }
+    }, [gameId, installed]);
+    const loadNativeMods = SP_REACT.useCallback(async () => {
+        if (!gameId || !installed || !loaderPrimaryKind) {
+            setNativeLoading(false);
+            setNativeError("");
+            setNativeData(null);
+            return;
+        }
+        setNativeLoading(true);
+        setNativeError("");
+        try {
+            const result = await withTimeout(scanTianyiGameNativeMods({ game_id: gameId, loader_kind: loaderPrimaryKind }), 20000, "扫描原生 Mod 超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "扫描原生 Mod 失败");
+            setNativeData(normalizeGameModNativeMods((result.data && typeof result.data === "object") ? result.data : {}, loaderPrimaryKind));
+        }
+        catch (err) {
+            setNativeError(errorText(err));
+            setNativeData(null);
+        }
+        finally {
+            setNativeLoading(false);
+        }
+    }, [gameId, installed, loaderPrimaryKind]);
+    const doOpenLoaderFolder = SP_REACT.useCallback(async () => {
+        if (!gameId || !loaderPrimaryKind || loaderFolderBusy)
+            return;
+        setLoaderFolderBusy(true);
+        try {
+            const result = await withTimeout(openTianyiGameLoaderFolder({ game_id: gameId, loader_kind: loaderPrimaryKind }), 20000, "打开原生 Mod 目录超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "打开原生 Mod 目录失败");
+            const payload = (result.data && typeof result.data === "object") ? result.data : {};
+            const path = String(payload.path || payload.folder || payload.mod_dir || "").trim();
+            toaster.toast({ title: "freedeckCY", body: path ? `已打开加载器原生 Mod 目录：${path}` : "已打开加载器原生 Mod 目录" });
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setLoaderFolderBusy(false);
+        }
+    }, [gameId, loaderFolderBusy, loaderPrimaryKind]);
+    const doUninstallLoader = SP_REACT.useCallback(async (removeMods) => {
+        if (!gameId || !loaderPrimaryKind || loaderUninstallBusy)
+            return;
+        const purge = Boolean(removeMods);
+        setLoaderUninstallBusy(purge ? "purge" : "keep");
+        try {
+            const result = await withTimeout(uninstallTianyiGameModLoader({ game_id: gameId, loader_kind: loaderPrimaryKind, remove_mods: purge }), 60000, "卸载加载器超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "卸载加载器失败");
+            toaster.toast({ title: "freedeckCY", body: purge ? "加载器与原生 Mod 已删除" : "加载器已卸载，Mod 已保留" });
+            await Promise.all([loadLoader(), load()]);
+            void loadBackups();
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setLoaderUninstallBusy("");
+        }
+    }, [gameId, load, loadBackups, loadLoader, loaderPrimaryKind, loaderUninstallBusy]);
+    const confirmUninstallLoader = SP_REACT.useCallback((removeMods) => {
+        const purge = Boolean(removeMods);
+        if (!gameId || !loaderPrimaryKind || loaderUninstallBusy)
+            return;
+        const label = loaderPrimaryLabel || gameModLoaderLabel(loaderPrimaryKind) || loaderPrimaryKind;
+        // 卸载默认保留 Mod；删除 Mod 必须走单独的危险确认。
+        DFL.showModal(_local_SP_JSX.jsx(DFL.ConfirmModal, {
+            strTitle: translateString(purge ? "确认卸载加载器并删除 Mod？" : "确认卸载 Mod 加载器？"),
+            strDescription: purge
+                ? `${label}\n${translateString("将删除加载器自身文件以及它的原生 Mod 目录（如 BepInEx/plugins、Mods），此操作不可恢复，建议先备份。")}`
+                : `${label}\n${translateString("将删除加载器自身文件，默认保留原生 Mod（如 BepInEx/plugins、Mods）。")}`,
+            strOKButtonText: translateString(purge ? "同时删除 Mod" : "卸载（保留 Mod）"),
+            strCancelButtonText: translateString("取消"),
+            onOK: () => {
+                void doUninstallLoader(purge);
+            },
+            onCancel: () => { },
+        }));
+    }, [doUninstallLoader, gameId, loaderPrimaryKind, loaderPrimaryLabel, loaderUninstallBusy]);
+    const doRestoreBackup = SP_REACT.useCallback(async (backup) => {
+        const backupId = String((backup && backup.id) || "").trim();
+        if (!gameId || !backupId || backupRestoreBusy)
+            return;
+        setBackupRestoreBusy(backupId);
+        try {
+            const payload = { game_id: gameId, backup_id: backupId };
+            if (loaderPrimaryKind)
+                payload.loader_kind = loaderPrimaryKind;
+            const result = await withTimeout(restoreTianyiGameModLoaderBackup(payload), 120000, "恢复加载器备份超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "恢复加载器备份失败");
+            const data = (result.data && typeof result.data === "object") ? result.data : {};
+            const restored = Array.isArray(data.restored_files)
+                ? data.restored_files.length
+                : Math.max(0, Math.floor(Number(data.restored_files || 0) || 0));
+            toaster.toast({ title: "freedeckCY", body: restored > 0 ? `已恢复加载器备份：${restored} 个文件` : "已恢复加载器备份" });
+            await Promise.all([loadLoader(), loadBackups()]);
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setBackupRestoreBusy("");
+        }
+    }, [backupRestoreBusy, gameId, loadBackups, loadLoader, loaderPrimaryKind]);
+    const confirmRestoreBackup = SP_REACT.useCallback((backup) => {
+        if (!gameId || !backup || backupRestoreBusy)
+            return;
+        const timeText = formatBackupTimeText(backup.created_at);
+        const fileCount = Number(backup.files || 0);
+        const filesText = fileCount > 0 ? translateString(`${fileCount} 个文件`) : "";
+        const detailText = [timeText, filesText].filter(Boolean).join(" · ");
+        DFL.showModal(_local_SP_JSX.jsx(DFL.ConfirmModal, {
+            strTitle: translateString("确认恢复加载器备份？"),
+            strDescription: `${translateString("将把备份中的加载器文件恢复到游戏目录，并覆盖当前同名文件；建议先关闭游戏。")}${detailText ? "\n" + detailText : ""}`,
+            strOKButtonText: translateString("恢复"),
+            strCancelButtonText: translateString("取消"),
+            onOK: () => {
+                void doRestoreBackup(backup);
+            },
+            onCancel: () => { },
+        }));
+    }, [backupRestoreBusy, doRestoreBackup, gameId]);
+    const onToggleNativeMod = SP_REACT.useCallback(async (nativeMod) => {
+        const modPath = String((nativeMod && nativeMod.path) || "").trim();
+        if (!gameId || !loaderPrimaryKind || !modPath || nativeBusyPath)
+            return;
+        const nextEnabled = !nativeMod.enabled;
+        setNativeBusyPath(modPath);
+        setNativeError("");
+        try {
+            const result = await withTimeout(setTianyiGameNativeModEnabled({ game_id: gameId, loader_kind: loaderPrimaryKind, mod_path: modPath, enabled: nextEnabled }), 20000, "更新原生 Mod 状态超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "更新原生 Mod 状态失败");
+            const payload = (result.data && typeof result.data === "object") ? result.data : {};
+            const changed = payload.changed === undefined ? true : Boolean(payload.changed);
+            const enabledValue = payload.enabled === undefined ? nextEnabled : Boolean(payload.enabled);
+            if (changed) {
+                toaster.toast({ title: "freedeckCY", body: enabledValue ? "已启用原生 Mod" : "已禁用原生 Mod" });
+            }
+            else {
+                const message = String(payload.message || "").trim();
+                toaster.toast({ title: "freedeckCY", body: message || "当前加载器不支持原生 Mod 启停" });
+            }
+            await loadNativeMods();
+        }
+        catch (err) {
+            toastError(err);
+        }
+        finally {
+            setNativeBusyPath("");
+        }
+    }, [gameId, loadNativeMods, loaderPrimaryKind, nativeBusyPath]);
+    SP_REACT.useEffect(() => {
+        void loadBackups();
+    }, [loadBackups]);
+    SP_REACT.useEffect(() => {
+        void loadNativeMods();
+    }, [loadNativeMods]);
     const doInstallLoader = SP_REACT.useCallback(async (loaderKind, sourcePath) => {
         const kind = String(loaderKind || "").trim().toLowerCase();
         const path = String(sourcePath || "").trim();
@@ -7121,6 +7496,7 @@ function GameModSection({ item, installed }) {
             setMessage(successText);
             setLoaderPickPath("");
             await Promise.all([loadLoader(), load()]);
+            void loadBackups();
         }
         catch (err) {
             toastError(err);
@@ -7128,7 +7504,7 @@ function GameModSection({ item, installed }) {
         finally {
             setLoaderInstallBusy(false);
         }
-    }, [gameId, installed, load, loadLoader, loaderInstallBusy]);
+    }, [gameId, installed, load, loadBackups, loadLoader, loaderInstallBusy]);
     const confirmLoaderInstall = SP_REACT.useCallback((loaderKind, sourcePath) => {
         const kind = String(loaderKind || "").trim().toLowerCase();
         const path = String(sourcePath || "").trim();
@@ -7233,7 +7609,9 @@ function GameModSection({ item, installed }) {
         void loadLoader();
         void loadDependencies();
         void refreshGameModUpdate(false);
-    }, [load, loadDependencies, loadLoader, refreshGameModUpdate]);
+        void loadBackups();
+        void loadNativeMods();
+    }, [load, loadBackups, loadDependencies, loadLoader, loadNativeMods, refreshGameModUpdate]);
     const doInstallMod = SP_REACT.useCallback(async (sourcePath) => {
         const path = String(sourcePath || "").trim();
         if (!gameId || !installed || !path || addBusy)
@@ -7741,9 +8119,117 @@ function GameModSection({ item, installed }) {
                     _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onOpenModFolder(), disabled: !canManage || folderBusy, style: buttonStyle, children: folderBusy ? "打开中..." : "打开目录" }),
                     _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadLoader(), disabled: loaderLoading || loaderInstallBusy, style: buttonStyle, children: loaderLoading ? "刷新中..." : "刷新状态" }),
                 ] }) }, "game_mod_loader_actions"));
+        // 加载器生命周期：卸载（默认保留 Mod / 危险删除 Mod）与打开加载器原生 Mod 目录。
+        if (loaderInstalled.length > 0 && loaderPrimaryKind) {
+            loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-loader-lifecycle", "flow-children": "row", style: rowStyle, children: [
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void doOpenLoaderFolder(), disabled: !canManage || loaderFolderBusy || Boolean(loaderUninstallBusy), style: buttonStyle, children: loaderFolderBusy ? "打开中..." : "打开原生 Mod 目录" }),
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => confirmUninstallLoader(false), disabled: !canManage || Boolean(loaderUninstallBusy), style: buttonStyle, children: loaderUninstallBusy === "keep" ? "卸载中..." : "卸载加载器" }),
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => confirmUninstallLoader(true), disabled: !canManage || Boolean(loaderUninstallBusy), style: { ...buttonStyle, color: "#ffb4a8" }, children: loaderUninstallBusy === "purge" ? "删除中..." : "卸载并删除 Mod" }),
+                    ] }) }, "game_mod_loader_lifecycle_actions"));
+            loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: infoTextStyle, children: "卸载加载器默认保留原生 Mod；如需同时删除 Mod，请使用「卸载并删除 Mod」。" }) }, "game_mod_loader_uninstall_hint"));
+        }
         // P3-7：明确「打开目录」打开的是插件 Mod 管理目录，避免与加载器原生 Mod 目录混淆。
         loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: infoTextStyle, children: "「打开目录」打开的是插件 Mod 管理目录（不是加载器卡片里的原生 Mod 目录）。" }) }, "game_mod_loader_open_hint"));
         loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: infoTextStyle, children: "仅接受你本地的加载器文件夹或压缩包（zip/tar/tgz/7z/rar），不会自动下载或执行；7z/rar 使用插件内置 7zz 或系统 7z 解压。" }) }, "game_mod_loader_note"));
+        // ---------------------------------------------------------------
+        // 加载器备份：安装 / 重装时被覆盖的加载器文件，可按时间恢复
+        // ---------------------------------------------------------------
+        const backupItems = backupsData ? backupsData.items : [];
+        const backupTotal = backupsData ? backupsData.total : 0;
+        loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-loader-backups-toolbar", "flow-children": "row", style: rowStyle, children: [
+                    _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => setBackupsOpen((value) => !value), disabled: backupsLoading && !backupsData, style: buttonStyle, children: backupsOpen ? "收起加载器备份" : ["加载器备份", ` (${backupTotal})`] }),
+                    _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadBackups(), disabled: backupsLoading, style: buttonStyle, children: backupsLoading ? "刷新中..." : "刷新备份" }),
+                ] }) }, "game_mod_loader_backups_toolbar"));
+        if (backupsError) {
+            loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                        _local_SP_JSX.jsxs("span", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: ["读取加载器备份失败：", _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: backupsError })] }),
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadBackups(), disabled: backupsLoading, style: buttonStyle, children: "重试" }),
+                    ] }) }, "game_mod_loader_backups_error"));
+        }
+        else if (backupsOpen && backupsLoading && !backupsData) {
+            loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.8 }, children: "读取加载器备份中..." }) }, "game_mod_loader_backups_loading"));
+        }
+        if (backupsOpen && !backupsError && backupsData) {
+            if (backupItems.length === 0) {
+                loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75 }, children: "还没有加载器备份" }) }, "game_mod_loader_backups_empty"));
+                loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: mutedTextStyle, children: "安装 / 重装加载器时会自动备份被覆盖的加载器文件。" }) }, "game_mod_loader_backups_empty_hint"));
+            }
+            else {
+                backupItems.forEach((backup, backupIndex) => {
+                    const timeText = formatBackupTimeText(backup.created_at);
+                    const restoreBusy = backupRestoreBusy === backup.id;
+                    loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { className: "fdc-mod-loader-backup", style: { display: "flex", flexDirection: "column", gap: "5px", width: "100%", padding: "10px 12px", border: "1px solid rgba(255,255,255,0.10)", borderRadius: "10px", background: "rgba(255,255,255,0.04)" }, children: [
+                                _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", minWidth: 0 }, children: [
+                                        _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto", fontSize: "11px", opacity: 0.72 }, children: "备份时间：" }),
+                                        timeText
+                                            ? (_local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "12px", fontWeight: 700, wordBreak: "break-word" }, children: timeText }))
+                                            : (_local_SP_JSX.jsx("span", { style: { fontSize: "12px", fontWeight: 700 }, children: "未知" })),
+                                        _local_SP_JSX.jsx("span", { style: chipTextStyle, children: `${backup.files} 个文件` }),
+                                        _local_SP_JSX.jsx("span", { style: chipTextStyle, children: formatBytesText(backup.size_bytes) }),
+                                    ] }),
+                                backup.path ? (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.45, opacity: 0.72, wordBreak: "break-all" }, children: backup.path })) : null,
+                                _local_SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: { display: "flex", flexWrap: "wrap", gap: "8px" }, children: _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => confirmRestoreBackup(backup), disabled: !canManage || Boolean(backupRestoreBusy), style: buttonStyle, children: restoreBusy ? "恢复中..." : "恢复" }) }),
+                            ] }) }, `game_mod_loader_backup_${backup.id}_${backupIndex}`));
+                });
+            }
+        }
+        // ---------------------------------------------------------------
+        // 加载器原生 Mod：直接读写加载器自己的 Mod 目录，与插件 Mod 管理器分开
+        // ---------------------------------------------------------------
+        const nativeItems = nativeData ? nativeData.items : [];
+        loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", fontWeight: 700 }, children: "原生 Mod（加载器目录）" }) }, "game_mod_native_title"));
+        loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: infoTextStyle, children: "这里显示加载器自己原生 Mod 目录中的 Mod，与上方插件的 Mod 管理互相独立。" }) }, "game_mod_native_hint"));
+        if (!loaderPrimaryKind && !loaderError) {
+            loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75 }, children: "安装加载器后，可在这里扫描并启用 / 禁用加载器原生 Mod。" }) }, "game_mod_native_not_installed"));
+        }
+        else {
+            loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-native-toolbar", "flow-children": "row", style: rowStyle, children: [
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadNativeMods(), disabled: nativeLoading || Boolean(nativeBusyPath), style: buttonStyle, children: nativeLoading ? "刷新中..." : "刷新原生 Mod" }),
+                        _local_SP_JSX.jsxs("span", { style: chipTextStyle, children: ["当前加载器：", _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: loaderPrimaryLabel || loaderPrimaryKind })] }),
+                    ] }) }, "game_mod_native_toolbar"));
+            if (nativeError) {
+                loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                            _local_SP_JSX.jsxs("span", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: ["扫描原生 Mod 失败：", _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: nativeError })] }),
+                            _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadNativeMods(), disabled: nativeLoading, style: buttonStyle, children: "重试" }),
+                        ] }) }, "game_mod_native_error"));
+            }
+            else if (nativeLoading && !nativeData) {
+                loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.8 }, children: "扫描原生 Mod 中..." }) }, "game_mod_native_loading"));
+            }
+            if (nativeData) {
+                if (nativeData.mod_dir) {
+                    loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.5 }, children: [
+                                _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "原生 Mod 目录：" }),
+                                _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-all" }, children: nativeData.mod_dir }),
+                            ] }) }, "game_mod_native_mod_dir"));
+                }
+                if (!nativeData.supported) {
+                    loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, color: "#ffd479" }, children: "当前加载器不支持原生 Mod 启停（ReShade / SKSE 等）。" }) }, "game_mod_native_unsupported"));
+                }
+                else if (nativeItems.length === 0) {
+                    loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75 }, children: "原生 Mod 目录中还没有 Mod。" }) }, "game_mod_native_empty"));
+                }
+                else {
+                    nativeItems.forEach((nativeMod, nativeIndex) => {
+                        const toggleBusy = nativeBusyPath === nativeMod.path;
+                        loaderRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { className: "fdc-mod-native-item", style: { display: "flex", flexDirection: "column", gap: "5px", width: "100%", padding: "10px 12px", border: "1px solid rgba(255,255,255,0.10)", borderRadius: "10px", background: "rgba(255,255,255,0.04)" }, children: [
+                                    _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", minWidth: 0 }, children: [
+                                            _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "13px", fontWeight: 700, minWidth: 0, wordBreak: "break-word" }, children: nativeMod.name }),
+                                            nativeMod.kind
+                                                ? (_local_SP_JSX.jsx("span", { style: chipTextStyle, children: nativeMod.kind }))
+                                                : (nativeMod.raw_kind ? (_local_SP_JSX.jsx("span", { style: chipTextStyle, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: nativeMod.raw_kind }) })) : null),
+                                            _local_SP_JSX.jsx("span", { style: { marginLeft: "auto", padding: "1px 8px", borderRadius: "999px", fontSize: "10px", fontWeight: 800, color: nativeMod.enabled ? "#dff7e4" : "#c3ccd6", background: nativeMod.enabled ? "rgba(20,105,56,0.72)" : "rgba(255,255,255,0.08)", border: nativeMod.enabled ? "1px solid rgba(160,255,190,0.42)" : "1px solid rgba(255,255,255,0.14)" }, children: nativeMod.enabled ? "已启用" : "已禁用" }),
+                                        ] }),
+                                    _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "10px", fontSize: "11px", color: "#9eacbb" }, children: [
+                                            _local_SP_JSX.jsxs("span", { children: ["大小：", formatBytesText(nativeMod.size_bytes)] }),
+                                            nativeMod.path ? (_local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-all", opacity: 0.72 }, children: nativeMod.path })) : null,
+                                        ] }),
+                                    _local_SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: { display: "flex", flexWrap: "wrap", gap: "8px" }, children: _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onToggleNativeMod(nativeMod), disabled: !canManage || Boolean(nativeBusyPath), style: buttonStyle, children: toggleBusy ? "处理中..." : (nativeMod.enabled ? "禁用" : "启用") }) }),
+                                ] }) }, `game_mod_native_${nativeMod.path || nativeMod.name}_${nativeIndex}`));
+                    });
+                }
+            }
+        }
     }
     const depsRows = [];
     if (!installed) {
