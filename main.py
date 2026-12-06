@@ -1799,6 +1799,106 @@ class Plugin:
         except Exception as exc:
             return self._feature_error(exc)
 
+    # ------------------- Mod 配置档案导出 / 导入（离线 JSON） -------------------
+
+    async def export_tianyi_game_mod_profile(
+        self,
+        payload=None,
+        game_id: str = "",
+        profile_name: str = "",
+        output_path: str = "",
+    ) -> dict:
+        """把当前（或指定）Mod 配置档案导出为离线 JSON 文件。
+
+        ``profile_name`` 为空时使用当前 active Profile；没有 Profile 时按当前
+        已启用 Mod 集合生成默认名。``output_path`` 为空时写到下载目录。
+        """
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                profile_name = str(payload.get("profile_name", profile_name) or "")
+                output_path = str(
+                    payload.get("output_path", payload.get("path", output_path)) or ""
+                )
+            elif isinstance(payload, str) and not output_path:
+                output_path = payload
+            data = await self._get_tianyi_service().export_game_mod_profile(
+                game_id=game_id,
+                profile_name=profile_name,
+                output_path=output_path,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def inspect_tianyi_game_mod_profile(self, payload=None, path: str = "") -> dict:
+        """读取 Mod 配置档案 JSON 的摘要（只读，不应用任何改动）。"""
+        try:
+            if isinstance(payload, dict):
+                path = str(payload.get("path", payload.get("output_path", path)) or "")
+            elif isinstance(payload, str) and not path:
+                path = payload
+            data = await self._get_tianyi_service().inspect_game_mod_profile_file(
+                path=path
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def plan_tianyi_game_mod_profile_import(
+        self,
+        payload=None,
+        game_id: str = "",
+        path: str = "",
+    ) -> dict:
+        """生成 Mod 配置档案导入计划（只读；matched / missing / 版本不匹配）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                path = str(payload.get("path", payload.get("output_path", path)) or "")
+            elif isinstance(payload, str) and not path:
+                path = payload
+            data = await self._get_tianyi_service().plan_game_mod_profile_import(
+                game_id=game_id,
+                path=path,
+            )
+            plan = data.get("plan") if isinstance(data, dict) else None
+            counts = plan if isinstance(plan, dict) else {}
+            message = (
+                "导入计划已生成：匹配 "
+                f"{len(counts.get('matched') or [])} 个 Mod"
+                f" / 未安装 {len(counts.get('missing') or [])}"
+                f" / 版本不匹配 {len(counts.get('version_mismatch') or [])}"
+            )
+            return self._feature_ok(data, message=message)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def apply_tianyi_game_mod_profile_import(
+        self,
+        payload=None,
+        game_id: str = "",
+        path: str = "",
+    ) -> dict:
+        """应用 Mod 配置档案导入计划：仅对已匹配 Mod 设置启停与优先级。
+
+        缺失 / 版本不匹配的 Mod 不阻断导入（只记录在 missing /
+        version_mismatch / warnings 中）；不会创建或改写 Profile 档案。
+        """
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                path = str(payload.get("path", payload.get("output_path", path)) or "")
+            elif isinstance(payload, str) and not path:
+                path = payload
+            data = await self._get_tianyi_service().apply_game_mod_profile_import(
+                game_id=game_id,
+                path=path,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
     # ------------------- Mod 高级功能：加载器 / 依赖 / 更新检测 / 目录 -------------------
 
     async def get_tianyi_game_mod_loader(self, payload=None, game_id: str = "") -> dict:
