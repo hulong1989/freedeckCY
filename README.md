@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **关于本项目**：freedeckCY 是 [Freedeck](https://github.com/panyiwei-home/Freedeck) 的衍生分支（fork），
-> 版本号从 **0.1.0** 起步、当前 **0.30.0**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
+> 版本号从 **0.1.0** 起步、当前 **0.31.0**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
 > 与上游的差异（已对齐 / 我们更强 / 不采纳）见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §13。
 >
 > 交流 QQ 群：**1136434612**（使用交流 / 问题反馈，加群请备注 freedeckCY）
@@ -30,9 +30,9 @@ Steam Deck 的 **Decky Loader 插件**：用天翼云盘 / 百度网盘资源清
 
 | | 说明 |
 |---|---|
-| 当前版本 | **0.30.0**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
+| 当前版本 | **0.31.0**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
 | 代码基线 | 从上游 Freedeck 2026-02 的早期版本（0.2）fork；上游已停止维护 |
-| 测试 | **762 passed**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
+| 测试 | **1256 passed**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
 | CI | Python 测试 / UI 构建 / 前端 hooks 作用域检查 / x86_64 与 aarch64 运行时冒烟 |
 | 数据目录 | `~/.local/share/freedeckCY/`（`state.json` 权限 0600，目录 0700） |
 | 资源目录 | `defaults/tianyi_catalog/freedeckcy_catalog.csv`（7084 条） |
@@ -60,6 +60,8 @@ Steam Deck 的 **Decky Loader 插件**：用天翼云盘 / 百度网盘资源清
 - **详情页评论**：每个游戏详情页可点赞/点踩、发表/删除评论、评论点赞、举报，支持「最新/最热」排序；Web 1.7.0 可用时共享评论（昵称、封禁、管理员治理），否则回退本机并自动排队，恢复后补发。
 - **启动配置中心**：每个游戏可保存启动参数、Proton 工具、模拟器额外参数、环境变量与备注；PC 写入 Steam 快捷方式 LaunchOptions + per-game Proton 映射，模拟器重写启动脚本；未安装游戏安装后自动应用。
 - **配置分享**：可把本机启动配置（环境变量默认不分享）提交到社区，管理员先审后发；其他用户可按游戏浏览、预览、一键应用，并举报不合适配置。
+- **本地导入 / Save Vault / 备份迁移**：扫描本地游戏并导入、存档快照与只读恢复计划、状态备份包与迁移计划。
+- **环境健康 / 游玩统计 / 配置评分**：模拟器环境检查、周/月游玩统计、共享配置评分与兼容标签。
 - **单/双网盘资源**：
   - 单天翼条目、单百度条目都可直接入目录。
   - 同一游戏同时有天翼和百度时自动合并，详情页让用户选择「天翼云盘 / 百度网盘」。
@@ -151,8 +153,8 @@ Releases 提供带运行时二进制的安装包：
 
 | 包 | 适用设备 |
 |---|---|
-| `freedeckCY-v0.30.0.zip` | Steam Deck / x86_64 Linux |
-| `freedeckCY-v0.30.0-arm64.zip` | DroidDeck / Android ARM64 |
+| `freedeckCY-v0.31.0.zip` | Steam Deck / x86_64 Linux |
+| `freedeckCY-v0.31.0-arm64.zip` | DroidDeck / Android ARM64 |
 
 下载后使用 **Decky → 开发者 → 从文件安装插件**，选择对应 zip，重启 Decky Loader。
 校验值见 Release 中的 `.sha256` 文件。
@@ -162,7 +164,7 @@ Releases 提供带运行时二进制的安装包：
 ```bash
 git clone <this-repo> freedeckCY && cd freedeckCY
 make runtime              # 下载 aria2c / 7zz / node 到 defaults/runtime/
-make package              # 产出 dist-artifacts/freedeckCY-v0.30.0.zip
+make package              # 产出 dist-artifacts/freedeckCY-v0.31.0.zip
 ```
 
 ### 方式 C：DroidDeck / ARM64
@@ -204,7 +206,7 @@ pnpm check:ui       # hooks 依赖作用域检查
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q          # 或 make test，当前 762 个用例
+.venv/bin/pytest -q          # 或 make test，当前 1256 个用例
 make check-ui                # 前端 hooks 作用域检查
 make doctor                  # 环境诊断（只读）
 make package-droiddeck       # ARM64 包
@@ -298,7 +300,7 @@ submissions/                仓库游戏提交 JSON / schema
 backend/*.js                Node 辅助脚本（分享解析兜底、云存档上传）
 scripts/                    运行时获取/打包/诊断/目录校验/提交合并
 docs/                       架构/开发/路线图/DroidDeck
-tests/                      pytest 用例（762 个）
+tests/                      pytest 用例（1256 个）
 CHANGELOG.md                版本变更
 Makefile                    runtime / package / package-droiddeck / test / check-ui / doctor / ...
 ```

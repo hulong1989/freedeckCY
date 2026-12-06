@@ -3,6 +3,20 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.31.0
+
+### Local import / save vault / backup migration / environment health / playtime stats / profile ratings
+
+- **Local game import**: scan download/install folders, detect platform/emulator/title, match catalog and dedupe; import scan results (ROM records/shortcuts; archives marked planned).
+- **Save Vault snapshots**: game detail lists/creates/deletes snapshots and shows a read-only restore plan; local metadata index, no save file copies.
+- **Backup & migration**: export a state backup, inspect it, and build a read-only restore plan from Settings; no automatic restore.
+- **Emulator environment health**: per-platform install/version/BIOS/firmware/keys checks with read-only repair suggestions.
+- **Playtime stats**: week/month/all totals, top 5, platform distribution and recent games.
+- **Read-only download queue panel**: stats and first tasks; the existing download execution path is unchanged.
+- **Shared profile ratings**: cards/preview show average, count, my rating, compatibility tags and tested version; 1–5 star rating.
+- Web 1.13.0: rating API, popular sorting, compatibility tags, public discovery/rating on Web.
+- 1256 plugin tests, 78 Web tests passed.
+
 ## v0.30.0
 
 ### Shared game launch profiles (community profiles)
