@@ -889,6 +889,63 @@ const EN_MISSING = {
     "来源：": "Source: ",
     "下载文件：": "Downloaded file: ",
     "Mod 可能包含可执行代码或覆盖游戏文件，请只安装来源可信的 Mod。": "Mods may contain executable code or overwrite game files; only install mods from trusted sources.",
+    // 游戏详情 Mod 配置：导出 / 导入 JSON 文件
+    "配置可导出为 JSON 文件分享或备份，也可以从 JSON 文件导入到当前游戏。": "Profiles can be exported as JSON files for sharing or backup, or imported into the current game.",
+    "还没有 Mod 配置，将导出当前启用的 Mod。": "No Mod profiles yet; the currently enabled mods will be exported.",
+    "未应用 Mod 配置，将导出当前启用的 Mod。": "No Mod profile is applied; the currently enabled mods will be exported.",
+    "导出路径": "Export Path",
+    "可选；留空自动保存到下载目录。填写时需为绝对路径且以 .json 结尾": "Optional; leave empty to save into the download folder. If set, it must be an absolute path ending in .json",
+    "可选，例如 /home/deck/Downloads/mod-profile.json": "Optional, e.g. /home/deck/Downloads/mod-profile.json",
+    "导出配置": "Export Profile",
+    "导出配置失败：": "Exporting profile failed: ",
+    "已导出配置": "Profile Exported",
+    "路径：": "Path: ",
+    "Mod 数：": "Mods: ",
+    "SHA256：": "SHA256: ",
+    "生成计划中...": "Planning...",
+    "从文件导入": "Import from File",
+    "确认导入": "Confirm Import",
+    "取消导入": "Cancel Import",
+    "正在检查配置文件...": "Inspecting the profile file...",
+    "正在生成导入计划...": "Generating the import plan...",
+    "导入失败：": "Import failed: ",
+    "导入预览": "Import Preview",
+    "配置文件：": "Profile file: ",
+    "创建时间：": "Created: ",
+    "格式：": "Format: ",
+    "配置文件记录的游戏与当前游戏不一致，导入只匹配当前游戏的 Mod。": "The profile was created for a different game; only mods matching the current game will be imported.",
+    "匹配 Mod": "Matched Mods",
+    "缺失 Mod": "Missing Mods",
+    "未知 Mod": "Unknown Mods",
+    "没有匹配的 Mod，导入不会写入任何改动。": "No matched mods; the import will not change anything.",
+    "导入结果": "Import Result",
+    "导出 Mod 配置？": "Export Mod Profile?",
+    "导出配置：": "Export profile: ",
+    "导出路径：": "Export path: ",
+    "当前启用的 Mod": "Currently enabled mods",
+    "自动（下载目录）": "Automatic (download folder)",
+    "导出为 JSON 文件，可备份或分享到其他设备导入。": "Exports a JSON file for backup or sharing to import on another device.",
+    "导出": "Export",
+    "导出 Mod 配置超时": "Exporting the Mod profile timed out",
+    "导出 Mod 配置失败": "Failed to export the Mod profile",
+    "导出路径需为绝对路径（以 / 开头），或留空自动。": "The export path must be absolute (starting with /), or leave it empty for automatic.",
+    "导出路径需以 .json 结尾，或留空自动。": "The export path must end with .json, or leave it empty for automatic.",
+    "请选择 .json 格式的 Mod 配置文件": "Choose a .json Mod profile file",
+    "检查 Mod 配置文件超时": "Inspecting the Mod profile file timed out",
+    "检查 Mod 配置文件失败": "Failed to inspect the Mod profile file",
+    "Mod 配置文件无效": "Invalid Mod profile file",
+    "生成 Mod 配置导入计划超时": "Generating the Mod profile import plan timed out",
+    "生成 Mod 配置导入计划失败": "Failed to generate the Mod profile import plan",
+    "应用 Mod 配置导入超时": "Applying the Mod profile import timed out",
+    "应用 Mod 配置导入失败": "Failed to apply the Mod profile import",
+    "确认导入 Mod 配置？": "Import Mod Profile?",
+    "将只应用匹配的 Mod；缺失或版本不匹配的 Mod 会被跳过，不会删除现有 Mod。": "Only matched mods will be applied; missing or version-mismatched mods are skipped and existing mods are not removed.",
+    "匹配 Mod：": "Matched mods: ",
+    "缺失 Mod：": "Missing mods: ",
+    "版本不匹配：": "Version mismatches: ",
+    "Mod 配置导入完成": "Mod profile import finished",
+    "配置已导出": "Profile exported",
+    "配置已导出：": "Profile exported: ",
 };
 
 // @ts-nocheck
@@ -1615,6 +1672,10 @@ const listTianyiGameModProfiles = callable("list_tianyi_game_mod_profiles");
 const createTianyiGameModProfile = callable("create_tianyi_game_mod_profile");
 const applyTianyiGameModProfile = callable("apply_tianyi_game_mod_profile");
 const deleteTianyiGameModProfile = callable("delete_tianyi_game_mod_profile");
+const exportTianyiGameModProfile = callable("export_tianyi_game_mod_profile");
+const inspectTianyiGameModProfile = callable("inspect_tianyi_game_mod_profile");
+const planTianyiGameModProfileImport = callable("plan_tianyi_game_mod_profile_import");
+const applyTianyiGameModProfileImport = callable("apply_tianyi_game_mod_profile_import");
 const getTianyiGameModLoader = callable("get_tianyi_game_mod_loader");
 const installTianyiGameModLoader = callable("install_tianyi_game_mod_loader");
 const getTianyiGameModDependencies = callable("get_tianyi_game_mod_dependencies");
@@ -6622,6 +6683,120 @@ function normalizeGameModProfiles(value) {
     return names;
 }
 // ---------------------------------------------------------------
+// Mod 配置导出/导入：契约由后端固定，这里做宽松归一。plan/apply 的条目
+// 允许字符串或对象（core 模块可能把条目归一成字符串），界面只依赖展示文本
+// 和计数，避免形状变化把配置区渲染坏。
+// ---------------------------------------------------------------
+function normalizeGameModProfileText(value) {
+    return String(value === undefined || value === null ? "" : value).trim();
+}
+function normalizeGameModProfileCount(value) {
+    if (Array.isArray(value))
+        return value.length;
+    const count = Number(value || 0);
+    return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+}
+function isGameModProfileJsonPath(path) {
+    const lowered = normalizeGameModProfileText(path).toLowerCase();
+    return Boolean(lowered) && lowered.endsWith(".json");
+}
+function normalizeGameModProfileExport(value) {
+    const data = (value && typeof value === "object") ? value : {};
+    return {
+        path: normalizeGameModProfileText(data.path),
+        size_bytes: Math.max(0, Math.floor(Number(data.size_bytes || 0) || 0)),
+        sha256: normalizeGameModProfileText(data.sha256),
+        profile_name: normalizeGameModProfileText(data.profile_name),
+        mod_count: normalizeGameModProfileCount(data.mod_count),
+        message: normalizeGameModProfileText(data.message),
+    };
+}
+function normalizeGameModProfileInspect(value) {
+    const data = (value && typeof value === "object") ? value : {};
+    const rawCreated = data.created_at;
+    return {
+        ok: data.ok === undefined ? true : Boolean(data.ok),
+        schema: normalizeGameModProfileText(data.schema),
+        schema_version: normalizeGameModProfileText(data.schema_version),
+        game_id: normalizeGameModProfileText(data.game_id),
+        game_title: normalizeGameModProfileText(data.game_title),
+        profile_name: normalizeGameModProfileText(data.profile_name),
+        mod_count: normalizeGameModProfileCount(data.mod_count),
+        created_at: rawCreated,
+        created_text: rawCreated === undefined || rawCreated === null || rawCreated === "" || rawCreated === 0 ? "" : formatBackupTimeText(rawCreated),
+        warnings: normalizeGameModWarnings(data.warnings),
+        path: normalizeGameModProfileText(data.path),
+        message: normalizeGameModProfileText(data.message),
+    };
+}
+// 单条目的展示文本：优先名称，版本不匹配时附「期望 -> 已装」。
+function gameModProfileEntryText(entry, kind) {
+    if (typeof entry === "string")
+        return entry.trim();
+    if (!entry || typeof entry !== "object")
+        return "";
+    const name = normalizeGameModProfileText(entry.name || entry.mod_name || entry.mod_id || entry.id || entry.mod || entry.path);
+    const fallback = normalizeGameModProfileText(entry.message || entry.action || entry.summary);
+    if (kind === "version_mismatch") {
+        const expected = normalizeGameModProfileText(entry.expected_version || entry.required_version || entry.profile_version || entry.version);
+        const installed = normalizeGameModProfileText(entry.installed_version || entry.local_version || entry.current_version || entry.actual_version || entry.actual);
+        const versions = expected || installed ? `${expected || "?"} -> ${installed || "?"}` : "";
+        if (name || versions)
+            return [name, versions].filter(Boolean).join(" ");
+    }
+    const version = normalizeGameModProfileText(entry.version || entry.profile_version);
+    const text = [name, version].filter(Boolean).join(" ");
+    return text || fallback;
+}
+function normalizeGameModProfileEntryList(value, kind) {
+    const entries = Array.isArray(value) ? value : [];
+    const result = [];
+    for (const entry of entries) {
+        const text = gameModProfileEntryText(entry, kind);
+        if (text && !result.includes(text))
+            result.push(text);
+    }
+    return result;
+}
+function normalizeGameModProfileImportPlan(value) {
+    const data = (value && typeof value === "object") ? value : {};
+    const matched = normalizeGameModProfileEntryList(data.matched, "matched");
+    const missing = normalizeGameModProfileEntryList(data.missing, "missing");
+    const versionMismatch = normalizeGameModProfileEntryList(data.version_mismatch !== undefined ? data.version_mismatch : data.mismatched, "version_mismatch");
+    const unknown = normalizeGameModProfileEntryList(data.unknown, "unknown");
+    const actions = normalizeGameModProfileEntryList(data.actions, "action");
+    return {
+        matched: matched,
+        missing: missing,
+        version_mismatch: versionMismatch,
+        unknown: unknown,
+        actions: actions,
+        counts: {
+            matched: normalizeGameModProfileCount(data.matched),
+            missing: normalizeGameModProfileCount(data.missing),
+            version_mismatch: normalizeGameModProfileCount(data.version_mismatch !== undefined ? data.version_mismatch : data.mismatched),
+            unknown: normalizeGameModProfileCount(data.unknown),
+            actions: normalizeGameModProfileCount(data.actions),
+        },
+        warnings: normalizeGameModWarnings(data.warnings),
+    };
+}
+function normalizeGameModProfileImportResult(value) {
+    const data = (value && typeof value === "object") ? value : {};
+    const plan = normalizeGameModProfileImportPlan(data);
+    return {
+        path: normalizeGameModProfileText(data.path),
+        matched: plan.matched,
+        missing: plan.missing,
+        version_mismatch: plan.version_mismatch,
+        actions: plan.actions,
+        counts: plan.counts,
+        errors: normalizeGameModWarnings(data.errors),
+        warnings: plan.warnings,
+        message: normalizeGameModProfileText(data.message),
+    };
+}
+// ---------------------------------------------------------------
 // 从链接安装：source 契约是对象；本地安装历史上出现过字符串（appid_source /
 // 本地路径），语义不同，统一只接受对象，避免把本地路径当来源展示。
 // ---------------------------------------------------------------
@@ -7252,6 +7427,17 @@ function GameModSection({ item, installed }) {
     const [urlBusy, setUrlBusy] = SP_REACT.useState(false);
     const [urlValidation, setUrlValidation] = SP_REACT.useState("");
     const [urlError, setUrlError] = SP_REACT.useState("");
+    // Mod 配置导出/导入（JSON 文件）：导出路径留空自动；导入先 inspect 摘要再 plan。
+    const [profileExportPath, setProfileExportPath] = SP_REACT.useState("");
+    const [profileExportBusy, setProfileExportBusy] = SP_REACT.useState(false);
+    const [profileExportError, setProfileExportError] = SP_REACT.useState("");
+    const [profileExportValidation, setProfileExportValidation] = SP_REACT.useState("");
+    const [profileExportResult, setProfileExportResult] = SP_REACT.useState(null);
+    const [profileImportBusy, setProfileImportBusy] = SP_REACT.useState("");
+    const [profileImportError, setProfileImportError] = SP_REACT.useState("");
+    const [profileImportValidation, setProfileImportValidation] = SP_REACT.useState("");
+    const [profileImportState, setProfileImportState] = SP_REACT.useState(null);
+    const [profileImportResult, setProfileImportResult] = SP_REACT.useState(null);
     const load = SP_REACT.useCallback(async () => {
         if (!gameId) {
             setLoading(false);
@@ -7390,7 +7576,7 @@ function GameModSection({ item, installed }) {
     const gameRoot = data ? data.game_root : "";
     const backendMessage = data ? data.message : "";
     const canManage = Boolean(gameId) && Boolean(installed);
-    const actionBusy = loading || Boolean(busyKey) || addBusy || urlBusy || Boolean(profileBusy);
+    const actionBusy = loading || Boolean(busyKey) || addBusy || urlBusy || Boolean(profileBusy) || profileExportBusy || Boolean(profileImportBusy);
     const modNameById = (modId) => {
         const id = String(modId || "").trim();
         if (!id)
@@ -7417,6 +7603,7 @@ function GameModSection({ item, installed }) {
     const recommendedBadgeStyle = { padding: "1px 8px", borderRadius: "999px", fontSize: "10px", fontWeight: 800, color: "#0d2b2a", background: "rgba(101,214,192,0.85)", border: "1px solid rgba(101,214,192,0.55)" };
     const chipTextStyle = { display: "inline-flex", alignItems: "center", gap: "4px", padding: "2px 8px", borderRadius: "999px", fontSize: "10px", color: "#dbe6f2", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)" };
     const chipButtonStyle = { width: "auto", minWidth: "0", flex: "0 0 auto", padding: "5px 9px", minHeight: "28px", borderRadius: "999px", fontSize: "11px" };
+    const errorTextStyle = { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" };
     const okTextStyle = { fontSize: "11px", lineHeight: 1.5, color: "#9fe6a8", wordBreak: "break-word" };
     const warnTextStyle = { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" };
     const infoTextStyle = { fontSize: "11px", lineHeight: 1.5, color: "#9eacbb", wordBreak: "break-word" };
@@ -8121,6 +8308,171 @@ function GameModSection({ item, installed }) {
             onCancel: () => { },
         }));
     }, [doDeleteProfile, profileBusy]);
+    // ===== Mod 配置导出（JSON） =====
+    const doExportProfile = SP_REACT.useCallback(async (profileName, outputPath) => {
+        if (!gameId || profileExportBusy)
+            return;
+        setProfileExportBusy(true);
+        setProfileExportError("");
+        setProfileExportValidation("");
+        setProfileExportResult(null);
+        try {
+            const result = await withTimeout(exportTianyiGameModProfile({
+                game_id: gameId,
+                profile_name: String(profileName || "").trim(),
+                output_path: String(outputPath || "").trim(),
+            }), 60000, "导出 Mod 配置超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "导出 Mod 配置失败");
+            const exported = normalizeGameModProfileExport(result.data);
+            setProfileExportResult(exported);
+            toaster.toast({ title: "freedeckCY", body: exported.path ? `${translateString("配置已导出：")}${exported.path}` : translateString("配置已导出") });
+        }
+        catch (err) {
+            setProfileExportError(errorText(err));
+            toastError(err);
+        }
+        finally {
+            setProfileExportBusy(false);
+        }
+    }, [gameId, profileExportBusy]);
+    const onExportProfile = SP_REACT.useCallback(() => {
+        if (!canManage || profileExportBusy)
+            return;
+        const requestedPath = String(profileExportPath || "").trim();
+        setProfileExportError("");
+        setProfileExportValidation("");
+        if (requestedPath && !requestedPath.startsWith("/")) {
+            setProfileExportValidation("导出路径需为绝对路径（以 / 开头），或留空自动。");
+            return;
+        }
+        if (requestedPath && !isGameModProfileJsonPath(requestedPath)) {
+            setProfileExportValidation("导出路径需以 .json 结尾，或留空自动。");
+            return;
+        }
+        // 导出当前 profile；没有已应用配置时后端按当前启用的 Mod 生成。
+        const profileName = String(activeProfile || "").trim();
+        const exportTarget = profileName || translateString("当前启用的 Mod");
+        DFL.showModal(_local_SP_JSX.jsx(DFL.ConfirmModal, {
+            strTitle: translateString("导出 Mod 配置？"),
+            strDescription: `${translateString("导出配置：")}${exportTarget}\n${translateString("导出路径：")}${requestedPath || translateString("自动（下载目录）")}\n${translateString("导出为 JSON 文件，可备份或分享到其他设备导入。")}`,
+            strOKButtonText: translateString("导出"),
+            strCancelButtonText: translateString("取消"),
+            onOK: () => {
+                void doExportProfile(profileName, requestedPath);
+            },
+            onCancel: () => { },
+        }));
+    }, [activeProfile, canManage, doExportProfile, profileExportBusy, profileExportPath]);
+    // ===== Mod 配置导入（JSON） =====
+    const doApplyProfileImport = SP_REACT.useCallback(async (importPath) => {
+        const path = String(importPath || "").trim();
+        if (!gameId || !path || profileImportBusy)
+            return;
+        setProfileImportBusy("apply");
+        setProfileImportError("");
+        setProfileImportValidation("");
+        try {
+            const result = await withTimeout(applyTianyiGameModProfileImport({ game_id: gameId, path: path }), 60000, "应用 Mod 配置导入超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "应用 Mod 配置导入失败");
+            const applied = normalizeGameModProfileImportResult(result.data);
+            setProfileImportResult(applied);
+            setProfileImportState(null);
+            toaster.toast({ title: "freedeckCY", body: applied.message || translateString("Mod 配置导入完成") });
+            await load();
+            void loadDependencies();
+        }
+        catch (err) {
+            setProfileImportError(errorText(err));
+            toastError(err);
+        }
+        finally {
+            setProfileImportBusy("");
+        }
+    }, [gameId, load, loadDependencies, profileImportBusy]);
+    const onPickProfileImport = SP_REACT.useCallback(async () => {
+        if (!canManage || profileImportBusy)
+            return;
+        setProfileImportError("");
+        setProfileImportValidation("");
+        setProfileImportState(null);
+        setProfileImportResult(null);
+        let picked = null;
+        try {
+            picked = await openFilePicker(0 /* FileSelectionType.FILE */, MOD_PICK_START_PATH, true, false);
+        }
+        catch (pickError) {
+            toastError(pickError);
+            return;
+        }
+        const pickedPath = String(picked?.realpath || picked?.path || "").trim();
+        if (!pickedPath)
+            return;
+        if (!isGameModProfileJsonPath(pickedPath)) {
+            const validation = "请选择 .json 格式的 Mod 配置文件";
+            setProfileImportValidation(validation);
+            toaster.toast({ title: "freedeckCY", body: validation });
+            return;
+        }
+        setProfileImportBusy("inspect");
+        try {
+            const inspectResult = await withTimeout(inspectTianyiGameModProfile({ path: pickedPath }), 20000, "检查 Mod 配置文件超时");
+            if (!inspectResult || inspectResult.status !== "success")
+                throw new Error((inspectResult && inspectResult.message) || "检查 Mod 配置文件失败");
+            const inspected = normalizeGameModProfileInspect(inspectResult.data);
+            // 契约：结构不完整时 status=success 但 data.ok=false，原因在 message/warnings。
+            if (!inspected.ok)
+                throw new Error(inspected.message || inspected.warnings[0] || "Mod 配置文件无效");
+            // 摘要通过后继续生成只读导入计划，确认前不写任何文件。
+            // plan / apply 都使用 inspect 归一化后的绝对路径，避免符号链接等场景下两个步骤指向不同文件。
+            const importPath = inspected.path || pickedPath;
+            setProfileImportBusy("plan");
+            const planResult = await withTimeout(planTianyiGameModProfileImport({ game_id: gameId, path: importPath }), 20000, "生成 Mod 配置导入计划超时");
+            if (!planResult || planResult.status !== "success")
+                throw new Error((planResult && planResult.message) || "生成 Mod 配置导入计划失败");
+            const planPayload = (planResult.data && typeof planResult.data === "object" && planResult.data.plan) ? planResult.data.plan : planResult.data;
+            setProfileImportState({
+                path: importPath,
+                inspect: inspected,
+                plan: normalizeGameModProfileImportPlan(planPayload),
+            });
+        }
+        catch (err) {
+            setProfileImportError(errorText(err));
+            toastError(err);
+        }
+        finally {
+            setProfileImportBusy("");
+        }
+    }, [canManage, gameId, profileImportBusy]);
+    const onConfirmProfileImport = SP_REACT.useCallback(() => {
+        if (profileImportBusy || !profileImportState)
+            return;
+        const pending = profileImportState;
+        const inspect = pending.inspect;
+        const plan = pending.plan;
+        DFL.showModal(_local_SP_JSX.jsx(DFL.ConfirmModal, {
+            strTitle: translateString("确认导入 Mod 配置？"),
+            strDescription: `${translateString("配置文件：")}${pending.path}\n` +
+                `${translateString("配置名称：")}${inspect.profile_name || "-"}\n` +
+                `${translateString("匹配 Mod：")}${plan.counts.matched} / ${translateString("缺失 Mod：")}${plan.counts.missing} / ${translateString("版本不匹配：")}${plan.counts.version_mismatch}\n` +
+                translateString("将只应用匹配的 Mod；缺失或版本不匹配的 Mod 会被跳过，不会删除现有 Mod。"),
+            strOKButtonText: translateString("确认导入"),
+            strCancelButtonText: translateString("取消"),
+            onOK: () => {
+                void doApplyProfileImport(pending.path);
+            },
+            onCancel: () => { },
+        }));
+    }, [doApplyProfileImport, profileImportBusy, profileImportState]);
+    const onCancelProfileImport = SP_REACT.useCallback(() => {
+        if (profileImportBusy)
+            return;
+        setProfileImportState(null);
+        setProfileImportError("");
+        setProfileImportValidation("");
+    }, [profileImportBusy]);
     const statusRows = [];
     if (!gameId)
         statusRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffd479" }, children: "该游戏缺少 game_id，无法管理 Mod。" }) }, "game_mod_no_game_id"));
@@ -8291,6 +8643,108 @@ function GameModSection({ item, installed }) {
     }
     profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "配置名称", description: "留空自动使用默认名称", placeholder: "例如：配置 1", value: profileDraft, disabled: !canManage || Boolean(profileBusy), onChange: (event) => setProfileDraft(getTextFieldValue(event)) }) }, "game_mod_profile_name"));
     profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void doCreateProfile(), disabled: !canManage || actionBusy, style: buttonStyle, children: profileBusy === "create" ? "创建中..." : "创建当前配置" }) }) }, "game_mod_profile_create"));
+    // ===== 导出 / 导入（JSON 文件）：导出当前 profile 或当前启用的 Mod；导入先预览再确认 =====
+    const exportProfileName = String(activeProfile || "").trim();
+    profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75 }, children: "配置可导出为 JSON 文件分享或备份，也可以从 JSON 文件导入到当前游戏。" }) }, "game_mod_profile_io_hint"));
+    if (!loading && !error && !exportProfileName) {
+        profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: warnTextStyle, children: profiles.length === 0 ? "还没有 Mod 配置，将导出当前启用的 Mod。" : "未应用 Mod 配置，将导出当前启用的 Mod。" }) }, "game_mod_profile_export_current_hint"));
+    }
+    profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "导出路径", description: "可选；留空自动保存到下载目录。填写时需为绝对路径且以 .json 结尾", placeholder: "可选，例如 /home/deck/Downloads/mod-profile.json", value: profileExportPath, disabled: !canManage || profileExportBusy || Boolean(profileImportBusy), onChange: (event) => { setProfileExportPath(getTextFieldValue(event)); setProfileExportError(""); setProfileExportValidation(""); } }) }, "game_mod_profile_export_path"));
+    profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.Focusable, { className: "fdc-mod-profile-export-actions", "flow-children": "row", style: rowStyle, children: _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onExportProfile, disabled: !canManage || actionBusy, style: buttonStyle, children: profileExportBusy ? "导出中..." : "导出配置" }) }) }, "game_mod_profile_export_actions"));
+    if (!loading && !error && profileExportValidation) {
+        profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: warnTextStyle, children: profileExportValidation }) }, "game_mod_profile_export_validation"));
+    }
+    if (!loading && !error && profileExportError) {
+        profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { style: errorTextStyle, children: ["导出配置失败：", _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: profileExportError })] }) }, "game_mod_profile_export_error"));
+    }
+    if (!loading && !error && profileExportResult) {
+        profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { className: "fdc-mod-profile-export-result", style: cardStyle, children: [
+                    _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", minWidth: 0 }, children: [
+                            _local_SP_JSX.jsx("span", { style: { fontSize: "12px", fontWeight: 700 }, children: "已导出配置" }),
+                            profileExportResult.profile_name ? (_local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "12px", wordBreak: "break-word" }, children: profileExportResult.profile_name })) : null,
+                        ] }),
+                    _local_SP_JSX.jsxs("div", { style: mutedTextStyle, children: ["路径：", _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { wordBreak: "break-all" }, children: profileExportResult.path || "-" })] }),
+                    _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "10px", fontSize: "11px", lineHeight: 1.5 }, children: [
+                            _local_SP_JSX.jsxs("span", { children: ["大小：", formatBytesText(profileExportResult.size_bytes)] }),
+                            _local_SP_JSX.jsxs("span", { children: ["Mod 数：", String(profileExportResult.mod_count)] }),
+                        ] }),
+                    profileExportResult.sha256 ? (_local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.5 }, children: [
+                            _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "SHA256：" }),
+                            _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-all", opacity: 0.85 }, children: profileExportResult.sha256 }),
+                        ] })) : null,
+                    _local_SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => setProfileExportResult(null), style: buttonStyle, children: "关闭" }) }),
+                ] }) }, "game_mod_profile_export_result"));
+    }
+    profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-profile-import-actions", "flow-children": "row", style: rowStyle, children: [
+                _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onPickProfileImport(), disabled: !canManage || actionBusy, style: buttonStyle, children: profileImportBusy === "inspect" ? "检查中..." : profileImportBusy === "plan" ? "生成计划中..." : "从文件导入" }),
+                profileImportState ? (_local_SP_JSX.jsx(DFL.DialogButton, { onClick: onConfirmProfileImport, disabled: !canManage || actionBusy, style: buttonStyle, children: profileImportBusy === "apply" ? "导入中..." : "确认导入" })) : null,
+                profileImportState ? (_local_SP_JSX.jsx(DFL.DialogButton, { onClick: onCancelProfileImport, disabled: Boolean(profileImportBusy), style: buttonStyle, children: "取消导入" })) : null,
+            ] }) }, "game_mod_profile_import_actions"));
+    if (!loading && !error && profileImportBusy && profileImportBusy !== "apply") {
+        profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: infoTextStyle, children: profileImportBusy === "inspect" ? "正在检查配置文件..." : "正在生成导入计划..." }) }, "game_mod_profile_import_loading"));
+    }
+    if (!loading && !error && profileImportValidation) {
+        profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: warnTextStyle, children: profileImportValidation }) }, "game_mod_profile_import_validation"));
+    }
+    if (!loading && !error && profileImportError) {
+        profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { style: errorTextStyle, children: ["导入失败：", _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: profileImportError })] }) }, "game_mod_profile_import_error"));
+    }
+    if (!loading && !error && profileImportState) {
+        const inspectedImport = profileImportState.inspect;
+        const importPlan = profileImportState.plan;
+        const gameMismatch = Boolean(inspectedImport.game_id) && Boolean(gameId) && inspectedImport.game_id !== gameId;
+        profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { className: "fdc-mod-profile-import-preview", style: cardStyle, children: [
+                    _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", minWidth: 0 }, children: [
+                            _local_SP_JSX.jsx("span", { style: { fontSize: "12px", fontWeight: 700 }, children: "导入预览" }),
+                            inspectedImport.profile_name ? (_local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "12px", wordBreak: "break-word" }, children: inspectedImport.profile_name })) : null,
+                        ] }),
+                    _local_SP_JSX.jsxs("div", { style: mutedTextStyle, children: ["配置文件：", _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { wordBreak: "break-all" }, children: profileImportState.path })] }),
+                    _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "10px", fontSize: "11px", lineHeight: 1.5 }, children: [
+                            inspectedImport.game_title ? (_local_SP_JSX.jsxs("span", { children: ["游戏：", _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: inspectedImport.game_title })] })) : null,
+                            _local_SP_JSX.jsxs("span", { children: ["Mod 数：", String(inspectedImport.mod_count)] }),
+                            inspectedImport.created_text ? (_local_SP_JSX.jsxs("span", { children: ["创建时间：", _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: inspectedImport.created_text })] })) : null,
+                            inspectedImport.schema ? (_local_SP_JSX.jsxs("span", { children: ["格式：", _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: inspectedImport.schema })] })) : null,
+                        ] }),
+                    gameMismatch ? (_local_SP_JSX.jsx("div", { style: warnTextStyle, children: "配置文件记录的游戏与当前游戏不一致，导入只匹配当前游戏的 Mod。" })) : null,
+                    inspectedImport.warnings.length > 0 ? (_local_SP_JSX.jsx("div", { style: { display: "flex", flexDirection: "column", gap: "2px" }, children: inspectedImport.warnings.slice(0, 4).map((item, index) => (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: warnTextStyle, children: `• ${item}` }, `game_mod_profile_inspect_warning_${index}`))) })) : null,
+                ] }) }, "game_mod_profile_import_preview"));
+        // 计划分节：匹配 / 缺失 / 版本不匹配 / 未知；缺失与版本不匹配不阻断导入。
+        const planSections = [
+            { key: "matched", label: "匹配 Mod", entries: importPlan.matched, count: importPlan.counts.matched, color: "#9fe6a8" },
+            { key: "missing", label: "缺失 Mod", entries: importPlan.missing, count: importPlan.counts.missing, color: "#ffd479" },
+            { key: "version_mismatch", label: "版本不匹配", entries: importPlan.version_mismatch, count: importPlan.counts.version_mismatch, color: "#ffd479" },
+            { key: "unknown", label: "未知 Mod", entries: importPlan.unknown, count: importPlan.counts.unknown, color: "#9eacbb" },
+        ];
+        for (const planSection of planSections) {
+            if (planSection.count <= 0)
+                continue;
+            profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "3px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: [
+                        _local_SP_JSX.jsx("div", { style: { fontWeight: 700, color: planSection.color }, children: `${planSection.label} (${planSection.count})` }),
+                        planSection.entries.length > 0 ? (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { opacity: 0.85, wordBreak: "break-word" }, children: planSection.entries.join(" / ") })) : null,
+                    ] }) }, `game_mod_profile_import_plan_${planSection.key}`));
+        }
+        if (importPlan.counts.matched === 0) {
+            profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: warnTextStyle, children: "没有匹配的 Mod，导入不会写入任何改动。" }) }, "game_mod_profile_import_no_match"));
+        }
+        for (const [warningIndex, planWarning] of importPlan.warnings.entries()) {
+            profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: warnTextStyle, children: `• ${planWarning}` }) }, `game_mod_profile_import_plan_warning_${warningIndex}`));
+        }
+    }
+    if (!loading && !error && profileImportResult) {
+        const appliedImport = profileImportResult;
+        profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { className: "fdc-mod-profile-import-result", style: cardStyle, children: [
+                    _local_SP_JSX.jsx("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", minWidth: 0 }, children: _local_SP_JSX.jsx("span", { style: { fontSize: "12px", fontWeight: 700 }, children: "导入结果" }) }),
+                    appliedImport.message ? (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: mutedTextStyle, children: appliedImport.message })) : null,
+                    _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "10px", fontSize: "11px", lineHeight: 1.5 }, children: [
+                            _local_SP_JSX.jsxs("span", { children: ["匹配 Mod：", String(appliedImport.counts.matched)] }),
+                            _local_SP_JSX.jsxs("span", { children: ["缺失 Mod：", String(appliedImport.counts.missing)] }),
+                            _local_SP_JSX.jsxs("span", { children: ["版本不匹配：", String(appliedImport.counts.version_mismatch)] }),
+                        ] }),
+                    appliedImport.errors.length > 0 ? (_local_SP_JSX.jsx("div", { style: { display: "flex", flexDirection: "column", gap: "2px" }, children: appliedImport.errors.slice(0, 6).map((item, index) => (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: errorTextStyle, children: `• ${item}` }, `game_mod_profile_import_apply_error_${index}`))) })) : null,
+                    appliedImport.warnings.length > 0 ? (_local_SP_JSX.jsx("div", { style: { display: "flex", flexDirection: "column", gap: "2px" }, children: appliedImport.warnings.slice(0, 6).map((item, index) => (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: warnTextStyle, children: `• ${item}` }, `game_mod_profile_import_apply_warning_${index}`))) })) : null,
+                    _local_SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => setProfileImportResult(null), style: buttonStyle, children: "关闭" }) }),
+                ] }) }, "game_mod_profile_import_result"));
+    }
     const loaderRows = [];
     // P3-2：推荐加载器已安装时不再隐藏按钮，改为「重新安装 / 更新加载器」，
     // 允许重新选包覆盖安装（后端会先备份被覆盖文件）。
