@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 import tianyi_service as svc_module
+import tasks_flow
 from tests.sim.support import (
     create_tasks,
     find_task,
@@ -140,7 +141,7 @@ def test_gid_lost_persistent_marks_error_after_threshold(tmp_path, monkeypatch):
         async def _fail_url(*_args, **_kwargs):
             raise RuntimeError("fake direct url expired")
 
-        monkeypatch.setattr(svc_module, "fetch_download_url", _fail_url)
+        monkeypatch.setattr(tasks_flow, "fetch_download_url", _fail_url)
 
         statuses = []
         for _ in range(5):

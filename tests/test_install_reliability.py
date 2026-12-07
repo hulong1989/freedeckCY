@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import tianyi_service as svc_module
+import installed_flow
 from game_catalog import GameCatalogEntry
 from tianyi_service import PREFLIGHT_MIN_FREE_BYTES, TianyiService
 from tianyi_store import (
@@ -195,7 +196,7 @@ def test_verify_pc_game_ok(tmp_path, monkeypatch):
     (install_dir / "Demo.exe").write_bytes(b"MZ")
     service = _service(tmp_path, [_entry("g1", executable_name="Demo.exe")])
     service.store.installed_games = [_record(tmp_path, install_path=install_dir)]
-    monkeypatch.setattr(svc_module, "resolve_tianyi_shortcut_sync", lambda **kwargs: {"ok": True, "appid_unsigned": 123})
+    monkeypatch.setattr(installed_flow, "resolve_tianyi_shortcut_sync", lambda **kwargs: {"ok": True, "appid_unsigned": 123})
 
     report = asyncio.run(service.verify_installed_game("g1"))
     checks = {item["id"]: item for item in report["checks"]}
@@ -211,7 +212,7 @@ def test_verify_missing_executable_needs_reinstall(tmp_path, monkeypatch):
     install_dir.mkdir(parents=True)
     service = _service(tmp_path, [_entry("g1", executable_name="Missing.exe")])
     service.store.installed_games = [_record(tmp_path, install_path=install_dir)]
-    monkeypatch.setattr(svc_module, "resolve_tianyi_shortcut_sync", lambda **kwargs: {"ok": True})
+    monkeypatch.setattr(installed_flow, "resolve_tianyi_shortcut_sync", lambda **kwargs: {"ok": True})
 
     report = asyncio.run(service.verify_installed_game("g1"))
     checks = {item["id"]: item for item in report["checks"]}
@@ -233,7 +234,7 @@ def test_verify_emulator_game_checks_rom_and_launcher(tmp_path, monkeypatch):
     record.rom_path = str(rom)
     record.launcher_path = str(launcher)
     service.store.installed_games = [record]
-    monkeypatch.setattr(svc_module, "resolve_tianyi_shortcut_sync", lambda **kwargs: {"ok": True})
+    monkeypatch.setattr(installed_flow, "resolve_tianyi_shortcut_sync", lambda **kwargs: {"ok": True})
 
     report = asyncio.run(service.verify_installed_game("g1"))
     checks = {item["id"]: item for item in report["checks"]}
@@ -255,7 +256,7 @@ def test_verify_unknown_game_raises(tmp_path):
 def test_repair_skips_when_reinstall_needed(tmp_path, monkeypatch):
     service = _service(tmp_path, [_entry("g1")])
     service.store.installed_games = [_record(tmp_path)]
-    monkeypatch.setattr(svc_module, "resolve_tianyi_shortcut_sync", lambda **kwargs: {"ok": False})
+    monkeypatch.setattr(installed_flow, "resolve_tianyi_shortcut_sync", lambda **kwargs: {"ok": False})
 
     result = asyncio.run(service.repair_installed_game("g1"))
     assert result["ok"] is False
@@ -278,7 +279,7 @@ def test_repair_rebuilds_shortcut_and_updates_appid(tmp_path, monkeypatch):
         return {"ok": True, "appid_unsigned": 456, "message": ""}
 
     monkeypatch.setattr(service, "resolve_catalog_cover", fake_cover)
-    monkeypatch.setattr(svc_module, "add_or_update_tianyi_shortcut", fake_shortcut)
+    monkeypatch.setattr(installed_flow, "add_or_update_tianyi_shortcut", fake_shortcut)
 
     result = asyncio.run(service.repair_installed_game("g1"))
     assert result["ok"] is True
@@ -305,7 +306,7 @@ def test_installed_health_report_aggregates(tmp_path, monkeypatch):
         _record(tmp_path, "good", install_path=good_dir),
         _record(tmp_path, "bad", install_path=tmp_path / "missing"),
     ]
-    monkeypatch.setattr(svc_module, "resolve_tianyi_shortcut_sync", lambda **kwargs: {"ok": True})
+    monkeypatch.setattr(installed_flow, "resolve_tianyi_shortcut_sync", lambda **kwargs: {"ok": True})
 
     report = asyncio.run(service.installed_health_report())
     assert report["total"] == 2

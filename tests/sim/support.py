@@ -22,6 +22,7 @@ import cloud_path_flow
 import cloud_save_flow
 import cloud_save_restore_flow
 import install_flow
+import tasks_flow
 import install_post_flow
 from tianyi_service import TianyiService
 from tests.sim.fakes import FakeAria2, FakeCloud, FakeSevenZip
@@ -175,8 +176,10 @@ async def apply_offline_stubs(
     monkeypatch.setattr(install_post_flow, "add_or_update_tianyi_shortcut", _shortcut)
     monkeypatch.setattr(svc_module, "fetch_access_token", _token)
     monkeypatch.setattr(install_flow, "fetch_access_token", _token)
+    monkeypatch.setattr(tasks_flow, "fetch_access_token", _token)
     monkeypatch.setattr(svc_module, "fetch_download_url", _url)
     monkeypatch.setattr(install_flow, "fetch_download_url", _url)
+    monkeypatch.setattr(tasks_flow, "fetch_download_url", _url)
     return stubs
 
 

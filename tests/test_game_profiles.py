@@ -906,7 +906,7 @@ def test_scan_recovery_applies_pc_profile(service, tmp_path, monkeypatch):
         return {"ok": True, "appid_unsigned": 555}
 
     monkeypatch.setattr(svc_module, "list_all_shortcuts_sync", _fake_list_all)
-    monkeypatch.setattr(svc_module, "add_or_update_tianyi_shortcut", _fake_add)
+    monkeypatch.setattr(installed_flow, "add_or_update_tianyi_shortcut", _fake_add)
 
     result = asyncio.run(service.scan_installed_games())
     assert result["steam_recovered_count"] == 1

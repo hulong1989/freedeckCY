@@ -12,6 +12,7 @@ import pytest
 import config
 import tianyi_service as svc_module
 import install_flow
+import tasks_flow
 import install_post_flow
 from tianyi_service import TianyiService
 from tianyi_store import TianyiSettings, TianyiStateStore
@@ -78,8 +79,10 @@ def sim(tmp_path, monkeypatch):
 
     monkeypatch.setattr(svc_module, "fetch_access_token", _token)
     monkeypatch.setattr(install_flow, "fetch_access_token", _token)
+    monkeypatch.setattr(tasks_flow, "fetch_access_token", _token)
     monkeypatch.setattr(svc_module, "fetch_download_url", _url)
     monkeypatch.setattr(install_flow, "fetch_download_url", _url)
+    monkeypatch.setattr(tasks_flow, "fetch_download_url", _url)
     return SimpleNamespace(service=service, downloads=downloads, shortcuts=shortcuts, shortcut_calls=shortcut_calls)
 
 
