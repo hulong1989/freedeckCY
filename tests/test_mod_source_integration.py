@@ -45,6 +45,8 @@ import config
 import main
 import mod_source
 import tianyi_service as svc_module
+import mod_install_flow
+import mods_flow
 from tianyi_service import TianyiInstalledGame, TianyiService
 
 
@@ -661,7 +663,7 @@ def test_install_from_url_mock_session_success(
     }
     assert data["dependencies"]["warnings"]
     assert data["warnings"]  # 缺失依赖只告警，不阻断安装
-    assert data["warning"] == svc_module.MOD_EXECUTABLE_WARNING
+    assert data["warning"] == mod_install_flow.MOD_EXECUTABLE_WARNING
     assert data["game_root"] == os.path.realpath(str(installed))
     assert "下载并安装" in data["message"]
 
@@ -719,7 +721,7 @@ def test_install_from_url_local_aiohttp_server_success(
     payload = _mod_zip(name="Local Mod", version="3.1.4")
     expected_sha = hashlib.sha256(payload).hexdigest()
     service = plugin.tianyi_service
-    monkeypatch.setattr(svc_module, "MOD_URL_DOWNLOAD_ALLOW_HTTP", True)
+    monkeypatch.setattr(mods_flow, "MOD_URL_DOWNLOAD_ALLOW_HTTP", True)
 
     def _fake_parse(url, **kwargs):
         return _parsed(
@@ -987,7 +989,7 @@ def test_download_disk_error_is_readable(
 def test_download_too_large_streaming_raises(
     service, installed, patch_session, tracked_temp, monkeypatch
 ):
-    monkeypatch.setattr(svc_module, "MOD_URL_MAX_DOWNLOAD_BYTES", 64)
+    monkeypatch.setattr(mods_flow, "MOD_URL_MAX_DOWNLOAD_BYTES", 64)
     patch_session(
         {
             "status": 200,
@@ -1003,7 +1005,7 @@ def test_download_too_large_streaming_raises(
 def test_download_too_large_content_length_precheck(
     service, installed, patch_session, tracked_temp, monkeypatch
 ):
-    monkeypatch.setattr(svc_module, "MOD_URL_MAX_DOWNLOAD_BYTES", 64)
+    monkeypatch.setattr(mods_flow, "MOD_URL_MAX_DOWNLOAD_BYTES", 64)
     session = patch_session(
         {
             "status": 200,
@@ -1182,11 +1184,11 @@ def test_download_temp_dir_and_file_permissions(service, patch_session):
 
 
 def test_download_limits_are_sane():
-    assert svc_module.MOD_URL_MAX_DOWNLOAD_BYTES == 2 * 1024 * 1024 * 1024
-    assert svc_module.MOD_URL_DOWNLOAD_TIMEOUT_SECONDS == 300
-    assert svc_module.MOD_URL_DOWNLOAD_SOCK_TIMEOUT_SECONDS == 60
-    assert svc_module.MOD_URL_DOWNLOAD_MAX_REDIRECTS == 3
-    assert svc_module.MOD_URL_MAX_CONCURRENT_DOWNLOADS >= 1
+    assert mods_flow.MOD_URL_MAX_DOWNLOAD_BYTES == 2 * 1024 * 1024 * 1024
+    assert mods_flow.MOD_URL_DOWNLOAD_TIMEOUT_SECONDS == 300
+    assert mods_flow.MOD_URL_DOWNLOAD_SOCK_TIMEOUT_SECONDS == 60
+    assert mods_flow.MOD_URL_DOWNLOAD_MAX_REDIRECTS == 3
+    assert mods_flow.MOD_URL_MAX_CONCURRENT_DOWNLOADS >= 1
 
 
 def test_validate_download_url_normalizes_fragment(service):

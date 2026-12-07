@@ -38,4 +38,4 @@ select = ["E9", "F63", "F7", "F82"]
 [tool.mypy]
 python_version = "3.12"
 ignore_missing_imports = true
-files = ["py_modules/task_center.py"]
+files = ["py_modules/task_center.py", "py_modules/service_common.py"]

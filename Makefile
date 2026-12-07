@@ -108,8 +108,8 @@ lint:
 	if [ -x "$(ROOT)/.venv/bin/ruff" ]; then \
 		echo ">>> .venv/bin/ruff check .（高置信度规则，配置见 pyproject.toml）"; \
 		"$(ROOT)/.venv/bin/ruff" check .; \
-		echo ">>> .venv/bin/python -m mypy py_modules/task_center.py（仅该纯函数模块）"; \
-		"$(ROOT)/.venv/bin/python" -m mypy py_modules/task_center.py; \
+		echo ">>> .venv/bin/python -m mypy py_modules/task_center.py py_modules/service_common.py（仅白名单模块）"; \
+		"$(ROOT)/.venv/bin/python" -m mypy py_modules/task_center.py py_modules/service_common.py; \
 	else \
 		echo "未找到 $(ROOT)/.venv/bin/ruff"; \
 		echo "请先安装开发依赖："; \

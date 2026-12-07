@@ -28,6 +28,7 @@ import config
 import main
 import mod_loader as mod_loader_module
 import tianyi_service as svc_module
+import mod_install_flow
 from tianyi_service import TianyiInstalledGame, TianyiService
 
 
@@ -212,7 +213,7 @@ def installed(service, game_root):
 def launch_recorder(monkeypatch):
     """mock 打开目录 helper，避免测试时真的拉起文件管理器。"""
     opened = []
-    monkeypatch.setattr(svc_module, "_launch_external", lambda path: opened.append(path))
+    monkeypatch.setattr(mod_install_flow, "_launch_external", lambda path: opened.append(path))
     return opened
 
 

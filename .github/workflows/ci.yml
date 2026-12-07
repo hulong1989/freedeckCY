@@ -45,7 +45,7 @@ jobs:
         # 更大的类型覆盖范围属于后续工作，不在本次 CI 门禁内。
         run: |
           ruff check .
-          python -m mypy py_modules/task_center.py
+          python -m mypy py_modules/task_center.py py_modules/service_common.py
 
       - name: Python compile check
         run: python -m compileall -q main.py py_modules tests

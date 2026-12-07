@@ -2,6 +2,16 @@
 
 本项目从 v0.1.0 起使用独立版本号（fork 自 Freedeck，与上游 0.2–0.3 不连续）。
 
+## v0.38.0
+
+### P0 拆分第一阶段：Mods 域迁出
+
+- 新增三个 mixin 模块：`mods_flow.py`（`ModsFlowMixin`，57 方法）、`mod_install_flow.py`（`ModInstallFlowMixin`，24 方法）、`mod_profile_flow.py`（`ModProfileFlowMixin`，10 方法），共 91 方法 / 2,732 行从 `tianyi_service.py` 迁出。
+- `tianyi_service.py` 从 17,130 行降到 14,340 行；`class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin)`，公共 RPC / HTTP 契约不变。
+- 新增 `service_common.py`（`_safe_int` / `_launch_external`）；`MOD_*` 常量迁到实际使用模块，11 处测试 monkeypatch 目标同步更新。
+- 新增 `tests/test_mods_flow_mixin.py`（6 个契约测试：MRO、关键方法、常量位置、禁止反向 import、行数预算、无重复方法）。
+- 2738 → 2744 tests（Linux CI）。
+
 ## v0.37.1
 
 ### 原生任务中心增强

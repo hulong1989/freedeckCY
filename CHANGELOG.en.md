@@ -3,6 +3,16 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.38.0
+
+### P0 refactor, phase 1: extract the Mods domain
+
+- New mixin modules: `mods_flow.py` (`ModsFlowMixin`, 57 methods), `mod_install_flow.py` (`ModInstallFlowMixin`, 24 methods), and `mod_profile_flow.py` (`ModProfileFlowMixin`, 10 methods) — 91 methods / 2,732 lines moved out of `tianyi_service.py`.
+- `tianyi_service.py` drops from 17,130 to 14,340 lines; `class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin)` with the public RPC/HTTP contract unchanged.
+- New `service_common.py` (`_safe_int` / `_launch_external`); `MOD_*` constants moved to the modules that use them, and 11 test monkeypatch targets were updated.
+- New `tests/test_mods_flow_mixin.py` (6 contract tests: MRO, key methods, constant locations, no reverse import, line budget, no duplicate methods).
+- 2738 → 2744 tests (Linux CI).
+
 ## v0.37.1
 
 ### Native task center enhancements

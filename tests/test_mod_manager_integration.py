@@ -31,6 +31,7 @@ import config
 import main
 import mod_manager
 import tianyi_service as svc_module
+import mods_flow
 from tianyi_service import TianyiInstalledGame, TianyiService
 
 
@@ -461,14 +462,14 @@ def test_install_rejects_empty_zip(installed, service, tmp_path):
 
 
 def test_install_rejects_too_many_zip_files(installed, service, tmp_path, monkeypatch):
-    monkeypatch.setattr(svc_module, "MOD_ZIP_MAX_FILES", 1)
+    monkeypatch.setattr(mods_flow, "MOD_ZIP_MAX_FILES", 1)
     archive = _make_zip(tmp_path / "many.zip", [("a.txt", "a"), ("b.txt", "b")])
     with pytest.raises(ValueError, match="文件数超过上限"):
         asyncio.run(service.install_game_mod("game-1", str(archive)))
 
 
 def test_install_rejects_zip_total_size(installed, service, tmp_path, monkeypatch):
-    monkeypatch.setattr(svc_module, "MOD_ZIP_MAX_BYTES", 8)
+    monkeypatch.setattr(mods_flow, "MOD_ZIP_MAX_BYTES", 8)
     archive = _make_zip(tmp_path / "big.zip", [("a.txt", "0123456789")])
     with pytest.raises(ValueError, match="体积超过上限"):
         asyncio.run(service.install_game_mod("game-1", str(archive)))

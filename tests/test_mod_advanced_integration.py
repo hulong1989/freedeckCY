@@ -46,6 +46,8 @@ import mod_archive
 import mod_game_state
 import mod_metadata
 import tianyi_service as svc_module
+import mod_install_flow
+import mods_flow
 from tianyi_service import TianyiInstalledGame, TianyiService
 
 
@@ -1192,7 +1194,7 @@ def test_check_game_updates_requires_installed_game(plugin):
 
 def test_open_game_mod_folder_creates_and_opens(plugin, service, monkeypatch):
     opened = []
-    monkeypatch.setattr(svc_module, "_launch_external", lambda path: opened.append(path))
+    monkeypatch.setattr(mod_install_flow, "_launch_external", lambda path: opened.append(path))
     response = asyncio.run(
         plugin.open_tianyi_game_mod_folder(payload={"game_id": "game-1"})
     )
@@ -1208,7 +1210,7 @@ def test_open_game_mod_folder_creates_and_opens(plugin, service, monkeypatch):
 def test_open_game_mod_folder_existing_directory(plugin, service, monkeypatch):
     folder = Path(service._mods_root()) / "game-1" / "mods"
     folder.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(svc_module, "_launch_external", lambda path: None)
+    monkeypatch.setattr(mod_install_flow, "_launch_external", lambda path: None)
     response = asyncio.run(
         plugin.open_tianyi_game_mod_folder(payload={"game_id": "game-1"})
     )
@@ -1217,7 +1219,7 @@ def test_open_game_mod_folder_existing_directory(plugin, service, monkeypatch):
 
 
 def test_open_game_mod_folder_rejects_bad_game_id(plugin, monkeypatch):
-    monkeypatch.setattr(svc_module, "_launch_external", lambda path: None)
+    monkeypatch.setattr(mod_install_flow, "_launch_external", lambda path: None)
     for bad in ("", "  ", "../evil", "a/b", "C:\\evil"):
         response = asyncio.run(
             plugin.open_tianyi_game_mod_folder(payload={"game_id": bad})
@@ -1227,7 +1229,7 @@ def test_open_game_mod_folder_rejects_bad_game_id(plugin, monkeypatch):
 
 
 def test_open_game_mod_folder_file_occupied(plugin, service, monkeypatch):
-    monkeypatch.setattr(svc_module, "_launch_external", lambda path: None)
+    monkeypatch.setattr(mod_install_flow, "_launch_external", lambda path: None)
     target = Path(service._mods_root()) / "game-1" / "mods"
     target.parent.mkdir(parents=True, exist_ok=True)
     _write(target, "not-a-directory")
@@ -1642,7 +1644,7 @@ def test_mod_archive_runner_passes_tool_timeout(service, monkeypatch):
     runner(["7z", "l", "-slt", "mod.7z"], None)
 
     assert calls[0][0][0] == "/opt/7zz"
-    assert calls[0][1]["timeout"] == svc_module.MOD_ARCHIVE_TOOL_TIMEOUT_SECONDS
+    assert calls[0][1]["timeout"] == mods_flow.MOD_ARCHIVE_TOOL_TIMEOUT_SECONDS
     assert calls[0][1]["timeout"] == 300
     assert calls[0][1]["check"] is False
 
