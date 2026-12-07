@@ -2,6 +2,18 @@
 
 本项目从 v0.1.0 起使用独立版本号（fork 自 Freedeck，与上游 0.2–0.3 不连续）。
 
+## v0.42.0
+
+### P0 拆分阶段 2B：云存档域迁出
+
+- 新增 `cloud_save_flow.py`（`CloudSaveFlowMixin`，16 方法 / 722 行）：上传状态机、自动上传/gamewatch、指纹、7z 打包 + manifest、上传任务主体。
+- 新增 `cloud_save_restore_flow.py`（`CloudSaveRestoreFlowMixin`，13 方法 / 996 行）：恢复状态机、云端版本列表、恢复 plan/apply、模拟器恢复计划。
+- 新增 `cloud_path_flow.py`（`CloudPathFlowMixin`，26 方法 / 1,195 行）：路径/Proton 前缀/时间解析、legacy 备份迁移、manifest 解析、候选发现、下载解压、恢复目标与 copy plan。
+- `tianyi_service.py` 从 11,103 行降到 8,347 行（净减 2,756 行）；基类追加三个 Cloud mixin，`main.py` / `tianyi_http.py` 的 RPC/HTTP 契约不变。
+- 10 个 `CLOUD_SAVE_*` 常量按使用模块归属，`CLOUD_SAVE_DATE_FORMAT` / `CLOUD_SAVE_SCAN_MAX_DEPTH` / `CLOUD_SAVE_INSTALL_FALLBACK_DIRS` 保留主文件 re-export；云存档测试的 4 处模块级 patch 目标迁移。
+- 新增 `tests/test_cloud_save_flow_mixin.py`（7 个契约测试）。
+- 2871 → 2886 tests（Linux CI）。
+
 ## v0.41.0
 
 ### P0 拆分阶段 2A：安装 / 卸载域迁出

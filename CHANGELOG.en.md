@@ -3,6 +3,18 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.42.0
+
+### P0 refactor, phase 2B: extract cloud saves
+
+- New `cloud_save_flow.py` (`CloudSaveFlowMixin`, 16 methods / 722 lines): upload state machine, auto-upload/gamewatch, fingerprint, 7z packaging + manifest, upload task body.
+- New `cloud_save_restore_flow.py` (`CloudSaveRestoreFlowMixin`, 13 methods / 996 lines): restore state machine, cloud version list, restore plan/apply, emulator restore plan.
+- New `cloud_path_flow.py` (`CloudPathFlowMixin`, 26 methods / 1,195 lines): path/Proton/time parsing, legacy backup migration, manifest parsing, candidate discovery, download/extract, restore targets and copy plan.
+- `tianyi_service.py` drops from 11,103 to 8,347 lines (−2,756); the base list gains three Cloud mixins while the `main.py` / `tianyi_http.py` RPC/HTTP contract stays unchanged.
+- The 10 `CLOUD_SAVE_*` constants live in their consuming modules; `CLOUD_SAVE_DATE_FORMAT` / `CLOUD_SAVE_SCAN_MAX_DEPTH` / `CLOUD_SAVE_INSTALL_FALLBACK_DIRS` remain re-exported by the main module; four cloud test patch targets migrated.
+- New `tests/test_cloud_save_flow_mixin.py` (7 contract tests).
+- 2871 → 2886 tests (Linux CI).
+
 ## v0.41.0
 
 ### P0 refactor, phase 2A: extract install/uninstall

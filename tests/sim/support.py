@@ -18,6 +18,9 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import config
 import tianyi_service as svc_module
+import cloud_path_flow
+import cloud_save_flow
+import cloud_save_restore_flow
 import install_flow
 import install_post_flow
 from tianyi_service import TianyiService
@@ -283,9 +286,10 @@ async def install_completed_task(service: TianyiService, plan: Dict[str, Any], *
 
 def patch_cloud(monkeypatch, cloud: FakeCloud) -> FakeCloud:
     """把云存档上传/列表/下载换成内存云盘。"""
-    monkeypatch.setattr(svc_module, "upload_archive_to_cloud", cloud.upload)
-    monkeypatch.setattr(svc_module, "list_cloud_archives", cloud.list)
-    monkeypatch.setattr(svc_module, "download_cloud_archive", cloud.download)
+    monkeypatch.setattr(cloud_save_flow, "upload_archive_to_cloud", cloud.upload)
+    monkeypatch.setattr(cloud_path_flow, "list_cloud_archives", cloud.list)
+    monkeypatch.setattr(cloud_save_restore_flow, "list_cloud_archives", cloud.list)
+    monkeypatch.setattr(cloud_path_flow, "download_cloud_archive", cloud.download)
     return cloud
 
 

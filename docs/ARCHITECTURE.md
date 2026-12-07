@@ -2,7 +2,7 @@
 
 > [English](ARCHITECTURE.en.md) | 中文
 
-本文面向二次开发者与维护者，说明 freedeckCY **本仓库（`main` 分支）**的实现结构，内容已同步到 freedeckCY **v0.41.0**（2026-12）的代码。文中代码引用均使用仓库内相对路径；`文件:行号` 指向当前工作区，重构后可能偏移，函数名可作稳定锚点。
+本文面向二次开发者与维护者，说明 freedeckCY **本仓库（`main` 分支）**的实现结构，内容已同步到 freedeckCY **v0.42.0**（2026-12）的代码。文中代码引用均使用仓库内相对路径；`文件:行号` 指向当前工作区，重构后可能偏移，函数名可作稳定锚点。
 
 ---
 
@@ -24,7 +24,7 @@ freedeckCY 是一个运行在 **Steam Deck / SteamOS** 上的 **Decky Loader 插
 
 | 位置 | 内容 | 说明 |
 |---|---|---|
-| 本仓库 `main` | `package.json` 版本 `0.41.0`，天翼云盘 + 百度网盘 + 多平台目录，适配 Steam Deck / DroidDeck | 从上游 Freedeck 2026-02 的早期版本（0.2）fork 而来，版本号重新从 0.1.0 起步；v0.1.1 完成"四件套"，v0.2.0 完成目录平台化/封面索引/分类筛选，v0.3.0 补齐全量目录与平台筛选 UI，v0.3.1 做分类清洗与目录数据体检，v0.4.0 做 DroidDeck（Android/ARM64）适配，v0.5.0 完成第一梯队浏览/分页/排序/已安装页签与诊断导出/更新检查，v0.6.0~v0.6.2 做 GBA 模拟器闭环与远程 JSON 目录，v0.7.0 做通用模拟器注册表并接入 PSP/NDS，v0.8.0 做 Ludusavi + gamewatch 自动云存档，v0.9.0 把模拟器注册表扩到 PS1/FC/MD（6 平台），v0.10.0 改为全部模拟器在线下载（插件包不集成），v0.11.0 补齐 10 平台 + 架构能力矩阵，v0.12.0 做模拟器 BIOS/固件部署 + portable 配置，v0.13.0 做仓库游戏提交（Issue/PR → 目录），v0.14.0 接入百度网盘官方 OpenAPI，v0.14.1 修复 3DS（Azahar）在 SteamOS 3.9.5 的兼容问题（优先官方 Flatpak），v0.15.0 把模拟器存档纳入云存档上传，v0.16.0 做模拟器存档恢复 + 按游戏拆分 + PS1 多碟 m3u，v0.17.0 百度网盘改为扫码登录（BDUSS/Cookie 主链路，OpenAPI 可选回退），v0.18.0 做扫描已安装游戏 + 百度扫码错误诊断，v0.19.0 下载/安装目录支持 SD 卡选择，v0.20.0 做 Decky 原生游戏库（不再依赖网页），v0.21.0 扫描已安装移到设置并自动补 Steam 快捷方式，v0.22.0 做诊断自检 + 一键诊断包，v0.23.0 原生库兜底 + 百度扫码超时/点击反馈，v0.24.0 修复原生库返回/关闭，v0.25.0 让 Steam 原有游戏不再显示插件时长块；v0.26.x 做架构拆分与稳定性修复；v0.27.0–v0.27.20 做游戏库视觉重构、详情页/搜索/筛选/更新按钮对齐、Steam Deck 手柄与触控板适配；v0.28.14 增加中英双语/首次语言选择与安装可靠性增强（已安装校验/修复、体检、失败诊断/换源、安装前环境自检）；v0.28.15 增加 Range 续传探测（恢复路径不支持续传时隔离半成品重下）；v0.28.16 增加失败任务批量重试；v0.28.17 增加插件内一键更新、存储清理中心、体检/校验直接重装；v0.28.18 增加详情页评论/点赞/点踩（本机存储）；v0.28.19 增加收藏/最近/隐藏、批量安装与共享评论服务端接入；v0.36.0 增加社区治理、评论点赞/举报/排序、昵称与离线队列 |
+| 本仓库 `main` | `package.json` 版本 `0.42.0`，天翼云盘 + 百度网盘 + 多平台目录，适配 Steam Deck / DroidDeck | 从上游 Freedeck 2026-02 的早期版本（0.2）fork 而来，版本号重新从 0.1.0 起步；v0.1.1 完成"四件套"，v0.2.0 完成目录平台化/封面索引/分类筛选，v0.3.0 补齐全量目录与平台筛选 UI，v0.3.1 做分类清洗与目录数据体检，v0.4.0 做 DroidDeck（Android/ARM64）适配，v0.5.0 完成第一梯队浏览/分页/排序/已安装页签与诊断导出/更新检查，v0.6.0~v0.6.2 做 GBA 模拟器闭环与远程 JSON 目录，v0.7.0 做通用模拟器注册表并接入 PSP/NDS，v0.8.0 做 Ludusavi + gamewatch 自动云存档，v0.9.0 把模拟器注册表扩到 PS1/FC/MD（6 平台），v0.10.0 改为全部模拟器在线下载（插件包不集成），v0.11.0 补齐 10 平台 + 架构能力矩阵，v0.12.0 做模拟器 BIOS/固件部署 + portable 配置，v0.13.0 做仓库游戏提交（Issue/PR → 目录），v0.14.0 接入百度网盘官方 OpenAPI，v0.14.1 修复 3DS（Azahar）在 SteamOS 3.9.5 的兼容问题（优先官方 Flatpak），v0.15.0 把模拟器存档纳入云存档上传，v0.16.0 做模拟器存档恢复 + 按游戏拆分 + PS1 多碟 m3u，v0.17.0 百度网盘改为扫码登录（BDUSS/Cookie 主链路，OpenAPI 可选回退），v0.18.0 做扫描已安装游戏 + 百度扫码错误诊断，v0.19.0 下载/安装目录支持 SD 卡选择，v0.20.0 做 Decky 原生游戏库（不再依赖网页），v0.21.0 扫描已安装移到设置并自动补 Steam 快捷方式，v0.22.0 做诊断自检 + 一键诊断包，v0.23.0 原生库兜底 + 百度扫码超时/点击反馈，v0.24.0 修复原生库返回/关闭，v0.25.0 让 Steam 原有游戏不再显示插件时长块；v0.26.x 做架构拆分与稳定性修复；v0.27.0–v0.27.20 做游戏库视觉重构、详情页/搜索/筛选/更新按钮对齐、Steam Deck 手柄与触控板适配；v0.28.14 增加中英双语/首次语言选择与安装可靠性增强（已安装校验/修复、体检、失败诊断/换源、安装前环境自检）；v0.28.15 增加 Range 续传探测（恢复路径不支持续传时隔离半成品重下）；v0.28.16 增加失败任务批量重试；v0.28.17 增加插件内一键更新、存储清理中心、体检/校验直接重装；v0.28.18 增加详情页评论/点赞/点踩（本机存储）；v0.28.19 增加收藏/最近/隐藏、批量安装与共享评论服务端接入；v0.36.0 增加社区治理、评论点赞/举报/排序、昵称与离线队列 |
 | Releases v0.2.3 → v0.6 | 发布包约 50 MB | 增加**百度网盘**支持、**模拟器整合**、**资源池（用户上传）**、CRT 滤镜、点赞等 |
 | Releases NewFreedeck v0.1 → v0.3 | 2026-08 ~ 09 重构版 | 模拟器可玩、稍后再玩 tab、分卷下载修复 |
 
@@ -70,7 +70,7 @@ freedeckCY 是一个运行在 **Steam Deck / SteamOS** 上的 **Decky Loader 插
 |---|---|---|
 | 插件运行时 | Decky Loader（Python 3 + asyncio） | `main.py`、`decky.pyi` |
 | 本地 Web 服务 | **aiohttp**，仅监听 `127.0.0.1:59271` | `py_modules/server_manager.py` |
-| 业务内核 | `TianyiService` + 7 个 flow mixin（Mods ×3 + Community + Diagnostics + InstallFlow + InstallPostFlow；主文件约 11.1k 行，v0.41.0） | `py_modules/tianyi_service.py`、`py_modules/{mods,mod_install,mod_profile,community,diagnostics,install,install_post}_flow.py` |
+| 业务内核 | `TianyiService` + 10 个 flow mixin（Mods ×3 + Community + Diagnostics + Install ×2 + Cloud ×3；主文件约 8.3k 行，v0.42.0） | `py_modules/tianyi_service.py` + 10 个 flow 模块 |
 | 天翼 API 客户端 | aiohttp + 自写 MD5 签名 / XML/JSONP 兼容解析 | `py_modules/tianyi_client.py` |
 | 状态持久化 | 单个 JSON 全量重写；状态目录 0700 / 文件 0600 | `py_modules/tianyi_store.py` → `~/.local/share/freedeckCY/tianyi/state.json` |
 | 日志 | `RotatingFileHandler`（5 MB × 3，`propagate=False`）；路径可配 `FREEDECKCY_LOG_FILE`，`O_NOFOLLOW` + 0600 打开 | `py_modules/config.py` → `config.LOG_FILE`（默认 `/tmp/freedeckcy.log`） |
@@ -134,7 +134,7 @@ repo/
 │   ├── runtime/                # 运行期二进制（不提交，由 make runtime 下载到 .gitignore 的目录）
 │   └── defaults.txt            # Decky 模板说明文件（原样保留）
 ├── py_modules/
-│   ├── tianyi_service.py       # ★ 业务内核编排：下载/安装/卸载/云存档/登录/时长/封面缓存与解析（v0.38.0 Mods、v0.39.0 Community、v0.40.0 Diagnostics、v0.41.0 Install 已拆出，约 11.1k 行）
+│   ├── tianyi_service.py       # ★ 业务内核编排：下载/安装/卸载/云存档/登录/时长/封面缓存与解析（v0.38.0 Mods、v0.39.0 Community、v0.40.0 Diagnostics、v0.41.0 Install、v0.42.0 Cloud 已拆出，约 8.3k 行）
 │   ├── service_common.py       # 跨域纯函数底座：_safe_int / _is_within_dir / _launch_external（不依赖业务状态）
 │   ├── mods_flow.py            # ★ Mods 域 mixin（v0.38.0）：路径/元数据/压缩包/URL 下载安全/依赖分析/列表（57 方法）
 │   ├── mod_install_flow.py     # ★ Mods 安装/加载器生命周期/启停/卸载/Profile 编排 mixin（24 方法）
@@ -143,6 +143,9 @@ repo/
 │   ├── diagnostics_flow.py     # ★ Diagnostics/Storage 域 mixin（v0.40.0）：诊断/自检/诊断包、存储清理与选项、下载队列统计、模拟器健康（16 方法）
 │   ├── install_flow.py         # ★ 安装/卸载入口 mixin（v0.41.0）：卸载、安装计划/建任务、分组恢复/退避、后处理调度、安装前自检（27 方法）
 │   ├── install_post_flow.py    # ★ 安装收尾 mixin（v0.41.0）：目录锁/收尾主流程、归档校验重下、staging 解压/合并、Steam/模拟器注册（26 方法）
+│   ├── cloud_save_flow.py      # ★ 云存档上传 mixin（v0.42.0）：上传状态机/自动上传/指纹/打包/manifest（16 方法）
+│   ├── cloud_save_restore_flow.py # ★ 云存档恢复 mixin（v0.42.0）：恢复状态机/版本列表/plan/apply（13 方法）
+│   ├── cloud_path_flow.py      # ★ 云存档路径/候选 mixin（v0.42.0）：路径/备份/manifest/候选/下载/copy plan（26 方法）
 │   ├── task_center.py          # ★ 原生任务中心纯函数（v0.37.0/v0.37.1）：status/install_status → phase、视图扩展、active/failed/recent 分组与 counts（仅标准库、无副作用、JSON-safe）
 │   ├── tianyi_client.py        # ★ 天翼云盘协议：分享解析、直链、token、上传（调 Node）
 │   ├── tianyi_http.py          # 本地 HTTP 路由与 handler（41 条路由）
@@ -180,7 +183,7 @@ repo/
 │   ├── merge_v06_catalog.py    # 从上游 v0.6 目录合并生成 freedeckcy_catalog.csv + cover_index.csv（可复现）
 │   ├── normalize_catalog_categories.py  # 原地清洗分类（去平台名/去重/模拟器兜底，--check 只检查）
 │   └── validate_catalog.py     # 目录数据体检（--strict 用于 CI：重复/非法链接/分类混平台名/封面覆盖率…）
-├── tests/                      # pytest 单测（2871 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
+├── tests/                      # pytest 单测（2886 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
 ├── docs/                       # 项目文档（ARCHITECTURE / DEVELOPMENT / ROADMAP / DROIDDECK / UPSTREAM_SERVER）
 ├── .github/workflows/ci.yml    # CI：pytest + 目录数据体检（validate_catalog --strict）+ pnpm build
 ├── gl/                         # 作者手工囤的数据：按日期 dump 的 CSV、模拟器分享链接 emu.csv
@@ -946,6 +949,15 @@ UI 有两处入口：设置页新增「环境」Tab（`InstallPreflightSection`�
 - **结果**：主文件 13,226 → 11,103 行（净减 2,123 行），两个新文件 1,085 / 1,132 行；32 处模块级 patch 目标迁移；全量 2,871 tests。
 - **契约测试**：[tests/test_install_flow_mixin.py](../tests/test_install_flow_mixin.py) 校验 MRO、53 方法可达、归属/不重名、常量 re-export、模块对象同一性、禁止反向 import 与行数预算。
 
+### 5.39 Service 拆分：Cloud Save 域（v0.42.0）
+
+- **新模块**：[cloud_save_flow.py](../py_modules/cloud_save_flow.py) `CloudSaveFlowMixin`（16 方法 / 722 行）：上传状态机、自动上传/gamewatch、指纹、7z 打包 + manifest、上传任务主体。
+- **新模块**：[cloud_save_restore_flow.py](../py_modules/cloud_save_restore_flow.py) `CloudSaveRestoreFlowMixin`（13 方法 / 996 行）：恢复状态机、云端版本列表、恢复 plan/apply、模拟器恢复计划。
+- **新模块**：[cloud_path_flow.py](../py_modules/cloud_path_flow.py) `CloudPathFlowMixin`（26 方法 / 1,195 行）：路径/Proton/时间解析、legacy 备份迁移、manifest 解析、候选发现、下载解压、恢复目标与 copy plan。
+- **继承关系**：`class TianyiService(... , InstallFlowMixin, InstallPostFlowMixin, CloudSaveFlowMixin, CloudSaveRestoreFlowMixin, CloudPathFlowMixin)`；三个 mixin 间通过 `self` 互调，不互相 import 类；`CLOUD_SAVE_DATE_FORMAT` 由 `cloud_path_flow` 单向提供给 `cloud_save_flow`。
+- **结果**：主文件 11,103 → 8,347 行（净减 2,756 行），三个新文件均 <1500 行；10 个 `CLOUD_SAVE_*` 常量按使用模块归属，3 个保留主文件 re-export；云存档测试 4 处模块级 patch 目标迁移；全量 2,886 tests。
+- **契约测试**：[tests/test_cloud_save_flow_mixin.py](../tests/test_cloud_save_flow_mixin.py) 校验 MRO、55 方法可达、归属/不重名、常量 re-export、模块对象同一性、禁止反向 import 与行数预算。
+
 ---
 
 ## 6. 链路 A：从点"安装"到 Steam 库里出现游戏
@@ -1362,7 +1374,7 @@ apply          → 校验 plan_id + confirm → 覆盖前把同名文件/目录�
 
 ### P2：工程性
 
-21. `tianyi_service.py` 约 11,103 行（v0.38.0 Mods、v0.39.0 Community、v0.40.0 Diagnostics、v0.41.0 Install 已拆出，主类仍负责编排）；`src/index.tsx` 约 3705 行单文件。已补 `tests/`（2871 个用例）与 GitHub Actions CI，并接入 ruff 高置信度规则 + mypy `task_center.py`/`service_common.py` 白名单；更大范围的 Python 类型覆盖仍待后续阶段。
+21. `tianyi_service.py` 约 8,347 行（v0.38.0 Mods、v0.39.0 Community、v0.40.0 Diagnostics、v0.41.0 Install、v0.42.0 Cloud 已拆出，主类仍负责编排）；`src/index.tsx` 约 3705 行单文件。已补 `tests/`（2886 个用例）与 GitHub Actions CI，并接入 ruff 高置信度规则 + mypy `task_center.py`/`service_common.py` 白名单；更大范围的 Python 类型覆盖仍待后续阶段。
 22. 全硬编码中文，**无 i18n**；大量 `unknown` / `as` 断言绕过 TS 类型。（已知问题）
 23. ~~`clear_freedeckcy_tasks.sh` 写死 `/home/deck`~~：**本次补全已修复**——改用 `$HOME` 并支持 `FREEDECKCY_STATE_FILE` 覆盖。
 24. ~~日志路径仍写死 `/tmp/freedeckcy.log`，不可配置（已轮转，不再是无限增长）~~：**v0.37.0 已修复**——`FREEDECKCY_LOG_FILE` 可覆盖（绝对路径 / `~` / 父目录须已存在，拒绝目录/符号链接/非普通文件），默认仍为 `/tmp/freedeckcy.log`；诊断自检与诊断包里的 `log-tail.txt` 已统一读取 `config.LOG_FILE`（见 5.34）。

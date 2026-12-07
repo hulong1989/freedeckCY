@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import config
 import emulator_saves
+import cloud_path_flow
 from tianyi_service import TianyiService
 from tianyi_store import TianyiSettings, TianyiStateStore
 
@@ -107,7 +108,7 @@ def test_cloud_candidates_include_emulator_saves(tmp_path, monkeypatch):
         lambda **kwargs: [],
     )
     monkeypatch.setattr(
-        "tianyi_service.collect_emulator_save_paths",
+        "cloud_path_flow.collect_emulator_save_paths",
         lambda record: emulator_saves.EmulatorSaveResult(
             [str(save)], "gba", "mGBA", True, [str(save)]
         ),
