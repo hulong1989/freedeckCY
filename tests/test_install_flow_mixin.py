@@ -49,7 +49,7 @@ INSTALL_POST_METHODS = {
     "_resolve_installed_executable_path", "_find_path_by_leaf_name",
     "_find_first_executable_candidate", "_sanitize_path_segment", "_is_archive_file",
     "_safe_extract_tar", "_assert_staging_safe", "_extract_archive_to_dir",
-    "_merge_extracted_content", "_merge_path",
+    "_merge_extracted_content", "_merge_path", "_schedule_auto_steam_restart",
 }
 
 
