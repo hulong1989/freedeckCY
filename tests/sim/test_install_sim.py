@@ -11,6 +11,8 @@ import pytest
 
 import config
 import tianyi_service as svc_module
+import install_flow
+import install_post_flow
 from tianyi_service import TianyiService
 from tianyi_store import TianyiSettings, TianyiStateStore
 from tests.sim.fakes import FakeAria2, FakeSevenZip
@@ -65,6 +67,7 @@ def sim(tmp_path, monkeypatch):
 
     monkeypatch.setattr(service, "resolve_catalog_cover", _no_cover)
     monkeypatch.setattr(svc_module, "add_or_update_tianyi_shortcut", _shortcut)
+    monkeypatch.setattr(install_post_flow, "add_or_update_tianyi_shortcut", _shortcut)
     monkeypatch.setattr(service, "_wait_payload_settled", _settled)
 
     async def _token(cookie):
@@ -74,7 +77,9 @@ def sim(tmp_path, monkeypatch):
         return f"https://fake.invalid/{file_id}"
 
     monkeypatch.setattr(svc_module, "fetch_access_token", _token)
+    monkeypatch.setattr(install_flow, "fetch_access_token", _token)
     monkeypatch.setattr(svc_module, "fetch_download_url", _url)
+    monkeypatch.setattr(install_flow, "fetch_download_url", _url)
     return SimpleNamespace(service=service, downloads=downloads, shortcuts=shortcuts, shortcut_calls=shortcut_calls)
 
 
@@ -209,8 +214,9 @@ def test_restart_recovers_completed_task_and_installs(sim, monkeypatch):
 
     monkeypatch.setattr(restarted, "resolve_catalog_cover", _no_cover)
     monkeypatch.setattr(svc_module, "add_or_update_tianyi_shortcut", _shortcut)
+    monkeypatch.setattr(install_post_flow, "add_or_update_tianyi_shortcut", _shortcut)
     monkeypatch.setattr(restarted, "_wait_payload_settled", _settled)
-    monkeypatch.setattr("tianyi_service.add_or_update_tianyi_shortcut", _shortcut)
+    monkeypatch.setattr("install_post_flow.add_or_update_tianyi_shortcut", _shortcut)
 
     asyncio.run(restarted._run_post_process_task(task_id))
     records = list(restarted.store.installed_games)

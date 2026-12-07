@@ -24,6 +24,8 @@ from pathlib import Path
 import pytest
 
 import tianyi_service as svc
+from install_flow import InstallFlowMixin
+from install_post_flow import InstallPostFlowMixin
 from mod_install_flow import ModInstallFlowMixin
 from mod_profile_flow import ModProfileFlowMixin
 from mods_flow import ModsFlowMixin
@@ -39,6 +41,8 @@ FLOW_MODULES: dict[str, str | None] = {
     "mods_flow.py": "ModsFlowMixin",
     "mod_install_flow.py": "ModInstallFlowMixin",
     "mod_profile_flow.py": "ModProfileFlowMixin",
+    "install_flow.py": "InstallFlowMixin",
+    "install_post_flow.py": "InstallPostFlowMixin",
     "service_common.py": None,
 }
 
@@ -46,7 +50,7 @@ FLOW_MODULES: dict[str, str | None] = {
 COMMUNITY_MODULE_FILE = "community_flow.py"
 COMMUNITY_MIXIN = "CommunityFlowMixin"
 
-CORE_MIXINS = (UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin)
+CORE_MIXINS = (UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, InstallFlowMixin, InstallPostFlowMixin)
 
 # 各业务域的关键方法快照（只取入口级方法，不覆盖全部实现）。
 SERVICE_METHOD_GROUPS: dict[str, tuple[str, ...]] = {

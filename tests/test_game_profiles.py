@@ -29,6 +29,8 @@ import game_profiles
 import main
 import steam_shortcuts as sc
 import tianyi_service as svc_module
+import install_flow
+import install_post_flow
 import vdf
 from emulator_manager import create_launch_wrapper
 from game_catalog import GameCatalogEntry
@@ -777,7 +779,7 @@ def test_install_pc_auto_applies_profile(service, tmp_path, monkeypatch):
     async def _no_cover(**kwargs):
         return {}
 
-    monkeypatch.setattr(svc_module, "add_or_update_tianyi_shortcut", _fake_add)
+    monkeypatch.setattr(install_post_flow, "add_or_update_tianyi_shortcut", _fake_add)
     monkeypatch.setattr(service, "resolve_catalog_cover", _no_cover)
 
     result = asyncio.run(
@@ -805,7 +807,7 @@ def test_install_pc_without_profile_uses_global_proton(service, tmp_path, monkey
     async def _no_cover(**kwargs):
         return {}
 
-    monkeypatch.setattr(svc_module, "add_or_update_tianyi_shortcut", _fake_add)
+    monkeypatch.setattr(install_post_flow, "add_or_update_tianyi_shortcut", _fake_add)
     monkeypatch.setattr(service, "resolve_catalog_cover", _no_cover)
 
     asyncio.run(
@@ -854,11 +856,11 @@ def test_install_emulator_auto_applies_profile(service, tmp_path, monkeypatch):
     async def _no_cover(**kwargs):
         return {}
 
-    monkeypatch.setattr(svc_module, "find_rom_file", _fake_find_rom)
-    monkeypatch.setattr(svc_module, "ensure_emulator", _fake_ensure)
-    monkeypatch.setattr(svc_module, "setup_emulator", _fake_setup)
-    monkeypatch.setattr(svc_module, "create_launch_wrapper", _fake_wrapper)
-    monkeypatch.setattr(svc_module, "add_or_update_tianyi_shortcut", _fake_add)
+    monkeypatch.setattr(install_post_flow, "find_rom_file", _fake_find_rom)
+    monkeypatch.setattr(install_post_flow, "ensure_emulator", _fake_ensure)
+    monkeypatch.setattr(install_post_flow, "setup_emulator", _fake_setup)
+    monkeypatch.setattr(install_post_flow, "create_launch_wrapper", _fake_wrapper)
+    monkeypatch.setattr(install_post_flow, "add_or_update_tianyi_shortcut", _fake_add)
     monkeypatch.setattr(service, "resolve_catalog_cover", _no_cover)
 
     result = asyncio.run(

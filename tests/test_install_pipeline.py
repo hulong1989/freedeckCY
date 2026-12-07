@@ -18,6 +18,8 @@ import pytest
 
 import config
 import tianyi_service as svc_module
+import install_flow
+import install_post_flow
 from tianyi_service import TianyiService, _is_within_dir
 from tianyi_store import TianyiInstalledGame, TianyiSettings, TianyiStateStore, TianyiTaskRecord
 from game_catalog import GameCatalogEntry
@@ -53,6 +55,7 @@ def service(tmp_path, monkeypatch):
 
     monkeypatch.setattr(instance, "resolve_catalog_cover", _no_cover)
     monkeypatch.setattr(svc_module, "add_or_update_tianyi_shortcut", _no_shortcut)
+    monkeypatch.setattr(install_post_flow, "add_or_update_tianyi_shortcut", _no_shortcut)
 
     # 收尾等待（.aria2 控制文件 + 大小稳定）在集成测试里没有意义，单独测；
     # 这里默认直接判定“已收尾”，避免每个用例多等 1 秒。
@@ -233,6 +236,7 @@ def test_group_waits_for_all_parts_then_installs_once(service, tmp_path, monkeyp
         return {"ok": False, "message": "test: steam 不可用"}
 
     monkeypatch.setattr(svc_module, "add_or_update_tianyi_shortcut", _fake_shortcut)
+    monkeypatch.setattr(install_post_flow, "add_or_update_tianyi_shortcut", _fake_shortcut)
 
     async def _tell_status(gid: str):
         return {"status": "complete", "totalLength": 100, "completedLength": 100, "downloadSpeed": 0}
@@ -679,7 +683,7 @@ def test_uninstall_preview_and_compatdata_cleanup(service, tmp_path, monkeypatch
     )
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(
-        svc_module,
+        install_flow,
         "remove_tianyi_shortcut",
         lambda **kwargs: {"ok": True, "removed": True, "cleanup_ok": True},
     )

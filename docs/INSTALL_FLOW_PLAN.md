@@ -1,6 +1,6 @@
 # freedeckCY 安装域拆分执行计划（INSTALL_FLOW_PLAN，阶段 2A 执行规格）
 
-> 状态：**规划完成，待执行**｜基线：`v0.38.0`（commit `9bd61a4`，HEAD）｜本文件只描述拆分，**不改任何代码**。
+> 状态：**已完成（v0.41.0）**：`install_flow.py`（27 方法 / 1,085 行）+ `install_post_flow.py`（26 方法 / 1,132 行）已落地，主文件 13,226 → 11,103 行，全量 2,871 tests。以下保留原始执行计划作为历史参考。
 > 上位方案：[REFACTOR_PLAN.md §6.1](REFACTOR_PLAN.md)（原文：`install_flow.py` 27 方法 / ≈956 行 + `install_post_flow.py` 26 方法 / ≈1,070 行）；通用规则见 [REFACTOR_PLAN.md §3](REFACTOR_PLAN.md)；并行域计划见 [CLOUD_SAVE_FLOW_PLAN.md](CLOUD_SAVE_FLOW_PLAN.md) / [DIAGNOSTICS_FLOW_PLAN.md](DIAGNOSTICS_FLOW_PLAN.md) / [REMAINING_FLOW_PLAN.md](REMAINING_FLOW_PLAN.md)。
 > 目标：把 [`py_modules/tianyi_service.py`](../py_modules/tianyi_service.py) 中**安装 / 卸载 / 分组收尾调度 / 安装收尾（解压→Steam 注册）**共 **53 个方法（方法体 2,038 行，物理块 2,088 行）** 拆到两个新文件：
 >

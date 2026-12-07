@@ -30,6 +30,8 @@ import config
 import server_manager
 import tianyi_http
 import tianyi_service as svc_module
+import install_flow
+import install_post_flow
 from aria2_manager import Aria2Manager, Aria2Runtime
 from tianyi_service import TianyiService, POST_PROCESS_MAX_ATTEMPTS
 from tianyi_store import TianyiInstalledGame, TianyiTaskRecord
@@ -72,7 +74,8 @@ def service(tmp_path, monkeypatch):
 
     monkeypatch.setattr(instance, "resolve_catalog_cover", _no_cover)
     monkeypatch.setattr(svc_module, "add_or_update_tianyi_shortcut", _no_shortcut)
-    monkeypatch.setattr(svc_module, "remove_tianyi_shortcut", _no_remove)
+    monkeypatch.setattr(install_post_flow, "add_or_update_tianyi_shortcut", _no_shortcut)
+    monkeypatch.setattr(install_flow, "remove_tianyi_shortcut", _no_remove)
 
     async def _settled(paths, **kwargs):
         return True, ""
@@ -340,7 +343,7 @@ def test_uninstall_completes_when_record_pruned_concurrently(service, tmp_path, 
         steam_calls.append(kwargs)
         return {"ok": True, "removed": True, "cleanup_ok": True}
 
-    monkeypatch.setattr(svc_module, "remove_tianyi_shortcut", _fake_remove)
+    monkeypatch.setattr(install_flow, "remove_tianyi_shortcut", _fake_remove)
 
     def _remove_after_concurrent_prune(**kwargs):
         # 模拟等锁/删除文件期间另一路已经把这台游戏的记录从 store 里清掉

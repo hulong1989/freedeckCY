@@ -3,6 +3,17 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.41.0
+
+### P0 refactor, phase 2A: extract install/uninstall
+
+- New `install_flow.py` (`InstallFlowMixin`, 27 methods / 1,085 lines): uninstall preview/execute, install entry/plan/task creation, group recovery and post-process backoff, post-process scheduling, preflight checks.
+- New `install_post_flow.py` (`InstallPostFlowMixin`, 26 methods / 1,132 lines): install lock/root, post-process download finalization, archive verification/redownload, staging extraction/merge, executable discovery, Steam/emulator registration.
+- `tianyi_service.py` drops from 13,226 to 11,103 lines (−2,123); the base list gains `InstallFlowMixin` / `InstallPostFlowMixin` while the `main.py` / `tianyi_http.py` RPC/HTTP contract stays unchanged.
+- `service_common.py` gains 13 symbols (`_describe_exception` / `_now_wall_ts` / `_dir_size_bytes` / `_format_size_bytes` / `_disk_free_bytes` / `_is_terminal` / `_share_provider` / share-URL helpers / `ArchiveRepairScheduled` / `InstallRetryable`); constants live in the consuming modules and are re-exported.
+- 32 module-level patch targets migrated to `install_flow` / `install_post_flow`; new `tests/test_install_flow_mixin.py` (6 contract tests).
+- 2859 → 2871 tests (Linux CI).
+
 ## v0.40.0
 
 ### P0 refactor, phase 1C: extract Diagnostics + Storage

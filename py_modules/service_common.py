@@ -11,6 +11,8 @@ import platform
 import re
 import shutil
 import subprocess
+import time
+from urllib.parse import urlparse
 from typing import Any, Dict
 
 from tianyi_store import TianyiTaskRecord
@@ -130,3 +132,111 @@ def _redact_text(text: str) -> str:
     if home and home != "/":
         value = value.replace(home, "~")
     return _REDACT_PATTERN.sub(lambda m: f"{m.group(1)}{m.group(2)}<redacted>", value)
+
+
+def _describe_exception(exc: BaseException) -> str:
+    """异常文本为空（如 TimeoutError）时至少记录类型，避免日志只有冒号。"""
+    name = type(exc).__name__
+    text = str(exc).strip()
+    return f"{name}: {text}" if text else name
+
+
+def _now_wall_ts() -> int:
+    """返回当前 wall-clock 秒级时间戳。"""
+    return int(time.time())
+
+
+_TIANYI_SHARE_HOSTS = {"cloud.189.cn", "h5.cloud.189.cn", "api.cloud.189.cn"}
+
+
+def _is_tianyi_share_url(url: str) -> bool:
+    """只接受天翼云盘的分享链接，避免本地页面把任意 URL 塞进下载链路。"""
+    try:
+        parsed = urlparse(str(url or "").strip())
+    except Exception:
+        return False
+    if parsed.scheme not in {"http", "https"}:
+        return False
+    host = str(parsed.hostname or "").strip().lower()
+    if not host:
+        return False
+    if host in _TIANYI_SHARE_HOSTS:
+        return True
+    return host.endswith(".189.cn")
+
+
+_BAIDU_SHARE_HOSTS = {"pan.baidu.com", "yun.baidu.com", "eyun.baidu.com"}
+
+
+def _is_baidu_share_url(url: str) -> bool:
+    try:
+        parsed = urlparse(str(url or "").strip())
+    except Exception:
+        return False
+    if parsed.scheme not in {"http", "https"}:
+        return False
+    host = str(parsed.hostname or "").strip().lower()
+    return any(host == candidate or host.endswith("." + candidate) for candidate in _BAIDU_SHARE_HOSTS)
+
+
+def _share_provider(url: str) -> str:
+    if _is_tianyi_share_url(url):
+        return "tianyi"
+    if _is_baidu_share_url(url):
+        return "baidu"
+    return ""
+
+
+class ArchiveRepairScheduled(RuntimeError):
+    """归档校验失败后已安排重新下载，调用方不应把任务标记为已处理。"""
+
+
+class InstallRetryable(RuntimeError):
+    """下载文件仍在收尾：保持任务未处理，稍后自动重试安装。"""
+
+
+def _dir_size_bytes(path: str) -> int:
+    """递归统计目录大小（符号链接不跟随），失败时返回已统计部分。"""
+    root = str(path or "").strip()
+    if not root or not os.path.isdir(root):
+        return 0
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(root):
+        for name in filenames:
+            file_path = os.path.join(dirpath, name)
+            try:
+                if os.path.islink(file_path):
+                    continue
+                total += max(0, int(os.path.getsize(file_path)))
+            except Exception:
+                continue
+    return total
+
+
+def _format_size_bytes(size_bytes: int) -> str:
+    """将字节数格式化为易读文本。"""
+    value = float(max(0, int(size_bytes or 0)))
+    units = ["B", "KB", "MB", "GB", "TB"]
+    unit = units[0]
+    for unit in units:
+        if value < 1024.0 or unit == units[-1]:
+            break
+        value /= 1024.0
+    if unit == "B":
+        return f"{int(value)} {unit}"
+    return f"{value:.2f} {unit}"
+
+
+def _disk_free_bytes(path: str) -> int:
+    """获取目标目录所在分区的可用空间。"""
+    target = os.path.realpath(os.path.expanduser(str(path or "").strip()))
+    if not target:
+        raise ValueError("目录无效")
+    os.makedirs(target, exist_ok=True)
+    usage = shutil.disk_usage(target)
+    return int(usage.free)
+
+
+def _is_terminal(status: str) -> bool:
+    """判断任务是否终态。"""
+    return status in {"complete", "error", "removed"}

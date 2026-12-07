@@ -13,6 +13,8 @@ import config
 import emulator_manager as emu
 import emulator_setup as emu_setup
 import tianyi_service as svc_module
+import install_flow
+import install_post_flow
 from game_catalog import GameCatalogEntry
 from tianyi_client import ResolvedFile, ResolvedShare
 from tianyi_service import TianyiService
@@ -123,9 +125,9 @@ def test_gba_plan_selects_target_rom(monkeypatch, tmp_path):
             ],
         )
 
-    monkeypatch.setattr(svc_module, "resolve_share", _resolve)
+    monkeypatch.setattr(install_flow, "resolve_share", _resolve)
     monkeypatch.setattr(
-        svc_module,
+        install_flow,
         "emulator_status",
         lambda platform, plugin_dir: {"available": True, "source": "local", "command": "mGBA.AppImage"},
     )
@@ -150,9 +152,9 @@ def test_gba_plan_reports_missing_rom(monkeypatch, tmp_path):
             files=[ResolvedFile(file_id="1", name="Other.zip", size=10, is_folder=False)],
         )
 
-    monkeypatch.setattr(svc_module, "resolve_share", _resolve)
+    monkeypatch.setattr(install_flow, "resolve_share", _resolve)
     monkeypatch.setattr(
-        svc_module,
+        install_flow,
         "emulator_status",
         lambda platform, plugin_dir: {"available": True, "source": "local", "command": "mGBA.AppImage"},
     )
@@ -212,8 +214,8 @@ def test_register_gba_creates_wrapper_and_none_proton(monkeypatch, tmp_path):
         captured.update(kwargs)
         return {"ok": True, "appid_unsigned": 123, "steam_root": "/tmp/Steam"}
 
-    monkeypatch.setattr(svc_module, "ensure_emulator", _ensure)
-    monkeypatch.setattr(svc_module, "add_or_update_tianyi_shortcut", _shortcut)
+    monkeypatch.setattr(install_post_flow, "ensure_emulator", _ensure)
+    monkeypatch.setattr(install_post_flow, "add_or_update_tianyi_shortcut", _shortcut)
 
     result = asyncio.run(service._auto_register_task_to_steam(task=task, target_dir=str(install_dir)))
     assert result["ok"] is True
@@ -319,9 +321,9 @@ def test_psp_plan_allowed(monkeypatch, tmp_path):
             ],
         )
 
-    monkeypatch.setattr(svc_module, "resolve_share", _resolve)
+    monkeypatch.setattr(install_flow, "resolve_share", _resolve)
     monkeypatch.setattr(
-        svc_module,
+        install_flow,
         "emulator_status",
         lambda platform, plugin_dir: {
             "available": True,
@@ -759,7 +761,7 @@ def test_3ds_cia_auto_install(tmp_path, monkeypatch):
         calls.append(args)
         return SimpleNamespace(returncode=0, stdout=b"installed")
 
-    monkeypatch.setattr("tianyi_service.ensure_emulator", _ensure)
+    monkeypatch.setattr("install_post_flow.ensure_emulator", _ensure)
     monkeypatch.setattr("tianyi_service.subprocess.run", _run)
     task = SimpleNamespace(platform="3ds", openpath="", game_title="Game")
     result = asyncio.run(service._auto_register_emulator_to_steam(task=task, target_dir=str(tmp_path), platform="3ds"))

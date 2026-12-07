@@ -1,7 +1,7 @@
 # freedeckCY `tianyi_service.py` 渐进拆分方案（REFACTOR_PLAN）
 
-> 状态：**阶段 1B（Mods）v0.38.0、1D（Community）v0.39.0、1C（Diagnostics/Storage）v0.40.0 已完成**；1A helper 底座已补 5 个诊断 helper，剩余常量/异常与阶段 2/3/4 待做｜版本基线：`0.40.0`（v0.39.0 已发布，v0.40.0 待发布）
-> 目标：把 [`py_modules/tianyi_service.py`](../py_modules/tianyi_service.py)（拆分前 **17,130 行 / 460 个方法**；v0.38.0 后 **14,340 行**；v0.39.0 后 **13,866 行**；v0.40.0 后 **13,226 行**）按职责拆成多个小模块，
+> 状态：**1B（Mods）v0.38.0、1D（Community）v0.39.0、1C（Diagnostics）v0.40.0、2A（Install）v0.41.0 已完成**；2B cloud save 与阶段 3/4 待做｜版本基线：`0.41.0`（v0.40.0 已发布，v0.41.0 待发布）
+> 目标：把 [`py_modules/tianyi_service.py`](../py_modules/tianyi_service.py)（拆分前 **17,130 行 / 460 个方法**；v0.38.0 后 **14,340 行**；v0.39.0 后 **13,866 行**；v0.40.0 后 **13,226 行**；v0.41.0 后 **11,103 行**）按职责拆成多个小模块，
 > **不改变公共 RPC / HTTP 契约**，最终让 `tianyi_service.py` < 1500 行（对齐 [ROADMAP.md:35-48](ROADMAP.md) 的 P0 验收标准）。
 > 行号均指当前工作区文件；拆分后行号会漂移，**请以方法名作为稳定锚点**。文中 `tianyi_service.py:NNNN` 的写法便于本轮评审定位。
 
@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | `tianyi_service.py` | 17,130 行、460 方法、单个 `TianyiService` 类（:572 起） | < 1500 行，只保留编排 / `__init__` / 生命周期 |
 | 公共契约 | `main.py` 125 个服务方法调用点、`tianyi_http.py` 50 个；模块级 import 面 10+ 符号 | **一行不改**（`main.py` / `tianyi_http.py` / `py_modules/__init__.py` 零 diff） |
-| 测试 | 2859 个用例（当前工作区实测 collect 2859） | 全绿，且每阶段新增契约测试 |
+| 测试 | 2871 个用例（当前工作区实测 collect 2871） | 全绿，且每阶段新增契约测试 |
 | 拆分节奏 | 已有先例：`update_flow.py`（363 行，v0.26.43） | 4 个阶段（0~3）+ 收尾阶段 4，全部达标需 5 个阶段 |
 | **首选第一刀** | ✅ v0.38.0 已完成：`mods_flow.py`（57 方法）/ `mod_install_flow.py`（24）/ `mod_profile_flow.py`（10），均 <1500 行；主文件 17,130 → 14,340 行 | **Mods 域**：91 个方法 / 2732 行（占 15.9%），跨域入边 **0**，测试覆盖 1293 例；拆为 3 个 <1500 行文件（见 §9） |
 
@@ -68,7 +68,7 @@ v0.26.43（commit `87bd1e2`）把更新检查/下载流程拆成 [`py_modules/up
 
 ### 1.4 测试基线
 
-- 当前 collect：**2859 tests**（`pytest --collect-only -q` 实测，含 1B/1D 新增契约测试）；
+- 当前 collect：**2871 tests**（`pytest --collect-only -q` 实测，含 1B/1D 新增契约测试）；
 - 全离线：`tests/conftest.py` 注入假 `decky`，不联网、不写 Steam 目录；
 - 本仓库已有 `ruff/mypy` 护栏**正在并行落地**（工作树中 `pyproject.toml` 新建、`requirements-dev.txt` 增加 `ruff>=0.6,<1` / `mypy>=1.10,<2`）。本方案阶段 0 与之对齐，不重复建设。
 
@@ -340,7 +340,7 @@ from tianyi_service import (
 $env:PYTHONPATH='F:/app/freedeck/freedeckCY/.dev;F:/app/freedeck/freedeckCY/.pydeps'
 $env:TMP='F:/app/freedeck/freedeckCY/.tmp'; $env:TEMP=$env:TMP
 & 'C:/Users/Administrator/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe' -m pytest -q
-# 期望：2859 passed（或 ≥2859，含本阶段新增契约测试）
+# 期望：2871 passed（或 ≥2871，含本阶段新增契约测试）
 
 # 静态检查（.venv 内 ruff/mypy 或 CI 同款）
 ruff check .
@@ -351,7 +351,7 @@ python -m compileall -q main.py py_modules tests
 ### 4.4 验收
 
 - 阶段 0 落地时**业务代码 0 diff**（`git diff --stat` 只含配置/测试/文档）；
-- `pytest -q` 全绿（≥2859）；`ruff check .`、`mypy`、`compileall` 全绿；
+- `pytest -q` 全绿（≥2871）；`ruff check .`、`mypy`、`compileall` 全绿；
 - 契约测试可在"人为删掉一个方法"时变红（人工验证一次后还原）；
 - 风险与回滚：几乎为 0；若 lint 基线噪音大，缩小 select 而不是加 ignore 散弹；回滚 = revert 该 PR，不影响业务。
 
@@ -361,7 +361,7 @@ python -m compileall -q main.py py_modules tests
 
 **阶段目标**：tianyi_service.py 从 17,130 行降到 **≈12,880 行**；验证 mixin 机制与契约测试；不碰安装/云存档/登录。
 
-**进展（v0.40.0）**：1B + 1D + 1C 已落地，主文件 17,130 → 13,226 行；1A 已补 `_redact_text` / `_runtime_arch_name` / `_tail_text` / `_task_to_view` / `_write_private_file` 5 个 helper。阶段末 ≤13,000 行目标尚差约 226 行，由阶段 2/3 继续收敛。
+**进展（v0.41.0）**：1B + 1D + 1C + 2A 已落地，主文件 17,130 → 11,103 行；1A 已补诊断 5 helper + 安装域 13 个 helper/异常。阶段 2 目标 ≤8,000 行需等 2B cloud save 继续收敛。
 
 ### 5.1（1A）`py_modules/service_common.py` —— 纯函数/常量/异常底座
 
@@ -410,7 +410,7 @@ python -m compileall -q main.py py_modules tests
 
 ### 5.5 阶段 1 验收
 
-> **进展（v0.40.0）**：1B/1D/1C 已合入；阶段末 **≤13,000 行** 目标仍差约 226 行（当前 13,226 行）。
+> **进展（v0.41.0）**：1B/1D/1C/2A 已合入；阶段 1 的 ≤13,000 行目标已达成（当前 11,103 行）；阶段 2 的 ≤8,000 行需等 2B cloud save。
 
 - 4 个 PR（1A~1D）逐个合入，每 PR 后全量绿；阶段末主文件 **≤13,000 行**；
 - `git diff --name-only -- main.py py_modules/tianyi_http.py py_modules/__init__.py` 为空；
@@ -424,6 +424,8 @@ python -m compileall -q main.py py_modules tests
 **阶段目标**：主文件 ≈7,800 行。前置：阶段 1A 的 `service_common.py` 已就位（安装/云存档需要 10+ 个 helper，不要复制）。
 
 ### 6.1（2A）安装 / 卸载：`install_flow.py` + `install_post_flow.py`
+
+> ✅ **已完成（v0.41.0）**：53 个方法迁出（`install_flow.py` 1,085 行 / 27 方法，`install_post_flow.py` 1,132 行 / 26 方法）；主文件 13,226 → 11,103 行；32 处 patch 目标迁移；契约测试 `tests/test_install_flow_mixin.py`。
 
 - **`install_flow.py`（`InstallFlowMixin`，27 方法 / ≈956 行）**：卸载 6221–6440（5）、安装入口/计划/建任务 6502–7039（9，含 `_build_install_plan` 220 行与 `_create_tasks_from_plan` 110 行）、分组恢复 7107–7250（9）、后处理调度 `_schedule_post_process_task`/`_run_post_process_task` 7555–7608（2）、预检 `_preflight_probe_path`/`preflight_install` 8187–8254（2）。
 - **`install_post_flow.py`（`InstallPostFlowMixin`，26 方法 / ≈1,070 行）**：10583–11652：`_install_lock_for`、`_resolve_install_root`、`_post_process_completed_task`（129 行）、`_install_payload`、`_finalize_group_install`、Steam/模拟器快捷方式注册、exe 查找、解压/合并 staging。
@@ -447,7 +449,7 @@ python -m compileall -q main.py py_modules tests
 ### 6.3 阶段 2 验收
 
 - 主文件 **≤8,000 行**；`install_*` / `cloud_*` 每文件 <1500 行；
-- 全量 2859 绿 + 两个新契约测试文件；
+- 全量 2871 绿 + 两个新契约测试文件；
 - 手工冒烟（Linux/SteamOS 或 mock）：一次完整安装（单包/分卷）、一次云存档上传、一次恢复 plan（不 apply）、一次失败任务重试。
 
 ---
@@ -506,7 +508,7 @@ python -m compileall -q main.py py_modules tests
 
 - **顺序建议**：4A → 4F → 4B → 4C+4G（同 PR）→ 4D → 4E；每步独立 PR + 全量测试。
 - **风险**：4E/4A 出边大，但都是 `self.` 调用，且此前阶段已消除"被调方在巨型类里"的耦合；4D 需要处理 2 处类限定引用。
-- **验收**：主文件 <1500（实测预期 ≈470），全部新文件 <1500，2859+ 全绿。
+- **验收**：主文件 <1500（实测预期 ≈470），全部新文件 <1500，2871+ 全绿。
 
 ---
 
@@ -641,7 +643,7 @@ from service_common import _launch_external, _safe_int
 $env:PYTHONPATH='F:/app/freedeck/freedeckCY/.dev;F:/app/freedeck/freedeckCY/.pydeps'
 $env:TMP='F:/app/freedeck/freedeckCY/.tmp'; $env:TEMP=$env:TMP
 & 'C:/Users/Administrator/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe' -m pytest -q
-# 期望：2859 passed（含新增契约测试后数量只增不减）
+# 期望：2871 passed（含新增契约测试后数量只增不减）
 
 # 定向（示例：阶段 1B mods）
 & '…python.exe' -m pytest tests/test_mod_source.py tests/test_mod_loader.py tests/test_mod_archive.py tests/test_mod_game_state.py tests/test_mod_profile_io.py tests/test_mod_metadata.py tests/test_mod_manager.py tests/test_mod_advanced_integration.py tests/test_mod_source_integration.py tests/test_loader_lifecycle_integration.py tests/test_mod_manager_integration.py tests/test_mod_profile_io_integration.py -q
@@ -687,7 +689,7 @@ ruff check .; python -m mypy; python -m compileall -q main.py py_modules tests
 - [ ] 所有新 Python 文件 **< 1500 行**（ROADMAP §1 验收）；
 - [ ] `TianyiService` 只保留编排/生命周期/状态：`__init__`、`initialize`、`shutdown`、`maintenance_tick`、`get_settings`/`update_settings`、mixin import 与 re-export；
 - [ ] `main.py` / `tianyi_http.py` / `py_modules/__init__.py` / `plugin.json` 在全部拆分 PR 中 **零 diff**（RPC + HTTP 契约不变）；
-- [ ] 2859+ 测试全绿；每阶段新增契约测试；`test_service_contract.py` 冻结 460 个方法名与模块级 import 面；
+- [ ] 2871+ 测试全绿；每阶段新增契约测试；`test_service_contract.py` 冻结 460 个方法名与模块级 import 面；
 - [ ] `docs/ARCHITECTURE.md` + `.en.md` 的目录图/分层图/引用已同步（引用改为方法名锚点，避免行号漂移）；`docs/DEVELOPMENT.md` + `.en.md` 测试清单、`CHANGELOG.md`、`ROADMAP.md` 状态同步；
 - [ ] `ruff check` 0 error（新模块按严规则）；mypy 白名单（所有新模块）0 error；`python -m compileall` 通过；
 - [ ] 打包冒烟：`bash scripts/package.sh --out-dir /tmp/freedeckcy-package` 产出的 zip 含全部新 `py_modules/*.py`（PACKAGE_DIRS 自动复制），结构与 `freedeckCY/plugin.json` 不变；
@@ -698,7 +700,7 @@ ruff check .; python -m mypy; python -m compileall -q main.py py_modules tests
 
 | 阶段 | 主文件行数上限 | 必须全绿 |
 | --- | --- | --- |
-| 0（护栏） | 17,130（不动业务） | pytest 2859+ / ruff / mypy / compileall / 契约测试 |
+| 0（护栏） | 17,130（不动业务） | pytest 2871+ / ruff / mypy / compileall / 契约测试 |
 | 1（1A–1D） | ≤ 13,000 | 上述 + mod/diag/community 定向 + 新契约测试 |
 | 2（2A–2B） | ≤ 8,000 | 上述 + install/cloud/sim 定向 + 手工安装/云存档冒烟 |
 | 3（3A–3C） | ≤ 4,700 | 上述 + login/panel/catalog 定向 + 登录/面板冒烟 |

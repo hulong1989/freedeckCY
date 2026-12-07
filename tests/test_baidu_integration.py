@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import baidu_openapi_client
 import tianyi_service as svc
+import install_flow
+import install_post_flow
 from game_catalog import GameCatalogEntry
 from tianyi_client import ResolvedFile, ResolvedShare
 from tianyi_service import TianyiService
@@ -96,7 +98,7 @@ def test_build_install_plan_baidu_does_not_require_tianyi_login(tmp_path, monkey
         return resolved, {"provider": "baidu_openapi", "share_id": "123", "files": {"f1": {"file_id": "f1"}}}
 
     monkeypatch.setattr(service, "_ensure_baidu_openapi_access_token", _fake_token)
-    monkeypatch.setattr(svc, "resolve_baidu_openapi_share_url", _fake_resolve)
+    monkeypatch.setattr(install_flow, "resolve_baidu_openapi_share_url", _fake_resolve)
 
     plan = asyncio.run(service._build_install_plan(game_id="42"))
     assert plan["provider"] == "baidu_openapi"
@@ -192,7 +194,7 @@ def test_build_install_plan_baidu_web_cookie(tmp_path, monkeypatch):
             {"provider": "baidu", "share_id": "456", "files": {"f1": {"file_id": "f1"}}},
         )
 
-    monkeypatch.setattr(svc, "resolve_baidu_share", _fake_resolve)
+    monkeypatch.setattr(install_flow, "resolve_baidu_share", _fake_resolve)
     plan = asyncio.run(service._build_install_plan(game_id="43"))
     assert plan["provider"] == "baidu"
 

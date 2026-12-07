@@ -2,6 +2,17 @@
 
 本项目从 v0.1.0 起使用独立版本号（fork 自 Freedeck，与上游 0.2–0.3 不连续）。
 
+## v0.41.0
+
+### P0 拆分阶段 2A：安装 / 卸载域迁出
+
+- 新增 `install_flow.py`（`InstallFlowMixin`，27 方法 / 1,085 行）：卸载预览与执行、安装入口/计划构建/建任务、分组恢复与后处理退避、后处理任务调度、安装前自检。
+- 新增 `install_post_flow.py`（`InstallPostFlowMixin`，26 方法 / 1,132 行）：安装目录锁、下载收尾主流程、归档校验与重下、staging 解压/合并、可执行文件定位、Steam/模拟器注册。
+- `tianyi_service.py` 从 13,226 行降到 11,103 行（净减 2,123 行）；基类追加 `InstallFlowMixin` / `InstallPostFlowMixin`，`main.py` / `tianyi_http.py` 的 RPC/HTTP 契约不变。
+- `service_common.py` 补齐 `_describe_exception` / `_now_wall_ts` / `_dir_size_bytes` / `_format_size_bytes` / `_disk_free_bytes` / `_is_terminal` / `_share_provider` / `_is_tianyi_share_url` / `_is_baidu_share_url` / `ArchiveRepairScheduled` / `InstallRetryable` 等 13 个符号；常量按使用模块归属并 re-export。
+- 32 处模块级 patch 目标迁到 `install_flow` / `install_post_flow`；新增 `tests/test_install_flow_mixin.py`（6 个契约测试）。
+- 2859 → 2871 tests（Linux CI）。
+
 ## v0.40.0
 
 ### P0 拆分阶段 1C：Diagnostics + Storage 域迁出
