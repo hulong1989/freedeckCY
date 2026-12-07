@@ -20,7 +20,7 @@
 |---|---|---|---|---|
 | 1 | 拆分 `tianyi_service.py` | P0（工程健康） | ✅ 完成（v0.46.0） | 主文件 17,130 → **1,004 行**，<1,500 目标达成 |
 | 2 | CI 增加 `ruff` / `mypy` | P0（工程健康） | 中 | 高置信度 ruff + mypy 白名单已落地；扩大规则/类型覆盖待做 |
-| 3 | 云存档 plan/apply 与 HTTP handler 测试 | P1（数据安全） | 中 | 覆盖最容易丢存档的路径 |
+| 3 | 云存档 plan/apply 与 HTTP handler 测试 | ✅ P1 已完成（v0.46.0） | 中 | 52 个 plan/apply 用例 + 10 个 HTTP handler 契约测试 |
 | 4 | 去掉 node 依赖（纯 Python 实现） | P1（可部署性） | 中 | 去掉约 90 MB 的 node 运行时与跨架构问题 |
 | 5 | release 自动化工作流 | P1（发布质量） | 小 | 可复现地打出可安装 zip |
 | 6 | 资源清单更新机制 | P2（内容运营） | 中 | 链接失效时无需重发版 |
@@ -44,7 +44,7 @@
 
 - 拆出至少 4 个模块（建议：`install_flow.py`、`cloud_save_flow.py`、`login_flow.py`、`playtime.py`），`TianyiService` 只做编排与状态持有；
 - `main.py` / `tianyi_http.py` 的调用面不变（RPC 与 HTTP 契约不动）；
-- `make test`（当前 2941 个用例）保持全绿，新增用例覆盖搬迁后的模块（原生库为前端构建验证）；
+- `make test`（当前 2951 个用例）保持全绿，新增用例覆盖搬迁后的模块（原生库为前端构建验证）；
 - 单个 Python 文件 < 1500 行；`docs/ARCHITECTURE.md` 的引用与模块图同步更新。
 
 **涉及文件**：`py_modules/tianyi_service.py`、`py_modules/tianyi_http.py`、`docs/ARCHITECTURE.md`。
@@ -70,7 +70,7 @@
 
 ---
 
-## 3. 云存档 plan / apply 与 HTTP handler 测试（P1）
+## 3. 云存档 plan / apply 与 HTTP handler 测试（P1 ✅ 完成）
 
 **现状**：单测已覆盖云存档版本时间解析、部分模型与安装链路，但**云存档恢复的 `plan` / `apply`（会真实覆盖文件）与本地 HTTP handler 基本没有测试**；这是全项目最接近"丢数据"的路径。
 
@@ -419,4 +419,4 @@
 - 架构与问题清单：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 与作者 v0.6 的能力对照：[ARCHITECTURE.md](ARCHITECTURE.md) §13
 - 本地开发、调试、故障排查：[DEVELOPMENT.md](DEVELOPMENT.md)
-- 当前测试基线：`make test` → 2941 tests（Linux CI；2026-12 v0.46.0）
+- 当前测试基线：`make test` → 2951 tests（Linux CI；2026-12 v0.46.0）

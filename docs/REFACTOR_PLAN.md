@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | `tianyi_service.py` | 17,130 行、460 方法、单个 `TianyiService` 类（:572 起） | < 1500 行，只保留编排 / `__init__` / 生命周期 |
 | 公共契约 | `main.py` 125 个服务方法调用点、`tianyi_http.py` 50 个；模块级 import 面 10+ 符号 | **一行不改**（`main.py` / `tianyi_http.py` / `py_modules/__init__.py` 零 diff） |
-| 测试 | 2941 个用例（当前工作区实测 collect 2941） | 全绿，且每阶段新增契约测试 |
+| 测试 | 2951 个用例（当前工作区实测 collect 2951） | 全绿，且每阶段新增契约测试 |
 | 拆分节奏 | 已有先例：`update_flow.py`（363 行，v0.26.43） | 4 个阶段（0~3）+ 收尾阶段 4，全部达标需 5 个阶段 |
 | **首选第一刀** | ✅ v0.38.0 已完成：`mods_flow.py`（57 方法）/ `mod_install_flow.py`（24）/ `mod_profile_flow.py`（10），均 <1500 行；主文件 17,130 → 14,340 行 | **Mods 域**：91 个方法 / 2732 行（占 15.9%），跨域入边 **0**，测试覆盖 1293 例；拆为 3 个 <1500 行文件（见 §9） |
 
@@ -68,7 +68,7 @@ v0.26.43（commit `87bd1e2`）把更新检查/下载流程拆成 [`py_modules/up
 
 ### 1.4 测试基线
 
-- 当前 collect：**2941 tests**（`pytest --collect-only -q` 实测，含 1B/1D 新增契约测试）；
+- 当前 collect：**2951 tests**（`pytest --collect-only -q` 实测，含 1B/1D 新增契约测试）；
 - 全离线：`tests/conftest.py` 注入假 `decky`，不联网、不写 Steam 目录；
 - 本仓库已有 `ruff/mypy` 护栏**正在并行落地**（工作树中 `pyproject.toml` 新建、`requirements-dev.txt` 增加 `ruff>=0.6,<1` / `mypy>=1.10,<2`）。本方案阶段 0 与之对齐，不重复建设。
 
