@@ -23,7 +23,7 @@
 - 云上传/列版本/下载/分享解析默认走纯 Python；`FREEDECKCY_CLOUD_IMPL=auto|python|node` 仍可切换，本地构建/回退包可继续用 Node。
 - release workflow 校验 zip 必需 aria2c/7zz 且**显式拒绝 node 目录**，防止回退时误把 node 带回默认包。
 - `make runtime` 本地默认行为不变（aria2+7z+node），便于开发和对比；CI 主流程仍保留 node runtime 冒烟。
-- 测试 3213 → **3214**（新增 release workflow 无 node 契约测试）。
+- 测试 3213 → **3221**（新增 release workflow 无 node 契约测试）。
 
 ## v0.46.0
 

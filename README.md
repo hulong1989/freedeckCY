@@ -32,7 +32,7 @@ Steam Deck 的 **Decky Loader 插件**：用天翼云盘 / 百度网盘资源清
 |---|---|
 | 当前版本 | **0.48.0**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
 | 代码基线 | 从上游 Freedeck 2026-02 的早期版本（0.2）fork；上游已停止维护 |
-| 测试 | **3214 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
+| 测试 | **3221 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
 | CI | Python 测试 / UI 构建 / 前端 hooks 作用域检查 / x86_64 与 aarch64 运行时冒烟 |
 | 数据目录 | `~/.local/share/freedeckCY/`（`state.json` 权限 0600，目录 0700） |
 | 资源目录 | `defaults/tianyi_catalog/freedeckcy_catalog.csv`（7084 条） |
@@ -222,7 +222,7 @@ pnpm check:ui       # hooks 依赖作用域检查
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q          # 或 make test，当前 3214 个用例
+.venv/bin/pytest -q          # 或 make test，当前 3221 个用例
 make check-ui                # 前端 hooks 作用域检查
 make doctor                  # 环境诊断（只读）
 make package-droiddeck       # ARM64 包
@@ -318,7 +318,7 @@ submissions/                仓库游戏提交 JSON / schema
 backend/*.js                Node 回退脚本（分享解析兜底、云存档上传；默认走纯 Python）
 scripts/                    运行时获取/打包/诊断/目录校验/提交合并
 docs/                       架构/开发/路线图/DroidDeck
-tests/                      pytest 用例（3214 个）
+tests/                      pytest 用例（3221 个）
 CHANGELOG.md                版本变更
 Makefile                    runtime / package / package-droiddeck / test / check-ui / doctor / ...
 ```
@@ -359,6 +359,7 @@ Web 1.4.0 起，提交表单支持分别填写天翼云盘链接和百度网盘�
 
 - **云盘接口不稳定**：天翼私有签名、百度网页接口都可能随官方调整失效。
 - **百度登录**：Cookie 失效后需要重新扫码；转存受账号空间/接口配额/安全验证影响；临时文件删除失败不影响已下载文件。
+- **云存档真机冒烟**：python3 scripts/cloud_smoke.py / make cloud-smoke，见 [docs/CLOUD_SMOKE.md](docs/CLOUD_SMOKE.md)。
 - **云存档**：v0.48.0 起上传/恢复默认走纯 Python，Node 仅作回退（默认 Release 不含 node）；PS1/PS2 记忆卡、Switch 存档目录仍可能无法按游戏拆分。
 - **模拟器**：首次安装需联网下载官方包；PS1/PS2 BIOS、PS3 固件、3DS system files、Switch keys 需自备；3DS/PS2/PS3 仅 x86_64。
 - **DroidDeck**：ARM64 适配尚未完整真机验证。

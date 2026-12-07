@@ -24,7 +24,7 @@
 - Cloud upload/list/download/share resolution use pure Python by default; `FREEDECKCY_CLOUD_IMPL=auto|python|node` still allows switching, and local/fallback builds can keep Node.
 - The release workflow requires aria2c/7zz and explicitly rejects a node directory, preventing accidental re-bundling.
 - `make runtime` keeps its local default (aria2+7z+node) for development and comparison; the main CI still smoke-tests the Node runtime.
-- 3213 → **3214 tests** (new release-workflow node-free contract test).
+- 3213 → **3221 tests** (new release-workflow node-free contract test).
 
 ## v0.46.0
 

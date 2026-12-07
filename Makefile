@@ -29,10 +29,11 @@ RUNTIME_ARGS ?= $(if $(ARCH),--arch $(ARCH),)
 PACKAGE_ARGS ?=
 
 PYTEST := $(ROOT)/.venv/bin/pytest
+PYTHON ?= python3
 REQUIREMENTS_DEV := requirements-dev.txt
 
 .DEFAULT_GOAL := help
-.PHONY: runtime catalog-json ludusavi-manifest package package-droiddeck test lint doctor validate-catalog validate-submissions normalize-catalog clean help
+.PHONY: runtime catalog-json ludusavi-manifest package package-droiddeck test lint doctor cloud-smoke validate-catalog validate-submissions normalize-catalog clean help
 
 help:
 	@echo "freedeckCY 构建入口"
@@ -49,6 +50,7 @@ help:
 	@echo "  test       使用 .venv/bin/pytest 运行测试（未安装则提示安装 dev 依赖）"
 	@echo "  lint       静态检查：ruff check . + mypy py_modules/task_center.py（需先装 dev 依赖）"
 	@echo "  doctor     环境诊断：运行时/Steam/state/日志/端口/网络（只读）"
+	@echo "  cloud-smoke 纯 Python/Node 云上传真机冒烟（需要 FREEDECKCY_COOKIE；见 docs/CLOUD_SMOKE.md）"
 	@echo "  validate-catalog  目录 CSV 体检（重复/非法链接/分类混平台名等）"
 	@echo "  normalize-catalog 清洗目录 categories 字段"
 	@echo "  clean      删除 dist-artifacts/ 与 __pycache__/*.pyc（默认保留 defaults/runtime）"
@@ -89,6 +91,9 @@ package-droiddeck:
 
 doctor:
 	@cd "$(ROOT)" && bash scripts/doctor.sh
+
+cloud-smoke:
+	@cd "$(ROOT)" && $(PYTHON) scripts/cloud_smoke.py --help
 
 validate-catalog:
 	@cd "$(ROOT)" && python3 scripts/validate_catalog.py defaults/tianyi_catalog/freedeckcy_catalog.csv --cover-index defaults/tianyi_catalog/cover_index.csv --strict
