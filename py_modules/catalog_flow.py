@@ -286,6 +286,14 @@ class CatalogFlowMixin:
                 "message": "本地已是最新目录",
             }
 
+        backup_path = ""
+        if local_exists:
+            backup_path = f"{target_path}.bak-{time.strftime('%Y%m%d-%H%M%S')}"
+            try:
+                shutil.copy2(target_path, backup_path)
+            except OSError as exc:
+                config.logger.warning("备份远程目录失败: %s", exc)
+                backup_path = ""
         fd, temp_path = tempfile.mkstemp(prefix=".catalog_", suffix=".csv", dir=state_dir)
         try:
             with os.fdopen(fd, "wb") as fh:
@@ -335,6 +343,7 @@ class CatalogFlowMixin:
             "server_last_modified": headers.get("Last-Modified", ""),
             "sha256": server_sha,
             "url": target_url,
+            "backup": _redact_text(backup_path),
             "added_count": int(added_meta["added_count"]),
             "added": list(added_meta["added"]),
             "message": "已下载服务器最新目录",
@@ -470,6 +479,71 @@ class CatalogFlowMixin:
             "added_count": len(added),
             "added": added[:500],
             "message": f"已导入目录 CSV：{row_count} 行" + (f"，备份旧清单 {backup_path}" if backup_path else ""),
+        }
+
+    async def rollback_catalog(self) -> Dict[str, Any]:
+        """回滚到最近一次导入/远程更新前的目录备份。"""
+        state_dir = os.path.dirname(self.store.state_file)
+        target_path = os.path.join(state_dir, "catalog.csv")
+        try:
+            candidates = [
+                os.path.join(state_dir, name)
+                for name in os.listdir(state_dir)
+                if name.startswith("catalog.csv.bak-")
+            ]
+        except OSError:
+            candidates = []
+        if not candidates:
+            raise ValueError("没有可回滚的目录备份")
+        backup_path = max(candidates, key=lambda path: os.path.getmtime(path))
+        try:
+            data = Path(backup_path).read_bytes()
+        except OSError as exc:
+            raise ValueError(f"读取目录备份失败: {exc}") from exc
+        validation = self._validate_catalog_csv(data)
+        if not validation.get("ok"):
+            raise ValueError(f"目录备份无效: {validation.get('message')}")
+        if os.path.isfile(target_path):
+            try:
+                shutil.copy2(target_path, f"{target_path}.before-rollback-{time.strftime('%Y%m%d-%H%M%S')}")
+            except OSError:
+                pass
+        fd, temp_path = tempfile.mkstemp(prefix=".catalog_rollback_", suffix=".csv", dir=state_dir)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(temp_path, target_path)
+        except Exception:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+            raise
+        sha256 = hashlib.sha256(data).hexdigest()
+        self._write_catalog_meta(
+            f"{target_path}.meta.json",
+            {
+                "url": "rollback",
+                "sha256": sha256,
+                "updated_at": int(time.time()),
+                "rows": int(validation.get("row_count", 0) or 0),
+                "backup_path": _redact_text(backup_path),
+            },
+        )
+        self.catalog.csv_path = target_path
+        self.catalog.json_path = ""
+        await asyncio.to_thread(self.catalog.load)
+        self._invalidate_panel_cache()
+        return {
+            "ok": True,
+            "rolled_back": True,
+            "rows": int(validation.get("row_count", 0) or 0),
+            "sha256": sha256,
+            "backup": _redact_text(backup_path),
+            "target": _redact_text(target_path),
+            "message": f"已回滚目录：{validation.get('row_count', 0)} 行",
         }
 
     @staticmethod

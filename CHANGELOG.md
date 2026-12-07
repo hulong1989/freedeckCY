@@ -15,6 +15,16 @@
 - 新增 `docs/CLOUD_UPLOAD_PROTOCOL.md`、`tests/test_cloud_crypto.py`、`tests/test_cloud_upload_py.py`、`tests/test_share_resolver_py.py`、`tests/test_cloud_impl_switch.py`、`tests/test_packaging_runtime.py`。
 - 2951 → **3213 tests**（Linux CI）；Node 移除的下一步是把默认 runtime/Release 切到无 node 构建。
 
+## v0.51.0
+
+### P2-6 目录回滚
+
+- 新增目录回滚：读取最近一份 `catalog.csv.bak-<时间戳>`，校验后原子恢复并立即重新加载；回滚前再保留一份 `before-rollback` 副本。
+- 远程目录更新也会在替换前保留备份，手动导入与远程更新都可回滚。
+- QAM 设置 → 路径 → 游戏目录新增“回滚到上一份目录”按钮；同时提供 `rollback_tianyi_catalog` RPC 与 `POST /api/tianyi/catalog/rollback`。
+- 新增 3 个回滚测试（无备份、备份损坏、正常恢复）。
+- 3232 → **3235 tests**。
+
 ## v0.50.0
 
 ### P2-6 手动导入本地目录 CSV

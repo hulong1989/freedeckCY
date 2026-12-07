@@ -323,6 +323,14 @@ async def handle_catalog(request: web.Request, plugin: Any) -> web.Response:
         return _json_error_from_exception(exc)
 
 
+async def handle_catalog_rollback(request: web.Request, plugin: Any) -> web.Response:
+    """回滚到最近一次目录备份（P2-6）。"""
+    try:
+        data = await _service(plugin).rollback_catalog()
+        return _json_ok({"data": data})
+    except Exception as exc:
+        return _json_error_from_exception(exc)
+
 async def handle_catalog_import(request: web.Request, plugin: Any) -> web.Response:
     """手动导入本地目录 CSV（P2-6）：校验、备份旧清单、原子替换。"""
     try:
@@ -804,6 +812,7 @@ def setup_routes(app: web.Application, plugin: Any) -> None:
 
     app.router.add_get("/api/tianyi/catalog", lambda request: handle_catalog(request, plugin))
     app.router.add_post("/api/tianyi/catalog/import", lambda request: handle_catalog_import(request, plugin))
+    app.router.add_post("/api/tianyi/catalog/rollback", lambda request: handle_catalog_rollback(request, plugin))
     app.router.add_get("/api/tianyi/catalog/cover", lambda request: handle_catalog_cover(request, plugin))
     app.router.add_get("/api/tianyi/cover-image", lambda request: handle_cover_image(request, plugin))
     app.router.add_get("/api/tianyi/installed", lambda request: handle_installed_games(request, plugin))

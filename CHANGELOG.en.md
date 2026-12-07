@@ -16,6 +16,16 @@
 - New `docs/CLOUD_UPLOAD_PROTOCOL.md`, `tests/test_cloud_crypto.py`, `tests/test_cloud_upload_py.py`, `tests/test_share_resolver_py.py`, `tests/test_cloud_impl_switch.py`, `tests/test_packaging_runtime.py`.
 - 2951 → **3213 tests**; the next step is switching the default runtime/Release build to node-free.
 
+## v0.51.0
+
+### P2-6 catalog rollback
+
+- New catalog rollback: picks the latest `catalog.csv.bak-<timestamp>`, validates it, atomically restores and reloads; keeps a `before-rollback` copy of the current catalog.
+- Remote catalog updates now also keep a backup before replacing, so both manual import and remote update can be rolled back.
+- QAM Settings → Paths → Game catalog adds "Roll back to previous catalog"; also exposed as `rollback_tianyi_catalog` RPC and `POST /api/tianyi/catalog/rollback`.
+- 3 new rollback tests (no backup, corrupt backup, successful restore).
+- 3232 → **3235 tests**.
+
 ## v0.50.0
 
 ### P2-6 manual local catalog CSV import

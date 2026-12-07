@@ -819,6 +819,14 @@ class Plugin:
         except Exception as exc:
             return {"status": "error", "message": str(exc), "data": {}}
 
+    async def rollback_tianyi_catalog(self) -> dict:
+        """回滚到最近一次目录导入/远程更新前的备份。"""
+        try:
+            data = await self._get_tianyi_service().rollback_catalog()
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
     async def refresh_tianyi_catalog(self) -> dict:
         """强制重新拉取远程游戏目录。"""
         try:

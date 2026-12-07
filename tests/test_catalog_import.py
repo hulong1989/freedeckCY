@@ -109,3 +109,36 @@ def test_import_rejects_missing_file_or_bad_header(tmp_path):
     source.write_bytes(b"game_id,title\n1,broken\n")
     with pytest.raises(ValueError, match="缺少字段"):
         asyncio.run(service.import_catalog_csv(str(source)))
+
+
+def test_rollback_restores_latest_backup(tmp_path):
+    service, state_dir = _service(tmp_path)
+    target = state_dir / "catalog.csv"
+    old = _csv()
+    target.write_bytes(old)
+    new = _csv().replace(b"Game", b"Updated")
+    source = tmp_path / "new.csv"
+    source.write_bytes(new)
+    asyncio.run(service.import_catalog_csv(str(source)))
+    assert target.read_bytes() == new
+    result = asyncio.run(service.rollback_catalog())
+    assert result["rolled_back"] is True
+    assert target.read_bytes() == old
+    assert result["rows"] == 15
+
+
+def test_rollback_without_backup_errors(tmp_path):
+    service, _state_dir = _service(tmp_path)
+    with pytest.raises(ValueError, match="没有可回滚"):
+        asyncio.run(service.rollback_catalog())
+
+
+def test_rollback_rejects_invalid_backup(tmp_path):
+    service, state_dir = _service(tmp_path)
+    target = state_dir / "catalog.csv"
+    target.write_bytes(_csv())
+    bad_backup = state_dir / "catalog.csv.bak-20260101-000000"
+    bad_backup.write_bytes(b"game_id,title\n1,broken\n")
+    with pytest.raises(ValueError, match="备份无效"):
+        asyncio.run(service.rollback_catalog())
+    assert target.read_bytes() == _csv()
