@@ -16,6 +16,7 @@ import pytest
 
 import config
 import library_prefs
+import catalog_flow
 import tianyi_service as svc_module
 from game_catalog import GameCatalog
 from tianyi_service import TianyiService
@@ -66,6 +67,7 @@ def _build_service(tmp_path, monkeypatch, rows=None) -> TianyiService:
     monkeypatch.setattr(config, "DECKY_SEND_DIR", str(tmp_path / "state"))
     # 平台白名单固定，避免不同测试机架构差异影响货架可见性。
     monkeypatch.setattr(svc_module, "available_platforms", lambda: ("switch",))
+    monkeypatch.setattr(catalog_flow, "available_platforms", lambda: ("switch",))
     service = TianyiService.__new__(TianyiService)
     service.store = SimpleNamespace(
         installed_games=[],

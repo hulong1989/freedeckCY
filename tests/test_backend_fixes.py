@@ -136,13 +136,44 @@ def _patch_aria2(service: TianyiService) -> None:
     service.aria2.tell_status = _tell_status  # type: ignore[assignment]
 
 
-async def _wait(condition, timeout: float = 8.0, message: str = "后台安装未推进") -> None:
+async def _wait(condition, timeout: float = 20.0, message: str = "后台安装未推进") -> None:
+    """轮询等待条件成立。
+
+    CI 机器负载高时后台安装/落盘（``asyncio.to_thread(store.save)``）会明显变慢，
+    8s 容易误报；这里放宽到 20s。断言失败仍然抛错，不会把真实挂起吞掉。
+    """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if condition():
             return
         await asyncio.sleep(0.02)
     raise AssertionError(message)
+
+
+async def _wait_post_process_idle(service: TianyiService, timeout: float = 20.0) -> None:
+    """等待后台安装任务彻底结束（含 ``_run_post_process_task`` finally 里的落盘）。
+
+    ``_schedule_post_process_task`` 以 task_id 去重：旧 job 还登记在
+    ``_post_process_jobs`` 里时，同一 task 不会被再次调度；而登记要等
+    ``_run_post_process_task`` 的 finally（``await asyncio.to_thread(store.save)``）
+    完成后才由 done callback 摘掉。因此测试里两次 ``maintenance_tick()`` 之间必须
+    等旧 job 排空，否则「退避到期后重新调度」会被静默跳过、重试永远不发生
+    （这是测试假设的调度前提；生产环境 main.py 周期调用 maintenance_tick，
+    下一轮会自然补上，因此不是产品缺陷）。
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not service._post_process_jobs:
+            return
+        pending = [job for job in service._post_process_jobs.values() if not job.done()]
+        if pending:
+            remaining = max(0.0, deadline - time.monotonic())
+            await asyncio.wait(pending, timeout=remaining)
+        else:
+            # job 已结束，只差 done callback 摘掉登记：让出一次事件循环。
+            await asyncio.sleep(0)
+    remaining_jobs = {key: job.done() for key, job in service._post_process_jobs.items()}
+    raise AssertionError(f"后台安装任务未在 {timeout}s 内结束: {remaining_jobs}")
 
 
 # ---------------------------------------------------------------------------
@@ -172,12 +203,19 @@ def test_post_process_exception_stays_pending_then_retries(service, tmp_path, mo
         second = await service.maintenance_tick()
         assert second["scheduled"] == 0
 
+        # 必须等上一轮 job 真正结束（含 finally 落盘）再触发下一轮：旧 job 还登记在
+        # _post_process_jobs 时 _schedule_post_process_task 会按 task_id 去重跳过，
+        # 下面的 maintenance_tick 就会静默不调度，重试永远不会发生（曾经 8s 超时的根因）。
+        await _wait_post_process_idle(service)
+
         # 环境恢复 + 退避到期：下一轮维护应重新调度并完成安装
         monkeypatch.setattr(service, "_finalize_group_install", original_finalize)
         service._post_process_failures.clear()
-        await service.maintenance_tick()
+        third = await service.maintenance_tick()
+        assert third["scheduled"] == 1, f"退避到期后应重新调度安装，实际: {third}"
         await _wait(lambda: task.post_processed)
         assert task.install_status == "installed", task.install_message
+        await _wait_post_process_idle(service)
 
     asyncio.run(_scenario())
     assert len(service.store.installed_games) == 1

@@ -3,6 +3,20 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.44.0
+
+### P0 refactor, phases 3B/3C/3D: login, catalog/cover, panel
+
+- New `login_flow.py` (`LoginFlowMixin`, 33 methods / 973 lines): login URL/state, Baidu web QR/OpenAPI, Tianyi QR login and capture start/stop.
+- New `catalog_flow.py` (`CatalogFlowMixin`, 13 methods / 398 lines): catalog load/update signature/update RPC.
+- New `cover_flow.py` (`CoverFlowMixin`, 19 methods / 738 lines): cover cache, Steam cover resolution, ProtonDB/HLTB.
+- New `panel_flow.py` (`PanelFlowMixin`, 7 methods / 245 lines): panel refresh windows/cache invalidation/task-center aggregation.
+- `tianyi_service.py` drops from 7,232 to 5,027 lines (−2,185); the base list gains four mixins while the `main.py` / `tianyi_http.py` RPC/HTTP contract stays unchanged.
+- `_format_hours_value` moved to `service_common.py`; `PANEL_POLL_MODE_IDLE` is re-exported from `panel_flow`; login/catalog test patch targets migrated.
+- Fixed the flaky scheduling race in `test_post_process_exception_stays_pending_then_retries` (wait for the previous job to drain before backoff retry); 5/5 stable runs.
+- New `tests/test_login_flow_mixin.py` (5) and `tests/test_catalog_cover_panel_mixin.py` (6) contract tests.
+- 2894 → 2913 tests (Linux CI).
+
 ## v0.43.0
 
 ### P0 refactor, phase 3A: extract login capture

@@ -2,6 +2,20 @@
 
 本项目从 v0.1.0 起使用独立版本号（fork 自 Freedeck，与上游 0.2–0.3 不连续）。
 
+## v0.44.0
+
+### P0 拆分阶段 3B/3C/3D：登录、目录/封面、面板域迁出
+
+- 新增 `login_flow.py`（`LoginFlowMixin`，33 方法 / 973 行）：登录 URL/态、百度网页扫码/OpenAPI、天翼扫码与采集启停。
+- 新增 `catalog_flow.py`（`CatalogFlowMixin`，13 方法 / 398 行）：目录加载/更新签名/更新 RPC。
+- 新增 `cover_flow.py`（`CoverFlowMixin`，19 方法 / 738 行）：封面缓存、Steam 封面解析、ProtonDB/HLTB。
+- 新增 `panel_flow.py`（`PanelFlowMixin`，7 方法 / 245 行）：面板刷新窗口/缓存失效/任务中心聚合。
+- `tianyi_service.py` 从 7,232 行降到 5,027 行（净减 2,185 行）；基类追加 4 个 mixin，`main.py` / `tianyi_http.py` 的 RPC/HTTP 契约不变。
+- `_format_hours_value` 下沉 `service_common.py`；`PANEL_POLL_MODE_IDLE` 由主文件从 `panel_flow` re-export；登录采集/目录测试 patch 目标同步迁移。
+- 修复 `test_post_process_exception_stays_pending_then_retries` 的调度等待竞态（等待旧 job 排空后再触发退避重试），连续 5 次稳定通过。
+- 新增 `tests/test_login_flow_mixin.py`（5 个）与 `tests/test_catalog_cover_panel_mixin.py`（6 个）契约测试。
+- 2894 → 2913 tests（Linux CI）。
+
 ## v0.43.0
 
 ### P0 拆分阶段 3A：登录采集域迁出

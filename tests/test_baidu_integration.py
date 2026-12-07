@@ -9,6 +9,7 @@ import baidu_openapi_client
 import tianyi_service as svc
 import install_flow
 import install_post_flow
+import login_flow
 from game_catalog import GameCatalogEntry
 from tianyi_client import ResolvedFile, ResolvedShare
 from tianyi_service import TianyiService
@@ -57,7 +58,7 @@ def test_baidu_token_refresh(tmp_path, monkeypatch):
         assert kwargs["refresh_token"] == "refresh"
         return {"access_token": "new", "refresh_token": "refresh2", "expires_at": 9999999999}
 
-    monkeypatch.setattr(svc, "refresh_baidu_oauth_token", _fake_refresh)
+    monkeypatch.setattr(login_flow, "refresh_baidu_oauth_token", _fake_refresh)
     token = asyncio.run(service._ensure_baidu_openapi_access_token(force_refresh=True))
     assert token == "new"
     assert service.store.baidu_openapi.refresh_token == "refresh2"
@@ -157,8 +158,8 @@ def test_exchange_baidu_code_stores_tokens(tmp_path, monkeypatch):
     async def _fake_user(**kwargs):
         return {"netdisk_name": "tester"}
 
-    monkeypatch.setattr(svc, "exchange_baidu_oauth_code", _fake_exchange)
-    monkeypatch.setattr(svc, "fetch_baidu_openapi_user_info", _fake_user)
+    monkeypatch.setattr(login_flow, "exchange_baidu_oauth_code", _fake_exchange)
+    monkeypatch.setattr(login_flow, "fetch_baidu_openapi_user_info", _fake_user)
     result = asyncio.run(service.exchange_baidu_openapi_code("code"))
     assert result["logged_in"] is True
     assert service.store.baidu_openapi.access_token == "access"
@@ -254,13 +255,13 @@ def test_baidu_qr_login_flow(tmp_path, monkeypatch):
         assert v == "v-token"
         return {"cookie": "BDUSS=demo; STOKEN=s", "user_account": "tester"}
 
-    monkeypatch.setattr(svc, "request_qr", _fake_qr)
-    monkeypatch.setattr(svc, "fetch_qr_image", _fake_image)
+    monkeypatch.setattr(login_flow, "request_qr", _fake_qr)
+    monkeypatch.setattr(login_flow, "fetch_qr_image", _fake_image)
     started = asyncio.run(service.start_baidu_qr_login())
     assert started["stage"] == "waiting"
     assert started["qr_data_url"].startswith("data:image/png;base64,")
-    monkeypatch.setattr(svc, "poll_qr", _fake_poll)
-    monkeypatch.setattr(svc, "complete_login", _fake_complete)
+    monkeypatch.setattr(login_flow, "poll_qr", _fake_poll)
+    monkeypatch.setattr(login_flow, "complete_login", _fake_complete)
     result = asyncio.run(service.poll_baidu_qr_login())
     assert result["stage"] == "success"
     assert service.store.baidu_login.cookie.startswith("BDUSS=demo")

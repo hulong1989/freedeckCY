@@ -249,3 +249,17 @@ class LocalWebNotReadyError(RuntimeError):
         super().__init__(message)
         self.reason = str(reason or "local_web_not_ready")
         self.diagnostics = diagnostics or {}
+
+
+def _format_hours_value(hours_value: Any) -> str:
+    """把小时数格式化为可读文本。"""
+    try:
+        value = float(hours_value)
+    except Exception:
+        value = 0.0
+    if value <= 0:
+        return "-"
+    rounded = round(value, 1)
+    if abs(rounded - round(rounded)) < 0.05:
+        return f"{int(round(rounded))} 小时"
+    return f"{rounded:.1f} 小时"
