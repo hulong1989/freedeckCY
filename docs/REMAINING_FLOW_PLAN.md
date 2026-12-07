@@ -1,6 +1,6 @@
 # freedeckCY 剩余业务域拆分方案（REMAINING_FLOW_PLAN）
 
-> 状态：**阶段 3 已完成（v0.44.0）**：3A Login Capture、3B Login、3C Catalog/Cover、3D Panel 均已落地，主文件 5,027 行；阶段 4（tasks/installed/playtime 等）待做。以下保留原始规划作为执行规格。
+> 状态：**阶段 3 + 4A/4B/4C 已完成（v0.45.0）**：任务/已安装/时长/库偏好已落地，主文件 3,123 行；剩余 4D localimport、4E profiles、4F savevault。以下保留原始规划作为执行规格。
 > 范围：本文件只规划 **登录 / 面板 / 封面目录 / 游玩时长 / 任务队列 / 已安装 / 共享配置 / Save Vault / 本地导入 / 库偏好**
 > 这 10 个域、12 个新模块（见 §3/§4）。安装、云存档、诊断/存储、社区等域由并行拆分任务负责，本文只在依赖处引用。
 > 目标：纯代码搬迁（mixin 化），**不改公共 RPC / HTTP 契约**，最终让 `py_modules/tianyi_service.py` < 1500 行。

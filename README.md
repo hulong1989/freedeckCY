@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **关于本项目**：freedeckCY 是 [Freedeck](https://github.com/panyiwei-home/Freedeck) 的衍生分支（fork），
-> 版本号从 **0.1.0** 起步、当前 **0.44.0**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
+> 版本号从 **0.1.0** 起步、当前 **0.45.0**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
 > 与上游的差异（已对齐 / 我们更强 / 不采纳）见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §13。
 >
 > 交流 QQ 群：**1136434612**（使用交流 / 问题反馈，加群请备注 freedeckCY）
@@ -30,9 +30,9 @@ Steam Deck 的 **Decky Loader 插件**：用天翼云盘 / 百度网盘资源清
 
 | | 说明 |
 |---|---|
-| 当前版本 | **0.44.0**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
+| 当前版本 | **0.45.0**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
 | 代码基线 | 从上游 Freedeck 2026-02 的早期版本（0.2）fork；上游已停止维护 |
-| 测试 | **2913 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
+| 测试 | **2931 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
 | CI | Python 测试 / UI 构建 / 前端 hooks 作用域检查 / x86_64 与 aarch64 运行时冒烟 |
 | 数据目录 | `~/.local/share/freedeckCY/`（`state.json` 权限 0600，目录 0700） |
 | 资源目录 | `defaults/tianyi_catalog/freedeckcy_catalog.csv`（7084 条） |
@@ -143,7 +143,9 @@ Steam Deck 的 **Decky Loader 插件**：用天翼云盘 / 百度网盘资源清
 - **P0 拆分阶段 2B（v0.42.0）**：云存档域 55 方法 / 2,726 行拆成 `cloud_save_flow.py` / `cloud_save_restore_flow.py` / `cloud_path_flow.py` 三个 mixin；主文件 11,103 → 8,347 行。
 - **P0 拆分阶段 3A（v0.43.0）**：登录采集域 29 方法 / 1,096 行拆成 `login_capture_flow.py` 的 `LoginCaptureFlowMixin`；`LocalWebNotReadyError` 下沉 `service_common.py`；主文件 8,347 → 7,232 行。
 - **P0 拆分阶段 3B/3C/3D（v0.44.0）**：登录、目录/封面、面板 72 方法 / 2,099 行拆成 `login_flow.py` / `catalog_flow.py` / `cover_flow.py` / `panel_flow.py`；主文件 7,232 → 5,027 行；修复后台安装调度测试竞态。
-- 阶段 1 已完成 1B（Mods）+ 1D（Community）+ 1C（Diagnostics/Storage）；阶段 2A（Install）+ 2B（Cloud Save）+ 阶段 3（Login/Login Capture/Catalog/Cover/Panel）已完成，剩余阶段 4（tasks/installed/playtime 等）。
+- **P0 拆分阶段 4A/4B/4C（v0.45.0）**：任务/已安装/时长/库偏好 55 方法 / 1,892 行拆成 `tasks_flow.py` / `installed_flow.py` / `playtime_flow.py` / `library_flow.py`；主文件 5,027 → 3,123 行。
+- **Web 联调（v0.45.0）**：目录签名校验通过（7,084 行）；Web 更新清单仍为 v0.36.0 时自动回退 GitHub 检查，避免旧清单压住新版本。
+- 阶段 1/2/3 已完成；阶段 4A/4B/4C 已完成，剩余 localimport/profiles/savevault 等阶段 4D/4E/4F。
 - **本地 HTTP 服务**：仅监听 `127.0.0.1:59271`，校验 Host/Origin，请求体有上限。
 - **Cookie/Token 脱敏**：日志、诊断包、错误信息对 BDUSS/STOKEN/cookie 做脱敏。
 - **依赖内置 CA**：`py_modules/cacert.pem` 优先于系统 CA，规避 Decky Python CA 不完整导致的证书错误。
@@ -165,8 +167,8 @@ Releases 提供带运行时二进制的安装包：
 
 | 包 | 适用设备 |
 |---|---|
-| `freedeckCY-v0.44.0.zip` | Steam Deck / x86_64 Linux |
-| `freedeckCY-v0.44.0-arm64.zip` | DroidDeck / Android ARM64 |
+| `freedeckCY-v0.45.0.zip` | Steam Deck / x86_64 Linux |
+| `freedeckCY-v0.45.0-arm64.zip` | DroidDeck / Android ARM64 |
 
 下载后使用 **Decky → 开发者 → 从文件安装插件**，选择对应 zip，重启 Decky Loader。
 校验值见 Release 中的 `.sha256` 文件。
@@ -176,7 +178,7 @@ Releases 提供带运行时二进制的安装包：
 ```bash
 git clone <this-repo> freedeckCY && cd freedeckCY
 make runtime              # 下载 aria2c / 7zz / node 到 defaults/runtime/
-make package              # 产出 dist-artifacts/freedeckCY-v0.44.0.zip
+make package              # 产出 dist-artifacts/freedeckCY-v0.45.0.zip
 ```
 
 ### 方式 C：DroidDeck / ARM64
@@ -218,7 +220,7 @@ pnpm check:ui       # hooks 依赖作用域检查
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q          # 或 make test，当前 2913 个用例
+.venv/bin/pytest -q          # 或 make test，当前 2931 个用例
 make check-ui                # 前端 hooks 作用域检查
 make doctor                  # 环境诊断（只读）
 make package-droiddeck       # ARM64 包
@@ -313,7 +315,7 @@ submissions/                仓库游戏提交 JSON / schema
 backend/*.js                Node 辅助脚本（分享解析兜底、云存档上传）
 scripts/                    运行时获取/打包/诊断/目录校验/提交合并
 docs/                       架构/开发/路线图/DroidDeck
-tests/                      pytest 用例（2913 个）
+tests/                      pytest 用例（2931 个）
 CHANGELOG.md                版本变更
 Makefile                    runtime / package / package-droiddeck / test / check-ui / doctor / ...
 ```

@@ -3,6 +3,20 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.45.0
+
+### P0 refactor, phases 4A/4B/4C: tasks, installed, playtime/library
+
+- New `tasks_flow.py` (`TasksFlowMixin`, 24 methods / 725 lines): task persistence/recovery/quarantine/refresh and pause/retry/diagnose/cleanup RPC.
+- New `installed_flow.py` (`InstalledFlowMixin`, 14 methods / 699 lines): installed record/list/launch/verify/health/repair/reinstall/scan/open folder.
+- New `playtime_flow.py` (`PlaytimeFlowMixin`, 10 methods / 539 lines): play sessions/action callback/library stats/aggregation.
+- New `library_flow.py` (`LibraryFlowMixin`, 7 methods / 112 lines): favorite/hidden/recent/my-games.
+- `tianyi_service.py` drops from 5,027 to 3,123 lines (−1,904); the base list gains four mixins while the `main.py` / `tianyi_http.py` RPC/HTTP contract stays unchanged.
+- `_format_playtime_seconds` moved to `service_common.py`; test patch targets for tasks/installed/playtime/library migrated.
+- **Web integration**: confirmed the plugin default catalog URL points to `http://171.215.30.40:8088/catalog.csv` and its signature verifies (7,084 rows). The live `/api/update/latest` still serves v0.36.0, so update checking now prefers a newer self-hosted manifest and otherwise falls back to GitHub, preventing a stale web manifest from hiding newer releases.
+- New `tests/test_phase4_flow_mixins.py` (4 contract tests) and update-fallback tests.
+- 2913 → 2931 tests (Linux CI).
+
 ## v0.44.0
 
 ### P0 refactor, phases 3B/3C/3D: login, catalog/cover, panel

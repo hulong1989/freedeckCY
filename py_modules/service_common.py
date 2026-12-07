@@ -263,3 +263,15 @@ def _format_hours_value(hours_value: Any) -> str:
     if abs(rounded - round(rounded)) < 0.05:
         return f"{int(round(rounded))} 小时"
     return f"{rounded:.1f} 小时"
+
+
+def _format_playtime_seconds(total_seconds: int) -> str:
+    """将累计游玩秒数格式化为可读文本。"""
+    seconds = max(0, int(total_seconds or 0))
+    hours = seconds // 3600
+    minutes = (seconds % 3600) // 60
+    if hours > 0:
+        return f"{hours} 小时 {minutes} 分钟"
+    if minutes > 0:
+        return f"{minutes} 分钟"
+    return "0 分钟"

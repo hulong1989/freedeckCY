@@ -29,6 +29,7 @@ import download_queue
 import main
 import profile_share_client
 import tianyi_service as svc_module
+import playtime_flow
 from tianyi_service import TianyiInstalledGame, TianyiService
 
 SERVER_BASE = "https://catalog.example.com"
@@ -74,6 +75,11 @@ def service(tmp_path, monkeypatch):
     # 不让扫描顺带读真实 Steam 目录，保持测试离线、确定。
     monkeypatch.setattr(
         svc_module,
+        "list_tianyi_shortcuts_sync",
+        lambda: {"ok": False, "rows": [], "by_token": {}, "by_appid": {}},
+    )
+    monkeypatch.setattr(
+        playtime_flow,
         "list_tianyi_shortcuts_sync",
         lambda: {"ok": False, "rows": [], "by_token": {}, "by_appid": {}},
     )

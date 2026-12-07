@@ -137,18 +137,8 @@ class UpdateFlowMixin:
             "assets": assets,
         }
 
-    async def check_update(self, force: bool = False) -> Dict[str, Any]:
-        """检查自有服务器/GitHub 最新版本（默认 2 分钟缓存）。"""
-        now = time.time()
-        if not force and self._update_cache and now - self._update_cache_at < 120:
-            return dict(self._update_cache)
-
-        current = self._plugin_version() or "0.0.0"
-        server_result = await self._check_server_update(current)
-        if server_result and server_result.get("ok"):
-            self._update_cache = server_result
-            self._update_cache_at = now
-            return dict(server_result)
+    async def _check_github_update(self, current: str) -> Dict[str, Any]:
+        """从 GitHub Releases 读取最新插件版本。"""
         api_url = "https://api.github.com/repos/hulong1989/freedeckCY/releases/latest"
         headers = {
             "Accept": "application/vnd.github+json",
@@ -186,7 +176,6 @@ class UpdateFlowMixin:
         if payload is None:
             return {"ok": False, "current": current, "message": f"检查更新失败: {last_error}"}
         self._update_tls_insecure = bool(tls_insecure)
-
         latest = str(payload.get("tag_name") or "").strip().lstrip("vV")
         assets = []
         for item in list(payload.get("assets") or []):
@@ -202,7 +191,7 @@ class UpdateFlowMixin:
                 "size": max(0, _safe_int(item.get("size"), 0)),
                 "digest": str(item.get("digest") or "").strip(),
             })
-        result = {
+        return {
             "ok": True,
             "current": current,
             "latest": latest,
@@ -213,9 +202,30 @@ class UpdateFlowMixin:
             "assets": assets,
             "tls_insecure": bool(tls_insecure),
         }
-        self._update_cache = result
+
+    async def check_update(self, force: bool = False) -> Dict[str, Any]:
+        """检查自有服务器/GitHub 最新版本（优先服务器新版本，服务器未更新时回退 GitHub）。"""
+        now = time.time()
+        if not force and self._update_cache and now - self._update_cache_at < 120:
+            return dict(self._update_cache)
+
+        current = self._plugin_version() or "0.0.0"
+        server_result = await self._check_server_update(current)
+        if server_result and server_result.get("ok") and server_result.get("has_update"):
+            self._update_cache = server_result
+            self._update_cache_at = now
+            return dict(server_result)
+
+        github_result = await self._check_github_update(current)
+        if github_result.get("ok") and github_result.get("has_update"):
+            self._update_cache = github_result
+            self._update_cache_at = now
+            return dict(github_result)
+
+        fallback = server_result if server_result and server_result.get("ok") else github_result
+        self._update_cache = fallback
         self._update_cache_at = now
-        return dict(result)
+        return dict(fallback)
 
     @staticmethod
     def _select_update_asset(update: Dict[str, Any]):

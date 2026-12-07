@@ -17,7 +17,9 @@ import pytest
 import config
 import library_prefs
 import catalog_flow
+import library_flow
 import tianyi_service as svc_module
+import installed_flow
 from game_catalog import GameCatalog
 from tianyi_service import TianyiService
 from tianyi_store import TianyiInstalledGame
@@ -68,6 +70,7 @@ def _build_service(tmp_path, monkeypatch, rows=None) -> TianyiService:
     # 平台白名单固定，避免不同测试机架构差异影响货架可见性。
     monkeypatch.setattr(svc_module, "available_platforms", lambda: ("switch",))
     monkeypatch.setattr(catalog_flow, "available_platforms", lambda: ("switch",))
+    monkeypatch.setattr(library_flow, "available_platforms", lambda: ("switch",))
     service = TianyiService.__new__(TianyiService)
     service.store = SimpleNamespace(
         installed_games=[],
@@ -342,7 +345,7 @@ def test_launch_records_last_played_without_blocking(tmp_path, monkeypatch):
         )
     ]
     launched = []
-    monkeypatch.setattr(svc_module, "_launch_external", lambda target: launched.append(target))
+    monkeypatch.setattr(installed_flow, "_launch_external", lambda target: launched.append(target))
 
     result = asyncio.run(service.launch_installed_game("g1"))
     assert result["launched"] is True
@@ -367,7 +370,7 @@ def test_launch_failure_does_not_record_recent(tmp_path, monkeypatch):
     def _fail(target):
         raise RuntimeError("no opener")
 
-    monkeypatch.setattr(svc_module, "_launch_external", _fail)
+    monkeypatch.setattr(installed_flow, "_launch_external", _fail)
     with pytest.raises(RuntimeError):
         asyncio.run(service.launch_installed_game("g1"))
     assert library_prefs.get_library_prefs(service._library_prefs_path())["recent"] == []

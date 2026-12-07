@@ -2,6 +2,20 @@
 
 本项目从 v0.1.0 起使用独立版本号（fork 自 Freedeck，与上游 0.2–0.3 不连续）。
 
+## v0.45.0
+
+### P0 拆分阶段 4A/4B/4C：任务、已安装、时长/库偏好域迁出
+
+- 新增 `tasks_flow.py`（`TasksFlowMixin`，24 方法 / 725 行）：任务持久化/恢复/隔离/刷新与暂停/重试/诊断/清理 RPC。
+- 新增 `installed_flow.py`（`InstalledFlowMixin`，14 方法 / 699 行）：已安装记录/列表/启动/校验/体检/修复/重装/扫描/打开目录。
+- 新增 `playtime_flow.py`（`PlaytimeFlowMixin`，10 方法 / 539 行）：游玩会话/动作回调/库页时长/统计聚合。
+- 新增 `library_flow.py`（`LibraryFlowMixin`，7 方法 / 112 行）：收藏/隐藏/最近游玩/我的游戏。
+- `tianyi_service.py` 从 5,027 行降到 3,123 行（净减 1,904 行）；基类追加 4 个 mixin，`main.py` / `tianyi_http.py` 的 RPC/HTTP 契约不变。
+- `_format_playtime_seconds` 下沉 `service_common.py`；任务/已安装/时长/库偏好的测试 patch 目标同步迁移。
+- **Web 联调**：确认插件默认目录地址已指向 `http://171.215.30.40:8088/catalog.csv`，目录签名校验通过（7,084 行）；实测 Web 的 `/api/update/latest` 仍停留在 v0.36.0，插件更新检查改为「自有服务器有更新时优先，否则回退 GitHub」，避免旧 Web 清单压住 GitHub 新版本。
+- 新增 `tests/test_phase4_flow_mixins.py`（4 个契约测试）与 `test_update_flow.py` 回退测试。
+- 2913 → 2931 tests（Linux CI）。
+
 ## v0.44.0
 
 ### P0 拆分阶段 3B/3C/3D：登录、目录/封面、面板域迁出

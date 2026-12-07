@@ -9,6 +9,7 @@ import pytest
 
 import tianyi_client as client
 import tianyi_service as svc_module
+import tasks_flow
 from tianyi_service import TianyiService
 from tianyi_store import TianyiLoginState, TianyiSettings, TianyiStateStore, TianyiTaskRecord
 
@@ -162,8 +163,8 @@ def _patch_direct_url(monkeypatch):
     async def fake_url(cookie, token, share_id, file_id):
         return "https://example.com/direct.bin"
 
-    monkeypatch.setattr(svc_module, "fetch_access_token", fake_token)
-    monkeypatch.setattr(svc_module, "fetch_download_url", fake_url)
+    monkeypatch.setattr(tasks_flow, "fetch_access_token", fake_token)
+    monkeypatch.setattr(tasks_flow, "fetch_download_url", fake_url)
 
 
 def test_readd_restarts_when_resume_unsupported(tmp_path, monkeypatch):
@@ -176,7 +177,7 @@ def test_readd_restarts_when_resume_unsupported(tmp_path, monkeypatch):
     async def probe(url, headers=None):
         return False, "http 200 without range headers"
 
-    monkeypatch.setattr(svc_module, "probe_resume_support", probe)
+    monkeypatch.setattr(tasks_flow, "probe_resume_support", probe)
     monkeypatch.setattr(service, "_quarantine_download_file", lambda item, reason="bad": str(partial) + ".moved")
 
     assert asyncio.run(service._readd_task_download(task, consume_attempt=False)) is True
@@ -194,7 +195,7 @@ def test_readd_keeps_gid_when_resume_supported(tmp_path, monkeypatch):
     async def probe(url, headers=None):
         return True, "http 206"
 
-    monkeypatch.setattr(svc_module, "probe_resume_support", probe)
+    monkeypatch.setattr(tasks_flow, "probe_resume_support", probe)
 
     assert asyncio.run(service._readd_task_download(task, consume_attempt=False)) is True
     assert service.aria2.replaced == [("old-gid", "https://example.com/direct.bin")]
@@ -211,7 +212,7 @@ def test_readd_skips_probe_without_partial_data(tmp_path, monkeypatch):
         called.append(url)
         return False, "should not be called"
 
-    monkeypatch.setattr(svc_module, "probe_resume_support", probe)
+    monkeypatch.setattr(tasks_flow, "probe_resume_support", probe)
 
     assert asyncio.run(service._readd_task_download(task, consume_attempt=False)) is True
     assert called == []

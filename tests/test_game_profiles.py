@@ -29,6 +29,7 @@ import game_profiles
 import main
 import steam_shortcuts as sc
 import tianyi_service as svc_module
+import installed_flow
 import install_flow
 import install_post_flow
 import vdf

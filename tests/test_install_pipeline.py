@@ -18,6 +18,8 @@ import pytest
 
 import config
 import tianyi_service as svc_module
+import installed_flow
+import tasks_flow
 import install_flow
 import install_post_flow
 from tianyi_service import TianyiService, _is_within_dir
@@ -394,7 +396,9 @@ def test_readds_download_when_aria2_session_lost(service, tmp_path, monkeypatch)
     service.store.login.user_account = "tester"
 
     monkeypatch.setattr(svc_module, "fetch_access_token", _fetch_token)
+    monkeypatch.setattr(tasks_flow, "fetch_access_token", _fetch_token)
     monkeypatch.setattr(svc_module, "fetch_download_url", _fetch_url)
+    monkeypatch.setattr(tasks_flow, "fetch_download_url", _fetch_url)
 
     asyncio.run(service.refresh_tasks())
 
@@ -603,7 +607,9 @@ def test_archive_validation_failure_schedules_redownload(service, tmp_path, monk
         return "gid-repaired"
 
     monkeypatch.setattr(svc_module, "fetch_access_token", _fetch_token)
+    monkeypatch.setattr(tasks_flow, "fetch_access_token", _fetch_token)
     monkeypatch.setattr(svc_module, "fetch_download_url", _fetch_url)
+    monkeypatch.setattr(tasks_flow, "fetch_download_url", _fetch_url)
     service.aria2.add_uri = _add_uri  # type: ignore[assignment]
     service.store.login.cookie = "UID=1; TEST=1"
 
@@ -656,7 +662,9 @@ def test_retry_task_readds_when_file_missing(service, tmp_path, monkeypatch):
         return "gid-retry"
 
     monkeypatch.setattr(svc_module, "fetch_access_token", _fetch_token)
+    monkeypatch.setattr(tasks_flow, "fetch_access_token", _fetch_token)
     monkeypatch.setattr(svc_module, "fetch_download_url", _fetch_url)
+    monkeypatch.setattr(tasks_flow, "fetch_download_url", _fetch_url)
     service.aria2.add_uri = _add_uri  # type: ignore[assignment]
     service.store.login.cookie = "UID=1; TEST=1"
 
@@ -775,7 +783,7 @@ def test_launch_installed_game_uses_steam_url(service, tmp_path, monkeypatch):
         )
     )
     captured = {}
-    monkeypatch.setattr(svc_module, "_launch_external", lambda target: captured.update(target=target))
+    monkeypatch.setattr(installed_flow, "_launch_external", lambda target: captured.update(target=target))
 
     result = asyncio.run(service.launch_installed_game("launch-1"))
     assert result["steam_app_id"] == 123456
@@ -794,7 +802,7 @@ def test_launch_installed_game_requires_app_id(service, tmp_path, monkeypatch):
             steam_app_id=0,
         )
     )
-    monkeypatch.setattr(svc_module, "resolve_tianyi_shortcut_sync", lambda game_id: {})
+    monkeypatch.setattr(installed_flow, "resolve_tianyi_shortcut_sync", lambda game_id: {})
 
     with pytest.raises(ValueError):
         asyncio.run(service.launch_installed_game("no-appid"))
@@ -812,7 +820,7 @@ def test_open_installed_folder_launches_path(service, tmp_path, monkeypatch):
         )
     )
     captured = {}
-    monkeypatch.setattr(svc_module, "_launch_external", lambda target: captured.update(target=target))
+    monkeypatch.setattr(installed_flow, "_launch_external", lambda target: captured.update(target=target))
 
     result = asyncio.run(service.open_installed_folder("folder-1"))
     assert result["opened"] is True
@@ -906,14 +914,14 @@ def test_scan_installed_games_adds_missing_steam_shortcut(tmp_path, monkeypatch)
         ]
     )
     service._invalidate_panel_cache = lambda **kwargs: None
-    monkeypatch.setattr("tianyi_service.list_all_shortcuts_sync", lambda: {"rows": []})
+    monkeypatch.setattr("installed_flow.list_all_shortcuts_sync", lambda: {"rows": []})
     calls = []
 
     async def _fake_shortcut(**kwargs):
         calls.append(kwargs)
         return {"ok": True, "appid_unsigned": 12345}
 
-    monkeypatch.setattr("tianyi_service.add_or_update_tianyi_shortcut", _fake_shortcut)
+    monkeypatch.setattr("installed_flow.add_or_update_tianyi_shortcut", _fake_shortcut)
 
     result = asyncio.run(service.scan_installed_games())
     assert result["added_count"] == 1

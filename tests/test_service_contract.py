@@ -31,6 +31,10 @@ from install_flow import InstallFlowMixin
 from catalog_flow import CatalogFlowMixin
 from cover_flow import CoverFlowMixin
 from login_capture_flow import LoginCaptureFlowMixin
+from tasks_flow import TasksFlowMixin
+from installed_flow import InstalledFlowMixin
+from playtime_flow import PlaytimeFlowMixin
+from library_flow import LibraryFlowMixin
 from panel_flow import PanelFlowMixin
 from install_post_flow import InstallPostFlowMixin
 from mod_install_flow import ModInstallFlowMixin
@@ -51,6 +55,10 @@ FLOW_MODULES: dict[str, str | None] = {
     "install_flow.py": "InstallFlowMixin",
     "login_capture_flow.py": "LoginCaptureFlowMixin",
     "panel_flow.py": "PanelFlowMixin",
+    "library_flow.py": "LibraryFlowMixin",
+    "playtime_flow.py": "PlaytimeFlowMixin",
+    "installed_flow.py": "InstalledFlowMixin",
+    "tasks_flow.py": "TasksFlowMixin",
     "cover_flow.py": "CoverFlowMixin",
     "catalog_flow.py": "CatalogFlowMixin",
     "install_post_flow.py": "InstallPostFlowMixin",
@@ -64,7 +72,7 @@ FLOW_MODULES: dict[str, str | None] = {
 COMMUNITY_MODULE_FILE = "community_flow.py"
 COMMUNITY_MIXIN = "CommunityFlowMixin"
 
-CORE_MIXINS = (UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, InstallFlowMixin, InstallPostFlowMixin, CloudSaveFlowMixin, CloudSaveRestoreFlowMixin, CloudPathFlowMixin, LoginCaptureFlowMixin, CatalogFlowMixin, CoverFlowMixin, PanelFlowMixin)
+CORE_MIXINS = (UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, InstallFlowMixin, InstallPostFlowMixin, CloudSaveFlowMixin, CloudSaveRestoreFlowMixin, CloudPathFlowMixin, LoginCaptureFlowMixin, CatalogFlowMixin, CoverFlowMixin, PanelFlowMixin, TasksFlowMixin)
 
 # 各业务域的关键方法快照（只取入口级方法，不覆盖全部实现）。
 SERVICE_METHOD_GROUPS: dict[str, tuple[str, ...]] = {
