@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import io
 import json
 import os
@@ -44,7 +45,113 @@ from steam_shortcuts import _find_steam_root, detect_proton_tool, is_droiddeck, 
 from storage_cleanup import clean_storage_cleanup as _clean_storage_cleanup
 from storage_cleanup import scan_storage_cleanup as _scan_storage_cleanup
 from storage_options import detect_storage_options
-from tianyi_client import build_tls_context, resolve_cloud_impl
+from tianyi_client import CLOUD_IMPL_ENV_VAR, build_tls_context, resolve_cloud_impl
+
+# 纯 Python 云实现模块（P1.4 起为默认路径）；Node 版本仅作回退。
+_CLOUD_PYTHON_MODULES: Tuple[str, ...] = (
+    "cloud_crypto",
+    "tianyi_cloud_upload",
+    "tianyi_share_resolver",
+)
+
+
+def _probe_cloud_python_module(name: str) -> Tuple[bool, str]:
+    """尝试导入单个纯 Python 云实现模块，返回 (ok, 错误摘要)；不抛出。"""
+    try:
+        importlib.import_module(name)
+        return True, ""
+    except Exception as exc:
+        text = re.sub(r"\s+", " ", f"{type(exc).__name__}: {exc}").strip()
+        return False, text[:80]
+
+
+def _find_cloud_node_binary(root: str, arch: str) -> str:
+    """只读解析云实现可用的 node：FREEDECKCY_NODE_BIN > 内置运行时 > 系统 PATH。
+
+    优先级与 tianyi_client._resolve_node_binary 一致；自检保持只读（不 chmod、不写盘），
+    因此内置 node 缺执行权限时这里按“不可用”处理，由 fix 提示重装/修复权限。
+    找不到时返回空字符串。
+    """
+    candidates: List[str] = []
+    env_path = str(os.getenv("FREEDECKCY_NODE_BIN") or "").strip()
+    if env_path:
+        candidates.append(env_path)
+    if root:
+        candidates.extend(
+            [
+                os.path.join(root, "defaults", "runtime", "node", arch, "bin", "node"),
+                os.path.join(root, "defaults", "node", arch, "bin", "node"),
+                os.path.join(root, "defaults", "node", "bin", "node"),
+            ]
+        )
+    for candidate in candidates:
+        try:
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+        except Exception:
+            continue
+    try:
+        return str(shutil.which("node") or "")
+    except Exception:
+        return ""
+
+
+def _cloud_impl_check(
+    impl: str, python_failures: Sequence[str], node_binary: str
+) -> Tuple[str, str, str]:
+    """生成云实现自检项：(status, detail, fix)。
+
+    - auto：Python 优先，Python 模块不可用时回退 Node；缺 Node 只 warn，不影响默认路径。
+    - python：从不使用 Node，缺 Node 只 warn（不 fail）。
+    - node：需要 Node，缺 Node 为 fail 并给出安装/切换建议。
+    """
+    failures = list(python_failures or [])
+    total = len(_CLOUD_PYTHON_MODULES)
+    available = total - len(failures)
+    modules_text = f"纯 Python 模块 {available}/{total} 可导入"
+    # node 实现下 Python 模块不参与，只报数量，避免无关的导入错误占满 detail。
+    if failures and impl != "node":
+        modules_text += "（" + "；".join(failures) + "）"
+    node_text = _redact_text(node_binary) if node_binary else "不可用"
+    prefix = f"{CLOUD_IMPL_ENV_VAR}={impl}"
+
+    if impl == "node":
+        if node_binary:
+            return "ok", f"{prefix}；使用 Node 实现（需要 Node）；{node_text}；{modules_text}（不参与）", ""
+        return (
+            "fail",
+            f"{prefix}；需要 Node 运行时，但未找到可用 node（FREEDECKCY_NODE_BIN/内置运行时/PATH）；"
+            f"{modules_text}（不参与）",
+            "安装 node>=18 或设置 FREEDECKCY_NODE_BIN，或把 FREEDECKCY_CLOUD_IMPL 改为 auto/python",
+        )
+
+    if impl == "python":
+        if failures:
+            return (
+                "fail",
+                f"{prefix}；{modules_text}；该模式不使用 Node，云上传/分享解析不可用",
+                "重新安装插件包以恢复 py_modules/cloud_*.py，或把 FREEDECKCY_CLOUD_IMPL 改为 auto/node",
+            )
+        if node_binary:
+            return "ok", f"{prefix}；{modules_text}；不使用 Node（可用：{node_text}）", ""
+        return "warn", f"{prefix}；{modules_text}；Node 不可用（该模式不使用，不影响）", ""
+
+    # auto（未知值也按 auto 处理）：纯 Python 为默认路径，Node 只在 Python 不可用时回退。
+    if not failures:
+        if node_binary:
+            return "ok", f"{prefix}；{modules_text}（默认路径）；Node 可用（可选）：{node_text}", ""
+        return "warn", f"{prefix}；{modules_text}（默认路径）；Node 不可用（可选，不影响）", ""
+    if node_binary:
+        return (
+            "warn",
+            f"{prefix}；{modules_text}；回退 Node 实现：{node_text}",
+            "重新安装插件包以恢复纯 Python 云实现（当前已回退 Node）",
+        )
+    return (
+        "fail",
+        f"{prefix}；{modules_text}；无可用 Node，云上传/分享解析不可用",
+        "重新安装插件包，或安装 node/设置 FREEDECKCY_NODE_BIN",
+    )
 
 
 class DiagnosticsFlowMixin:
@@ -298,6 +405,21 @@ class DiagnosticsFlowMixin:
                 "重新安装插件包，或执行 make runtime 后重打包",
             )
 
+        # 云实现（FREEDECKCY_CLOUD_IMPL：纯 Python 优先，Node 回退）
+        try:
+            cloud_impl = str(resolve_cloud_impl() or "auto")
+        except Exception:
+            cloud_impl = "auto"
+        cloud_python_failures: List[str] = []
+        for module_name in _CLOUD_PYTHON_MODULES:
+            module_ok, module_error = _probe_cloud_python_module(module_name)
+            if not module_ok:
+                cloud_python_failures.append(f"{module_name}: {module_error}")
+        cloud_status, cloud_detail, cloud_fix = _cloud_impl_check(
+            cloud_impl, cloud_python_failures, _find_cloud_node_binary(root, arch)
+        )
+        add("cloud_impl", "云实现", cloud_status, cloud_detail, cloud_fix)
+
         # 目录
         try:
             total = len(self.catalog.entries)
@@ -466,7 +588,7 @@ class DiagnosticsFlowMixin:
                 "README.txt",
                 "freedeckCY 诊断包\n\n"
                 "diagnostics.json：版本/路径/运行时/任务/已安装统计（cookie 与 token 已脱敏，HOME 替换为 ~）\n"
-                "self-check.json：自检结果（插件/目录/运行时/Steam/存储/网络/百度扫码/任务/日志）\n"
+                "self-check.json：自检结果（插件/目录/运行时/云实现/Steam/存储/网络/百度扫码/任务/日志）\n"
                 f"log-tail.txt：{diagnostics.get('paths', {}).get('log_file', '')} 末尾 300 行（同样脱敏）\n\n"
                 "提交 issue 时请附上本 zip；如需进一步排查，可在 Deck 桌面终端运行 make doctor。\n",
             )

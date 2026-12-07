@@ -2,7 +2,7 @@
 
 # freedeckCY Architecture
 
-This document is aimed at secondary developers and maintainers. It describes the implementation structure of **this repository (the `main` branch)** of freedeckCY, and its content is synchronized with the freedeckCY **v0.51.0** (2026-12) code. Code references use repository-relative paths; `file:line` points to the current workspace and may drift after refactoring, while function names serve as stable anchors.
+This document is aimed at secondary developers and maintainers. It describes the implementation structure of **this repository (the `main` branch)** of freedeckCY, and its content is synchronized with the freedeckCY **v0.52.0** (2026-12) code. Code references use repository-relative paths; `file:line` points to the current workspace and may drift after refactoring, while function names serve as stable anchors.
 
 ---
 
@@ -196,7 +196,7 @@ repo/
 │   ├── merge_v06_catalog.py    # 从上游 v0.6 目录合并生成 freedeckcy_catalog.csv + cover_index.csv（可复现）
 │   ├── normalize_catalog_categories.py  # 原地清洗分类（去平台名/去重/模拟器兜底，--check 只检查）
 │   └── validate_catalog.py     # 目录数据体检（--strict 用于 CI：重复/非法链接/分类混平台名/封面覆盖率…）
-├── tests/                      # pytest 单测（3235 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
+├── tests/                      # pytest 单测（3335 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
 ├── docs/                       # 项目文档（ARCHITECTURE / DEVELOPMENT / ROADMAP / DROIDDECK / UPSTREAM_SERVER）
 ├── .github/workflows/ci.yml    # CI：pytest + 目录数据体检（validate_catalog --strict）+ pnpm build
 ├── gl/                         # 作者手工囤的数据：按日期 dump 的 CSV、模拟器分享链接 emu.csv
@@ -717,7 +717,7 @@ Cards show the cover, install size, and playtime (showing `-` when missing); cli
 - Supports regex translation of dynamic counts (`N 款游戏`, `N installed`, `剩余`, `已显示`, etc.); when a term is not in the dictionary, a longest-phrase-first phrase fallback is used.
 - **Toasts are outside the DOM translation scope**: `toaster.toast` is wrapped and applies `translateString` to title/body, so update-check/download/diagnostics popups are translated.
 - The translation observer is not started at module load: Decky components run in a shared JS context, and QAM/BigPicture belong to different documents/realms. `useI18nRoot(ref)` starts from the real root node's `ownerDocument` after Content/Settings/Library/Detail mount; the TreeWalker/MutationObserver/timer all use `defaultView`, and `nodeType` is used instead of the cross-realm-unreliable `instanceof`.
-- The dictionary actually has 434 entries (235 directly authored Chinese + 199 decoded from `\uXXXX` escapes); the language choice only affects the plugin UI; Steam's own UI and backend dynamic error messages may still be in Chinese.
+- The dictionary has ~1,345 unique keys (`i18n.en.ts` + `i18n.missing.ts`); the language choice only affects the plugin UI; Steam's own UI and backend dynamic error messages may still be in Chinese.
 
 ### 5.16.2 Install reliability: verify / repair / health / diagnostics / source fallback / preflight (v0.28.14)
 

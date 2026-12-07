@@ -19,13 +19,13 @@
 | # | Item | Priority | Estimate | One-line benefit |
 |---|---|---|---|---|
 | 1 | Split `tianyi_service.py` | P0 (engineering health) | ✅ Done (v0.46.0) | Main file 17,130 → **1,004 lines**; <1,500 target reached |
-| 2 | Add `ruff` / `mypy` to CI | P0 (engineering health) | Medium | High-confidence ruff + mypy whitelist landed; broader rules/type coverage remains |
-| 3 | Cloud-save plan/apply and HTTP handler tests | P1 (data safety) | Medium | Cover the paths most likely to lose saves |
-| 4 | Remove the node dependency (pure Python implementation) | ✅ Done (v0.48.0) | Medium | Pure-Python upload/share is the default; the default Release is node-free (~10.9 MB), Node fallback only |
-| 5 | Release automation workflow | P1 (release quality) | Small | Reproducibly build installable zips |
-| 6 | Resource catalog update mechanism | P2 (content operations) | Medium | Fix broken links without shipping a release |
+| 2 | Add `ruff` / `mypy` to CI | P0 (minimal baseline ✅ v0.37.1; broader coverage pending) | Medium | High-confidence ruff + mypy whitelist landed; broader rules/type coverage remains |
+| 3 | Cloud-save plan/apply and HTTP handler tests | ✅ P1 done (v0.46.0) | Medium | 52 plan/apply cases + 10 HTTP handler contract tests |
+| 4 | Remove the node dependency (pure Python implementation) | ✅ Done (v0.48.0) | Medium | Pure-Python upload/share is the default; the default Release is node-free (~10.9 MB), Node fallback only (`FREEDECKCY_CLOUD_IMPL`) |
+| 5 | Release automation workflow | ✅ Done (v0.37.1; node-free default since v0.48.0) | Small | Tag-driven GitHub Release with x86_64/aarch64 zips + sha256 |
+| 6 | ~~Resource catalog update mechanism~~ ✅ (manual import v0.50.0 / rollback v0.52.0) | ~~P2~~ | Medium | Validation/backup/atomic replace + rollback; server catalog updates are Ed25519-signed |
 | 7 | ~~Diagnostics page~~ ✅ (v0.22.0) | ~~P2~~ | ~~Medium~~ | Users can self-diagnose "why won't it install" — delivered via the QAM "Diagnostics" page |
-| 8 | i18n | P2 (maintainability) | Medium | Switchable Chinese/English and centralized copy |
+| 8 | ~~i18n (frontend)~~ ✅ Partially done (v0.28.14) | ~~P2~~ | Medium | Chinese/English switching (first-run chooser + localStorage + centralized dictionaries); Python error messages not codified yet |
 | — | Port the release's resource pool / upstream proprietary implementation | **Explicitly out of scope** | — | Baidu/emulators are already implemented independently; resource-pool compliance and maintenance risks outweigh the benefits |
 
 > There are also 9 candidate capabilities from the author's v0.6 (Range probing, `7z t`, SQLite task store, emulators, etc.); see **§9** for a ranking by "cost-effectiveness + effort"; approaches explicitly not adopted are in **§10.2**.
@@ -34,7 +34,7 @@
 
 ## 1. Split `tianyi_service.py` (P0 ✅ done, currently **1,004 lines**)
 
-**Current state**: `py_modules/tianyi_service.py` is about 13,866 lines (v0.38.0 moved the 91-method / 2,732-line Mods domain into `mods_flow.py` / `mod_install_flow.py` / `mod_profile_flow.py`, and v0.39.0 moved the 20-method / 442-line Community domain into `community_flow.py`, extending `service_common.py`), and a single `TianyiService` still orchestrates installation, cloud saves, login capture, playtime, and panel caching; long functions such as `_post_process_completed_task` / `_collect_cloud_save_candidates` are still growing.
+**Current state**: the split was completed in v0.46.0 — `py_modules/tianyi_service.py` dropped from 17,130 lines to **1,004 lines**; Mods/Community/Diagnostics/Install/Cloud/Login Capture/Login/Catalog/Cover/Panel/Tasks/Installed/Playtime/Library/Local Import/Profiles/Save Vault and other domains have been moved out, leaving the main class with orchestration and state only; the only follow-up is compressing internal orchestration inside long functions such as `maintenance_tick` if needed.
 
 **Why**: a mega-class makes changes risky and review difficult, and tests can only instantiate the whole object; the second round's "grouped install / restart recovery" was layered onto this same file, and the longer the split is delayed, the higher the cost becomes.
 
@@ -51,9 +51,9 @@
 
 ---
 
-## 2. Add `ruff` / `mypy` to CI (P0)
+## 2. Add `ruff` / `mypy` to CI (P0; minimal baseline delivered)
 
-**Current state**: CI only runs pytest + the front-end build; the Python side has no static checks and no type checks (`ARCHITECTURE.md` P2-21 already records this).
+**Current state**: since v0.37.1 CI already runs ruff (`E9/F63/F7/F82`) + a mypy whitelist (`py_modules/task_center.py` / `py_modules/service_common.py`) plus a local `make lint`; however the rule set and type coverage are still narrow, and broadening them remains to be done (`ARCHITECTURE.md` P2-21).
 
 **Why**: the code contains many `Any` / dynamic dictionaries, and `decky` is an injected module; static checks can catch undefined names, typos, and type drift without changing behavior (for example, undefined variables, missing imports, and unused variables are exactly the kinds of issues ruff catches directly).
 
@@ -70,79 +70,73 @@
 
 ---
 
-## 3. Cloud-save plan / apply and HTTP handler tests (P1)
+## 3. Cloud-save plan / apply and HTTP handler tests (✅ P1 done (v0.46.0))
 
-**Current state**: unit tests already cover cloud-save version time parsing, part of the models, and the install pipeline, but the cloud-save restore `plan` / `apply` (which actually overwrite files) and the local HTTP handlers are **essentially untested**; this is the path in the whole project that comes closest to "losing data".
+**Delivered implementation (v0.46.0)**:
 
-**Why**: `plan` relies on the manifest's `source_path` to infer Proton relative paths and counts conflicts, and `apply` backs up before overwriting; a regression in path inference, boundary validation, or failure rollback would destroy user saves, and manual verification is not reliable.
+- `tests/test_cloud_save_plan_apply.py`: 52 plan/apply cases — `plan_cloud_save_restore` covers normal path inference, rejection of manifest path escape (`../`), conflict counting and `selected_entry_ids` filtering; `apply_cloud_save_restore` covers the pre-overwrite backup naming `*.freedeckcy-bak-<timestamp>`, the count of files already restored on failure, and playtime merged by taking the larger value;
+- `tests/test_http_handlers.py`: 10 HTTP handler contract tests — normal and error responses of `handle_cloud_save_*` / `handle_install_*` (including 4xx/5xx with redacted fields);
+- Everything runs offline (constructed manifests/temp directories/fake 7z and downloaders, an aiohttp test client; no network, no writes to the real Steam directory).
 
-**Cost**: it is necessary to construct manifests, temporary directories, fake 7z/downloaders, and an aiohttp test client; file IO may need to be further abstracted into injectable dependencies, and the test code volume is substantial (an estimated 30–50 new cases).
+**Still open / boundaries**: real-account + real-save compatibility of plan/apply is still manually verified through the UI; Steam Cloud and the game's own sync logic are out of scope.
 
-**Acceptance criteria**:
-
-- `plan_cloud_save_restore` covers: normal path inference, rejection of manifest path escape (`../`), conflict counting, `selected_entry_ids` filtering;
-- `apply_cloud_save_restore` covers: backup naming `*.freedeckcy-bak-<timestamp>` before overwrite, count of files already restored on failure, playtime merged by taking the larger value;
-- `tianyi_http.py`'s `handle_cloud_save_*` / `handle_install_*` cover normal and error responses (including 4xx/5xx and redacted fields);
-- Everything runs offline (no network, no writes to the real Steam directory), and `make test` is fully green.
-
-**Files involved**: `tests/`, `py_modules/tianyi_service.py`, `py_modules/tianyi_http.py`.
+**Files involved**: `tests/test_cloud_save_plan_apply.py`, `tests/test_http_handlers.py`, `py_modules/cloud_save_restore_flow.py`, `py_modules/tianyi_http.py`.
 
 ---
 
 ## 4. Remove the node dependency (P1 ✅ done (node-free default Release))
 
-**Current state**: the share-parsing fallback (`backend/tianyi_share_resolver.js`) and cloud-save upload (`backend/tianyi_cloud_upload.js`) run as Node subprocesses; `make runtime` bundles Node v20 into the zip (~94 MB for a single x86_64 file, with a separate download needed for aarch64).
+**Delivered implementation (v0.47.0 / v0.48.0)**:
 
-**Why**: the Node runtime is the largest source of package size and cross-architecture complexity; SteamOS does not ship Node by default, so users who do not run `make runtime` will fail during cloud saves; Node ESM/ABI compatibility issues are also a known pitfall.
+- Share parsing and cloud-save upload / version listing / download default to pure Python: `py_modules/cloud_crypto.py` (stdlib-only AES-128-ECB, RSA PKCS#1 v1.5, MD5 / `md5Signature`, HMAC-SHA1, cross-checked against NIST/RFC vectors), `tianyi_cloud_upload.py` (signing headers, AES parameters, RSA encryption, 10 MB chunks and `sliceMd5`), `tianyi_share_resolver.py` (share-link parsing with a JS-compatible envelope); `backend/*.js` is kept as a fallback (the share-resolution Node fallback is read-only; cloud upload can still use the Node implementation);
+- `tianyi_client.resolve_cloud_impl()` reads `FREEDECKCY_CLOUD_IMPL=auto|python|node` (aliases `py` / `js` / `javascript`; blank or invalid values fall back to `auto`): `auto` prefers pure Python — upload writes only fall back to Node when the Python modules are unavailable, while share resolution (read-only) also falls back to Node when Python resolution fails; `python` never touches Node; `node` uses the legacy implementation;
+- Node lookup order: `FREEDECKCY_NODE_BIN` → bundled `defaults/runtime/node/<arch>/bin/node` → system PATH; in the default/`python` modes a missing node in diagnostics is only a warn, while `FREEDECKCY_CLOUD_IMPL=node` still treats it as required;
+- The default Release is now node-free: the package job in `.github/workflows/release.yml` pins `RUNTIME_ONLY=aria2,7z`, requires aria2c/7zz in the zip and **explicitly rejects** a node directory; the default package drops from ~55.8 MB to **10.9 MB**; local `make runtime` / `make package` still include node by default (for development and rollback);
+- No-node package gate: CI gains a `package-no-node` job (packages with `RUNTIME_ONLY=aria2,7z`) and uses `scripts/verify_no_node_package.py` to verify the zip contains no `defaults/runtime/node` but does contain the pure-Python cloud modules, then offline-smokes `tianyi_cloud_upload.run_action` and the share-resolution error envelope in a subprocess whose **PATH has no node**;
+- Real-account verification tool: `python3 scripts/cloud_smoke.py check|list|upload|download` (`make cloud-smoke`; `--impl auto|python|node`, `--cookie-file` / `FREEDECKCY_COOKIE`, see [CLOUD_SMOKE.md](CLOUD_SMOKE.md));
+- Tests: `tests/test_cloud_crypto.py`, `tests/test_cloud_upload_py.py`, `tests/test_share_resolver_py.py`, `tests/test_cloud_impl_switch.py`, `tests/test_packaging_runtime.py` (all offline).
 
-**Cost**: the Python side needs AES-128-ECB encryption, RSA public-key encryption, MD5/HMAC signing, and 10 MB chunked upload; the Python bundled with Decky does not guarantee `cryptography` / `pycryptodome`, so either a self-contained pure-Python implementation (performance/complexity) or a vendored library is required; the Node fallback should be kept behind a switch for comparison and rollback.
+**Still open / boundaries**: real-account upload smoke testing is manual (scripts/steps in CLOUD_SMOKE.md); the full local `scripts/check_release.py` precheck (without `--skip-runtime`) still requires node by its old contract, while the release CI passes `--skip-runtime`; `FREEDECKCY_CLOUD_IMPL=node` only works in builds/environments that have node.
 
-**Acceptance criteria**:
-
-- In an environment **without node**, cloud-save upload / version listing / download and the share-parsing fallback all work (implemented in Python, with the Node implementation retained as a fallback such as `FREEDECKCY_CLOUD_IMPL=node`);
-- Upload results match the existing Node implementation (same test account: filenames, chunks, and `sliceMd5` verification pass);
-- `make runtime` can optionally skip downloading node (`--only aria2,7z`), and the zip size drops noticeably;
-- The new implementation has offline unit tests (crypto/signing with fixed vectors).
-
-**Files involved**: `py_modules/tianyi_client.py`, `backend/*.js`, `scripts/fetch_runtime.sh`, `docs/DEVELOPMENT.md`.
-
----
-
-## 5. Release automation workflow (P1)
-
-**Current state**: releases are produced manually with `make runtime && make package`, yielding `dist-artifacts/freedeckCY-v<version>.zip`; the repository has no tag/release CI (this completion only added CI for tests and the front-end build).
-
-**Why**: the runtime binaries are large and come from external networks, so manual packaging easily misses `defaults/runtime/` or forgets to rebuild `dist/index.js`; automation can produce reproducible installers with checksums.
-
-**Cost**: the GitHub Actions runner must be able to download aria2/7z/node (external network and size, requiring a caching strategy); version numbers/release notes need conventions; artifact verification (sha256) and the signing strategy must be decided.
-
-**Acceptance criteria**:
-
-- Pushing a `v*` tag (or manual `workflow_dispatch`) triggers: pytest → `pnpm build` → `make runtime` → `make package` → upload zip + `sha256sum` to the GitHub Release;
-- The artifact structure is verified with `unzip -l` (`main.py`, `plugin.json`, `dist/`, `py_modules/`, `backend/`, `defaults/` all present; `docs/`, `tests/` not in the package);
-- The produced package can be installed and started on a Steam Deck via Decky Loader (manual acceptance once);
-- The version number is linked to `package.json`, and release notes are templated.
-
-**Files involved**: `.github/workflows/`, `Makefile`, `scripts/package.sh`, `docs/DEVELOPMENT.md`.
+**Files involved**: `py_modules/tianyi_client.py`, `py_modules/cloud_crypto.py`, `py_modules/tianyi_cloud_upload.py`, `py_modules/tianyi_share_resolver.py`, `backend/*.js`, `scripts/fetch_runtime.sh`, `scripts/package.sh`, `scripts/cloud_smoke.py`, `scripts/verify_no_node_package.py`, `.github/workflows/release.yml`, `.github/workflows/ci.yml`, `docs/CLOUD_SMOKE.md`, `docs/DEVELOPMENT.en.md`.
 
 ---
 
-## 6. Resource catalog update mechanism (P2 ✅ manual import shipped, v0.50.0)
+## 5. Release automation workflow (✅ delivered in v0.37.1)
 
-**Current state**: the resource catalog `defaults/tianyi_catalog/*.csv` is distributed with the plugin, so updating links requires editing the repository, repackaging, and publishing a release; broken links can only be fixed manually after users report errors.
+**Current state**: releases are tag-driven (v0.37.1): pushing a `v*` tag triggers `.github/workflows/release.yml`, which runs pytest + release precheck + ruff/mypy, `pnpm build`, downloads and verifies runtimes (aria2/7z) for x86_64/aarch64, packages and validates the zip structure, then creates a GitHub Release with both zips and `.sha256` files; since v0.48.0 the package job pins `RUNTIME_ONLY=aria2,7z` (node-free by default) and explicitly rejects a node directory in the zip. Locally, `python3 scripts/check_release.py` (`--skip-runtime` / `--zip`) performs the pre-release checks.
 
-**Why**: share links expire or change extraction codes, and the catalog is the plugin's core data; a verifiable and rollback-capable update mechanism can significantly reduce maintenance costs.
+**Delivered files**: `.github/workflows/release.yml`, `Makefile`, `scripts/package.sh`, `scripts/zip_dir.py`, `scripts/check_release.py`, `tests/test_check_release.py`.
 
-**Cost**: a trusted distribution channel and integrity verification (signature/hash) must be defined, otherwise the plugin gains an attack surface for "remotely delivering arbitrary links"; caching, concurrent updates, and rollback also need handling; automatic fetching would further amplify copyright and compliance risks.
+**Still open / boundaries**: runtime binaries still come from external downloads (aria2/7z, requiring CI network access); release notes are auto-generated by GitHub with no custom template; artifacts are not signed (sha256 only); the full local `check_release.py` precheck (without `--skip-runtime`) still requires node by its old contract.
 
-**Acceptance criteria (pragmatic version)**:
+**Files involved**: `.github/workflows/`, `Makefile`, `scripts/package.sh`, `scripts/check_release.py`, `docs/DEVELOPMENT.en.md`.
 
-- Support "manually import a local CSV": validate the header / `down_url` domain / duplicate `game_id` → after passing, atomically replace the current catalog and keep a backup of the old version;
-- Optional "fetch from a fixed URL": must include `sha256` verification, roll back to the old catalog automatically on failure, off by default and requiring the user to explicitly enable it;
-- The update process has logs and UI result feedback; no background persistent network requests are introduced;
-- The docs clearly state the compliance risks, and the default behavior does not change from "distributed with the package".
+---
 
-**Files involved**: `py_modules/game_catalog.py`, `py_modules/tianyi_service.py`, `py_modules/tianyi_http.py`, `defaults/tianyi_catalog/`.
+## 6. Resource catalog update mechanism (P2 ✅ manual import v0.50.0 / rollback v0.52.0)
+
+**Current state (after v0.52.0)**: the catalog is still distributed with the plugin (`defaults/tianyi_catalog/*.csv`), but updating it no longer requires editing the repository and shipping a release:
+
+- **Server catalog updates** (v0.26.19 / signature v0.26.24): the Settings "catalog server CSV URL" or `FREEDECKCY_CATALOG_CSV_URL` points at a CSV (the built-in address is used when empty) and is checked at startup; ETag / Last-Modified + SHA256 decide whether it changed, `catalog.csv.sig` (built-in Ed25519 public key) is verified and the old catalog is kept on failure; `catalog.csv.bak-<timestamp>` is kept before replacing;
+- **Manual local CSV import** (v0.50.0): QAM Settings → Paths → Game Catalog, enter a local CSV path → "Validate and import local catalog"; validates the header (`game_id/title/down_url/openpath`), per-row title and share-link domain, unique `game_id`, at least 10 valid entries and a file of at most 64 MB → backs up the old catalog → atomically replaces the state-directory `catalog.csv` via a temp file + `os.replace` → reloads immediately; on failure the old catalog is untouched; RPC `import_tianyi_catalog_csv(path, dry_run=False)`, HTTP `POST /api/tianyi/catalog/import`;
+- **Rollback** (v0.52.0): reads the most recent `catalog.csv.bak-<timestamp>`, re-validates it and restores atomically; the current catalog is copied to `catalog.csv.before-rollback-<timestamp>` first; server updates and manual imports share the same backup naming, so both can be rolled back; RPC `rollback_tianyi_catalog`, HTTP `POST /api/tianyi/catalog/rollback`;
+- **Hardening**: importing the current catalog file itself is rejected (including symlinks/hardlinks pointing at the same file, and dry-runs too); only the 5 most recent `catalog.csv.bak-*` and `catalog.csv.before-rollback-*` files are kept; backups and atomic replacement never follow symlinks; if the reload after replacing fails, the old catalog is restored automatically, so failed imports/rollbacks never corrupt the current catalog;
+- The update process has logs and QAM result feedback; no persistent background network requests are introduced (the server catalog is checked only at startup / on manual trigger).
+
+**Why**: share links expire or change extraction codes, and the catalog is the plugin's core data; manual import + rollback significantly reduces maintenance cost without expanding automatic distribution.
+
+**Cost / boundaries**: import validates structure and link domains only, not that the resources are downloadable; rollback restores only the most recent backup (at most 5 backups are kept per kind); imported catalogs live in the plugin state directory (not in the repository `defaults/`) and survive plugin upgrades; server updates still only trust the built-in/configured server address and the Ed25519 signature, and do not accept arbitrary third-party URLs, avoiding a "remotely deliver arbitrary links" attack surface.
+
+**Acceptance criteria (pragmatic version, completion status)**:
+
+- ✅ Manual local CSV import: validate header/domain/duplicate `game_id` → back up → atomic replace → keep the old-version backup;
+- ✅ Rollback: the most recent `catalog.csv.bak-*` is validated and restored, with a `before-rollback` copy kept first; a missing/corrupt backup errors out and leaves the current catalog untouched;
+- ✅ The update process has logs and UI result feedback; no persistent background network requests; the default behavior is still "distributed with the package";
+- ⚠️ The originally planned "user-configurable fixed URL + sha256" automatic pull was not implemented: the server catalog uses Ed25519 signature verification + backup and does not accept arbitrary URLs;
+- ✅ Tests: `tests/test_catalog_import.py` (dry-run, atomic replace + reload, backup, validation failures, missing file, rollback, missing/corrupt backup) and `tests/test_catalog_import_hardening.py` (backup retention, symlinks, source equals current file, reload-failure restore).
+
+**Files involved**: `py_modules/catalog_flow.py`, `py_modules/tianyi_service.py`, `py_modules/tianyi_http.py`, `main.py`, `src/index.tsx`, `defaults/tianyi_catalog/`, `tests/test_catalog_import.py`.
 
 ---
 
@@ -166,26 +160,26 @@
 
 ---
 
-## 8. i18n (P2)
+## 8. i18n (P2 ✅ frontend bilingual UI delivered (v0.28.14); backend error codes not done)
 
-**Current state**: the UI and error messages are all hardcoded in Chinese in `src/index.tsx`, `defaults/tianyi_library_ui/`, Python return values, and logs (`ARCHITECTURE.md` P2-22).
+**Current state**: QAM / Settings / native game library / detail page support Chinese / English switching; the first time the QAM plugin opens with no language record it shows a language chooser, persisted in `localStorage["freedeckcy.language"]` (`zh`/`en`); the language entries live on the QAM home page and the Settings page, and switching applies/restores immediately. Implementation: `src/i18n.ts` (`getLanguage` / `hasLanguage` / `setLanguage` / `useLanguage` / `translateString` / `useI18nRoot` / `startI18nObserver`) + dictionaries `src/i18n.en.ts` / `src/i18n.missing.ts` (exact match → dynamic count/status regex → phrase fallback); translation scope is marked by the `data-fdc-i18n` root node, a MutationObserver tracks dynamic nodes, and user data/paths are preserved via `data-fdc-i18n-skip`; toaster toast titles/bodies also go through `translateString`.
 
-**Why**: English users cannot use the plugin; centralized copy is also easier to maintain and keep terminology consistent.
+**Still open**: Chinese messages returned by Python are not uniformly "error code + parameters" yet, so only the front-end regex/phrase fallbacks cover them (dynamic errors may still be Chinese); the legacy `defaults/tianyi_library_ui/` Vue pages are out of scope; frontend language switching / dynamic translation is still manually verified per DEVELOPMENT §6.14.1 (offline dictionary and wiring contract tests live in `tests/test_i18n_coverage.py`).
 
-**Cost**: the React front-end can adopt something like `i18next`, while the build-free Vue pages need a lightweight dictionary; Chinese messages returned from Python to the front end should become "error code + parameters" and be translated by the front end, otherwise both sides maintain their own copy; the effort is large and must be kept in sync continuously.
+**Why / cost**: unlock English users and centralize copy; the remaining work is codifying Python errors and keeping both sides in sync, which does not block the current frontend bilingual support.
 
-**Acceptance criteria**:
+**Acceptance criteria (completion status)**:
 
-- At least two sets of copy, `zh-CN` / `en-US`; the language can be configured/auto-follow the system and is persisted to settings;
-- All user-visible front-end copy comes from the dictionary (`src/index.tsx` and `defaults/tianyi_library_ui/` contain no hardcoded Chinese);
-- Python key errors provide stable `reason` error codes that the front end can translate; unknown errors fall back to the original text;
-- Docs and tests are updated in sync (at least covering language switching and missing-key fallback).
+- ✅ At least two copy sets, `zh-CN` / `en-US`; the language is switchable and persisted (localStorage), with a first-run chooser;
+- ✅ (Frontend) user-visible copy in QAM/Settings/native library/details comes from the dictionary or fallback translation; the legacy Vue library is excluded;
+- ⚠️ Python key errors do not provide stable `reason` error codes yet, so the frontend can only fall back;
+- ⚠️ No CEF/browser-level automated tests: language switching / dynamic translation is still manually verified per DEVELOPMENT §6.14.1 (offline dictionary/wiring contracts are in `tests/test_i18n_coverage.py`).
 
-**Files involved**: `src/index.tsx`, `defaults/tianyi_library_ui/`, `py_modules/tianyi_http.py`, `py_modules/tianyi_service.py`, `docs/`.
+**Files involved**: `src/i18n.ts`, `src/i18n.en.ts`, `src/i18n.missing.ts`, `src/index.tsx`, `defaults/tianyi_library_ui/`, `py_modules/tianyi_service.py`, `docs/DEVELOPMENT.en.md`.
 
 ---
 
-## 9. v0.6 alignment candidates (9.2 / 9.4 delivered; 9.6 completed in v0.3.0; the 10-platform emulators of 9.8 completed across v0.6.0–v0.11.0; the Baidu OpenAPI of 9.9 completed in v0.14.0; the rest not done)
+## 9. v0.6 alignment candidates (9.2 / 9.4 delivered; 9.3 automatic Steam restart delivered in v0.49.0; 9.6 completed in v0.3.0; the 10-platform emulators of 9.8 completed across v0.6.0–v0.11.0; the Baidu OpenAPI of 9.9 completed in v0.14.0; the rest not done)
 
 The author's v0.6 release (local read-only reference `0.6/freedeck-plugin`, not distributed with this repository) is much more complete in the download pipeline, emulators, and resource pool. The three completion rounds adopted only a few capabilities related to downloading/Steam writing (see [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §13); **v0.1.1 delivered 9.2 (compatdata cleanup) and 9.4 (best-effort `7z t` verification); v0.2.0 started 9.6; v0.3.0 completed 9.6 (full catalog of 7,084 entries / 11 platforms + cover_index of 3,470 rows + platform/category dual-filter UI); v0.3.1 addressed data quality (category cleanup + validate_catalog --strict CI)**, and the rest are ranked from high to low by **cost-effectiveness + effort** for later pickup.
 
@@ -193,7 +187,7 @@ The author's v0.6 release (local read-only reference `0.6/freedeck-plugin`, not 
 |---|---|---|---|---|---|
 | 9.1 | ~~Range resume probing~~ ✅ | ~~P1~~ | ~~Small~~ | `_remote_supports_resume()` | **Delivered in v0.28.15**: probe before recovery/rechain; quarantine partial and restart when unsupported |
 | 9.2 | ~~compatdata cleanup on uninstall~~ ✅ | ~~P1~~ | ~~Small~~ | `uninstall_installed_game(delete_compatdata=)` | **Delivered in v0.1.1**: optionally reclaim the Proton prefix on uninstall |
-| 9.3 | Automatic Steam restart | P1 | Small | `main.py::restart_steam` | Takes effect right after shortcuts are written, no manual restart |
+| 9.3 | ~~Automatic Steam restart~~ ✅ | ~~P1~~ | ~~Small~~ | `main.py::restart_steam` | **Delivered in v0.49.0**: opt-in setting (default off) restarts Steam after a successful install writes a shortcut |
 | 9.4 | ~~Full-archive `7z t` verification~~ ✅ | ~~P1~~ | ~~Medium~~ | `archive_validator.test_archive` | **Delivered in v0.1.1 (best-effort)**: detect corrupt archives before extraction and re-download automatically |
 | 9.5 | SQLite task store | P2 | Large | `archive_task_db.py` | More reliable task persistence/querying and crash recovery |
 | 9.6 | ~~Platform catalog + cover index~~ ✅ | ~~P2~~ | ~~Large~~ | `gba_catalog.py` etc. + `generate_*_cover_urls.py` | **Completed in v0.3.0** (7,084 entries/11 platforms + cover_index + dual filters), **v0.3.1 data cleanup/health check**; the cover generation pipeline is still not done |
@@ -227,18 +221,17 @@ The author's v0.6 release (local read-only reference `0.6/freedeck-plugin`, not 
 
 **v0.6 reference**: `main.py::_restart_steam_best_effort()`, which restarts via the user session `systemctl --user restart steam-launcher.service` (with `sudo -u <user>` if necessary).
 
-**Why**: after writing `shortcuts.vdf`, Steam must be restarted for the change to be visible; manual restarts are a high barrier for handheld users.
+**Delivered implementation (v0.49.0)**:
 
-**Cost**: restarting Steam interrupts running games/downloads; it must be triggered explicitly by the user, check whether Steam is running, and **must not introduce root** (use the deck user session only; the `sudo` branch is not adopted).
+- New setting `auto_restart_steam` (default off; QAM Settings → Install Behavior toggle, described as "only triggers after a Steam shortcut is written; may interrupt a running game"), synced across HTTP / panel state / `state.json`;
+- After a successful install that writes a Steam shortcut (AppID > 0), `install_post_flow._schedule_auto_steam_restart()` waits 3 seconds and calls `_restart_steam_best_effort()` best-effort; only one restart task is kept at a time, and a background failure only logs without affecting the install result;
+- The manual path is kept (since v0.26.11): after install the panel sets `steam_restart.pending=true`, the QAM home page shows "Steam shortcut written" with "Refresh without restart / Restart now / Later" buttons; RPCs `restart_steam` / `clear_steam_restart_pending`;
+- Restart command: `systemctl --user restart steam-launcher.service` with explicit `XDG_RUNTIME_DIR` / `DBUS_SESSION_BUS_ADDRESS`; only when the plugin runs as root with a different target user does it try `runuser` / `sudo -u` (without changing how the plugin runs), and on failure it returns an error and suggests a manual restart;
+- Tests: `tests/test_auto_restart.py` (5 cases) covers default-off, trigger/skip when enabled, and best-effort failure not affecting the install.
 
-**Acceptance criteria**:
+**Boundaries / still open**: it does not detect whether a game is running (mitigated by default-off + the toggle description), and it is not the default behavior; the real-device systemd session behavior still needs verification on SteamOS.
 
-- The QAM settings page/install-complete prompt offers a "Restart Steam" button (explicit click, not automatic);
-- Use `systemctl --user restart steam-launcher.service` (setting `XDG_RUNTIME_DIR` / `DBUS_SESSION_BUS_ADDRESS`), with a "please restart manually" hint on failure;
-- Refuse to run while Steam has a game running (or ask for a second confirmation);
-- Unit tests cover command construction and failure branches (without actually restarting); the docs spell out the side effects.
-
-**Files involved**: `main.py`, `py_modules/tianyi_service.py`, `src/index.tsx`, `tests/`.
+**Files involved**: `main.py`, `py_modules/install_post_flow.py`, `py_modules/tianyi_service.py`, `py_modules/tianyi_store.py`, `py_modules/tianyi_http.py`, `src/index.tsx`, `tests/test_auto_restart.py`.
 
 ### 9.4 ~~Full-archive `7z t` verification~~ (✅ delivered in v0.1.1, best-effort)
 
@@ -381,7 +374,7 @@ The author's v0.6 release (local read-only reference `0.6/freedeck-plugin`, not 
 | Native library back/close fix ✅ | **Since v0.24.0, root-node onCancel in v0.27.12+**: modal uses `onClose→modal.Close()`, route uses `Navigation.NavigateBack()`; top bar back/Steam Library/refresh; "Steam Library" goes through `Router.NavigateToLibraryTab()`; the B button is bound to the detail/library root node. **Remaining**: fullscreen mode optimization | Done |
 | Native library fallback + QR timeout ✅ | **Since v0.23.0, UI version label removed in v0.26.51**: QAM "Game Library" prefers `showModal(<LibraryPage />)` and falls back to `Navigation.Navigate(LIBRARY_ROUTE)`; Baidu QR clicks show an immediate toast, with front-end/back-end timeouts and `Baidu QR` logs (sign length only). **Remaining**: front-end hot-reload hint | Done; the version is taken from the plugin list/package.json |
 | Diagnostics self-check + one-click diagnostics bundle ✅ | **Delivered in v0.22.0**: the QAM Settings "Diagnostics" page offers "Run self-check" (`run_tianyi_diagnostics`, summary + label/status/detail/fix per item) and "Export diagnostics bundle" (`export_tianyi_diagnostics_file`, writes a 0600 zip to the download directory); checks plugin/catalog/runtime/catalog data/Steam/storage/Tianyi network/Baidu QR/tasks/logs; the zip contains `diagnostics.json`/`self-check.json`/`log-tail.txt`/`README.txt`; Baidu QR only outputs the sign length. **Remaining**: online log viewing, diagnostics upload (e.g. automatic issue-attachment upload) | Done; network items depend on connectivity |
-| Scan installed + automatic Steam recovery ✅ | **Delivered in v0.21.0**: the scan entry moves to **QAM Settings → Install** (the native library installed page no longer has a button); `scan_installed_games()` dedupes by name/exe with `list_all_shortcuts_sync()`, finds the exe for PC games via `_find_scanned_executable()`, and automatically recreates shortcuts for emulators via `ensure_emulator(allow_download=False)` + wrapper; a second pass backfills existing PC entries with `steam_app_id=0`; returns `steam_added`/`steam_recovered_count`/`shortcut_error`. **Remaining**: automatic Steam restart, custom exe selection | Done; Steam must be restarted/switch users/reopen the library page for new shortcuts to appear |
+| Scan installed + automatic Steam recovery ✅ | **Delivered in v0.21.0**: the scan entry moves to **QAM Settings → Install** (the native library installed page no longer has a button); `scan_installed_games()` dedupes by name/exe with `list_all_shortcuts_sync()`, finds the exe for PC games via `_find_scanned_executable()`, and automatically recreates shortcuts for emulators via `ensure_emulator(allow_download=False)` + wrapper; a second pass backfills existing PC entries with `steam_app_id=0`; returns `steam_added`/`steam_recovered_count`/`shortcut_error`. **Remaining**: custom exe selection (automatic Steam restart is now optionally delivered by §9.3 v0.49.0) | Done; Steam must be restarted/switch users/reopen the library page for new shortcuts to appear |
 | Scan installed games ✅ | **Delivered in v0.18.0**: `scan_installed_games()` scans one level of `settings.install_dir` (up to 500 entries, skipping compatdata/steamapps/downloads, etc.), matches by normalized directory name and catalog title, backfills the Steam appid, uses `find_rom_file()` to find the ROM for emulators, and completes `TianyiInstalledGame`; web library "Scan installed" button + `POST /api/tianyi/installed/scan`. **Boundaries**: only one level is scanned, directory names must match, and only records are backfilled, no shortcuts are created | Done; support custom directory name aliases on demand |
 | Automatic cloud saves (Ludusavi + gamewatch + emulator saves) ✅ | **Delivered in v0.8.0**: the bundled Ludusavi manifest (53,549 games, MIT) is used for title/SteamID matching and resolved to the Proton prefix, merged with the existing Proton scan; gamewatch checks for game exits every 8 s and uploads only **the game_id that just exited** (30 s debounce); a fingerprint (relative path + size + mtime, ≤5,000 files) is persisted for dedupe, with `reason=unchanged` when nothing changed; the `cloud_save_auto_upload` setting is on by default and can be disabled in QAM. **v0.15.0 emulator save upload**: `emulator_saves.py` covers 10 platforms (GBA/FC/MD/NDS match per-game saves by ROM; PSP/PS1/PS2/3DS/PS3/Switch shared memory cards/title directories dedupe by path signature), `source_strategy=emulator_saves`; the `cloud_save_include_emulators` setting is on by default. **v0.16.0 restore/split**: `restore_roots`/`build_restore_targets` allowlisted restore (original parent directory on the same machine/first root on another machine, conflict confirmation, `*.freedeckcy-bak-*` backups); PSP/PS3 (PARAM.SFO) and 3DS (NCSD title id) are split per game; PS1 multi-disc prefers `.m3u`/generates it automatically. **Remaining**: PS1/PS2 single memory cards and the Switch directory still cannot be split per game; cross-device 3DS paths may degrade to the root directory; the shared-card conflict policy (whole-card overwrite) is still coarse; trimming large 3DS/Switch directories, cross-device sync/version retention | Upload + restore/split done; continue with "Remaining" later |
 | First tier: catalog browsing / pagination / sorting / installed management / diagnostics export / update check ✅ | **Delivered in v0.5.0, changed to native 30 items per page + load more/filter chips in v0.27.20**: the library page browses all resources as soon as it opens, with platform/category/sort filters, an installed tab, diagnostics export, and update check | Done |
@@ -391,10 +384,11 @@ The author's v0.6 release (local read-only reference `0.6/freedeck-plugin`, not 
 | Upgrade download integrity to hash | Currently only `file_size` is compared | Verify when the catalog provides sha256; keep the status quo when it does not |
 | Archive enhancements beyond `7z t` | After §9.4 lands, evaluate detection of non-standard volume naming | Unify archive pre-check error codes, make them readable |
 | `make doctor` self-check | Use one command to check the runtime/Steam paths/state permissions | Share the same detection functions as the diagnostics page; not run in CI (depends on the real environment) |
+| Cloud upload smoke CLI ✅ | **Delivered in v0.48.0**: `python3 scripts/cloud_smoke.py` provides the check / list / upload / download actions (`make cloud-smoke`), with `--cookie-file`/`FREEDECKCY_COOKIE`, `--impl auto/python/node` and `--json`; it only uploads the specified test file to the user's own Tianyi account, the output is redacted and never prints cookie/token, and it is manual-only (never in CI) | Needs a real Tianyi account; see [CLOUD_SMOKE.md](CLOUD_SMOKE.md) |
 
 ---
 
-| Bilingual UI/first-launch language selection ✅ | **Delivered in v0.28.14**: the first time the QAM plugin is opened it shows a Chinese/English choice; persisted in localStorage; QAM/settings/native library/details are translated through the `data-fdc-i18n` root node and a MutationObserver, supporting dynamic counts/status; switchable from the QAM home page | Done; backend dynamic error messages may still be in Chinese |
+| Bilingual UI/first-launch language selection ✅ | **Delivered in v0.28.14**: the first time the QAM plugin is opened it shows a Chinese/English choice; persisted in localStorage; QAM/settings/native library/details are translated through the `data-fdc-i18n` root node and a MutationObserver, supporting dynamic counts/status; switchable from the QAM home page | Done; remaining: backend dynamic error messages may still be in Chinese, and there are no automated i18n tests |
 | My: favorites/recent/hidden ✅ | **Delivered in v0.28.19**: local `library_prefs.py` (0700/0600 atomic writes); favorite/hide in details; a "My" tab with three shelves; hidden games excluded from the catalog; recent ordered by launch/install time | Done |
 | Batch install ✅ | **Delivered in v0.28.19**: catalog multi-select up to 20; `batch_install_games()` creates install tasks in order, continuing on failure and returning a summary | Done |
 | Mod Profile export/import ✅ | **Delivered in v0.36.0**: JSON export/inspect/match plan/confirmed apply; redacted, version mismatches not auto-applied | Done |
@@ -419,4 +413,4 @@ The author's v0.6 release (local read-only reference `0.6/freedeck-plugin`, not 
 - Architecture and issue list: [ARCHITECTURE.en.md](ARCHITECTURE.en.md)
 - Capability comparison with the author's v0.6: [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §13
 - Local development, debugging, troubleshooting: [DEVELOPMENT.en.md](DEVELOPMENT.en.md)
-- Current test baseline: `make test` → 3235 tests (Linux CI; 2026-12 v0.48.0)
+- Current test baseline: `make test` → 3335 tests (Linux CI; 2026-12 v0.48.0)

@@ -19,13 +19,13 @@
 | # | 事项 | 优先级 | 预估 | 一句话收益 |
 |---|---|---|---|---|
 | 1 | 拆分 `tianyi_service.py` | P0（工程健康） | ✅ 完成（v0.46.0） | 主文件 17,130 → **1,004 行**，<1,500 目标达成 |
-| 2 | CI 增加 `ruff` / `mypy` | P0（工程健康） | 中 | 高置信度 ruff + mypy 白名单已落地；扩大规则/类型覆盖待做 |
+| 2 | CI 增加 `ruff` / `mypy` | P0（最小基线 ✅ v0.37.1，扩大覆盖待做） | 中 | 高置信度 ruff + mypy 白名单已落地；扩大规则/类型覆盖待做 |
 | 3 | 云存档 plan/apply 与 HTTP handler 测试 | ✅ P1 已完成（v0.46.0） | 中 | 52 个 plan/apply 用例 + 10 个 HTTP handler 契约测试 |
-| 4 | 去掉 node 依赖（纯 Python 实现） | ✅ 完成（v0.48.0） | 中 | 纯 Python 云上传/分享已落地，默认 Release 已切无 node（约 10.9MB），Node 仅回退 |
-| 5 | release 自动化工作流 | P1（发布质量） | 小 | 可复现地打出可安装 zip |
-| 6 | ~~资源清单更新机制~~ ✅（v0.50.0） | ~~P2~~ | 中 | 手动导入 + 回滚 + 校验/备份/原子替换；链接失效时无需重发版 |
+| 4 | 去掉 node 依赖（纯 Python 实现） | ✅ 完成（v0.48.0） | 中 | 纯 Python 云上传/分享已落地，默认 Release 已切无 node（约 10.9MB），Node 仅回退（`FREEDECKCY_CLOUD_IMPL`） |
+| 5 | release 自动化工作流 | ✅ 完成（v0.37.1；v0.48.0 起默认无 node） | 小 | tag 触发 GitHub Release，产出 x86_64/aarch64 zip + sha256 |
+| 6 | ~~资源清单更新机制~~ ✅（手动导入 v0.50.0 / 回滚 v0.52.0） | ~~P2~~ | 中 | 校验/备份/原子替换 + 回滚；服务器目录更新带 Ed25519 验签 |
 | 7 | ~~诊断页~~ ✅（v0.22.0） | ~~P2~~ | ~~中~~ | 用户能自助定位"为什么装不上"——已落地 QAM「诊断」页 |
-| 8 | i18n | P2（可维护性） | 中 | 中英文可切换、文案集中管理 |
+| 8 | ~~i18n（前端）~~ ✅ 部分完成（v0.28.14） | ~~P2~~ | 中 | 中英文可切换（首次选择 + localStorage + 集中词表）；Python 错误消息未错误码化 |
 | — | 移植 release 的资源池 / 上游专有实现 | **明确不做** | — | 百度/模拟器已独立实现；资源池合规与维护风险大于收益 |
 
 > 另有 9 项来自作者 v0.6 的候选能力（Range 探测、`7z t`、SQLite 任务库、模拟器等），按"性价比 + 工作量"排序见 **§9**；其中明确不采纳的方案见 **§10.2**。
@@ -34,7 +34,7 @@
 
 ## 1. 拆分 `tianyi_service.py`（P0 ✅ 完成，当前 **1,004 行**）
 
-**现状**：`py_modules/tianyi_service.py` 约 5,027 行；v0.38~v0.44 已完成 Mods/Community/Diagnostics/Install/Cloud/Login Capture/Login/Catalog/Cover/Panel 拆分；剩余阶段 4 的 tasks/installed/playtime 等，仍由单个 `TianyiService` 负责安装、云存档、登录采集、时长、面板缓存等编排；`_post_process_completed_task` / `_collect_cloud_save_candidates` 等长函数仍在膨胀。
+**现状**：拆分已在 v0.46.0 完成——`py_modules/tianyi_service.py` 从 17,130 行降到 **1,004 行**；Mods/Community/Diagnostics/Install/Cloud/Login Capture/Login/Catalog/Cover/Panel/Tasks/Installed/Playtime/Library/Local Import/Profiles/Save Vault 等域均已迁出，主类只保留编排与状态持有；后续只需按需继续压缩 `maintenance_tick` 等长函数的内部编排。
 
 **为什么**：巨型类导致改动风险高、review 困难、测试只能整体起实例；第二轮的"分组安装 / 重启恢复"是在这个文件里继续叠加的，再拖延拆分成本只会更高。
 
@@ -51,9 +51,9 @@
 
 ---
 
-## 2. CI 增加 `ruff` / `mypy`（P0）
+## 2. CI 增加 `ruff` / `mypy`（P0；最小基线已落地）
 
-**现状**：CI 只有 pytest + 前端构建；Python 侧无静态检查、无类型检查（`ARCHITECTURE.md` P2-21 已记录）。
+**现状**：v0.37.1 起 CI 已有 ruff（`E9/F63/F7/F82`）+ mypy 白名单（`py_modules/task_center.py` / `py_modules/service_common.py`）与本地 `make lint`；但规则集与类型覆盖仍很窄，扩大范围仍是待做项（`ARCHITECTURE.md` P2-21）。
 
 **为什么**：代码里大量 `Any` / 动态字典，且 `decky` 是注入模块；引入静态检查能在不改行为的前提下拦住未定义名、拼写错误和类型漂移（例如未定义变量、漏 import、未使用变量这类问题正是 ruff 能直接抓到的）。
 
@@ -70,79 +70,73 @@
 
 ---
 
-## 3. 云存档 plan / apply 与 HTTP handler 测试（P1 ✅ 完成）
+## 3. 云存档 plan / apply 与 HTTP handler 测试（P1 ✅ 完成（v0.46.0））
 
-**现状**：单测已覆盖云存档版本时间解析、部分模型与安装链路，但**云存档恢复的 `plan` / `apply`（会真实覆盖文件）与本地 HTTP handler 基本没有测试**；这是全项目最接近"丢数据"的路径。
+**落地实现（v0.46.0）**：
 
-**为什么**：`plan` 依赖 manifest 的 `source_path` 推断 Proton 相对路径并统计冲突，`apply` 会先备份再覆盖；路径推断/边界校验/失败回滚任何一处回归都会破坏用户存档，靠手工验证不可靠。
+- `tests/test_cloud_save_plan_apply.py`：52 个 plan/apply 用例——`plan_cloud_save_restore` 的正常路径推断、manifest 路径逃逸（`../`）拒绝、冲突计数、`selected_entry_ids` 过滤；`apply_cloud_save_restore` 的覆盖前备份命名 `*.freedeckcy-bak-<时间戳>`、失败时已恢复文件计数、playtime 取较大值合并；
+- `tests/test_http_handlers.py`：10 个 HTTP handler 契约测试——`handle_cloud_save_*` / `handle_install_*` 的正常与错误响应（含 4xx/5xx 与脱敏字段）；
+- 全部离线可跑（构造 manifest/临时目录/假 7z 与下载器、aiohttp 测试客户端，不联网、不写真实 Steam 目录）。
 
-**代价**：需要构造 manifest、临时目录、假 7z/下载器与 aiohttp 测试客户端；可能要把文件 IO 进一步抽象成可注入的依赖，测试代码量较大（预计新增 30–50 个用例）。
+**剩余 / 边界**：plan/apply 的真实账号+真实存档兼容性仍靠手工 UI 验证；不覆盖 Steam 云与游戏自身同步逻辑。
 
-**验收标准**：
-
-- `plan_cloud_save_restore` 覆盖：正常路径推断、manifest 路径逃逸（`../`）被拒、冲突计数、`selected_entry_ids` 过滤；
-- `apply_cloud_save_restore` 覆盖：覆盖前备份命名 `*.freedeckcy-bak-<时间戳>`、失败时已恢复文件计数、playtime 取较大值合并；
-- `tianyi_http.py` 的 `handle_cloud_save_*` / `handle_install_*` 覆盖正常与错误响应（含 4xx/5xx 与脱敏字段）；
-- 全部离线可跑（不联网、不写真实 Steam 目录），`make test` 全绿。
-
-**涉及文件**：`tests/`、`py_modules/tianyi_service.py`、`py_modules/tianyi_http.py`。
+**涉及文件**：`tests/test_cloud_save_plan_apply.py`、`tests/test_http_handlers.py`、`py_modules/cloud_save_restore_flow.py`、`py_modules/tianyi_http.py`。
 
 ---
 
 ## 4. 去掉 node 依赖（P1 ✅ 完成（默认 Release 无 Node））
 
-**现状**：分享解析兜底（`backend/tianyi_share_resolver.js`）与云存档上传（`backend/tianyi_cloud_upload.js`）走 Node 子进程；`make runtime` 会把 Node v20 打进 zip（x86_64 单文件约 94 MB，aarch64 需另下）。
+**落地实现（v0.47.0 / v0.48.0）**：
 
-**为什么**：Node 运行时是包体积与跨架构复杂度的最大来源；SteamOS 默认不带 Node，用户若不用 `make runtime` 就会在云存档时失败；Node ESM/ABI 兼容问题也是已知坑。
+- 分享解析与云存档上传 / 列版本 / 下载默认走纯 Python：`py_modules/cloud_crypto.py`（仅标准库的 AES-128-ECB、RSA PKCS#1 v1.5、MD5 / `md5Signature`、HMAC-SHA1，NIST/RFC 向量对拍）、`tianyi_cloud_upload.py`（签名头、AES 参数、RSA 加密、10 MB 分片与 `sliceMd5`）、`tianyi_share_resolver.py`（分享链接解析与 JS 兼容信封）；`backend/*.js` 保留为回退（分享解析的 Node 兜底为只读，云上传仍可用 Node 实现）；
+- `tianyi_client.resolve_cloud_impl()` 读 `FREEDECKCY_CLOUD_IMPL=auto|python|node`（别名 `py` / `js` / `javascript`；空或非法值回退 `auto`）：`auto` 纯 Python 优先——上传写操作仅在 Python 模块不可用时回退 Node，分享解析（只读）在 Python 解析失败时也会回退 Node；`python` 完全不碰 Node；`node` 走旧实现；
+- Node 定位顺序：`FREEDECKCY_NODE_BIN` → 包内 `defaults/runtime/node/<arch>/bin/node` → 系统 PATH；默认/`python` 模式下诊断里的 node 缺失只 warn，`FREEDECKCY_CLOUD_IMPL=node` 时仍按必需检查；
+- 默认 Release 切无 node：`.github/workflows/release.yml` 的 package job 固定 `RUNTIME_ONLY=aria2,7z`，zip 内必需 aria2c/7zz 并**显式拒绝** node 目录，默认包约 55.8MB → **10.9MB**；本地 `make runtime` / `make package` 默认仍带 node（便于开发与回退）；
+- 无 node 包门禁：CI 新增 `package-no-node` job（`RUNTIME_ONLY=aria2,7z` 打包），用 `scripts/verify_no_node_package.py` 校验 zip 不含 `defaults/runtime/node`、纯 Python 云模块齐全，并在 **PATH 无 node** 的子进程里离线冒烟 `tianyi_cloud_upload.run_action` 与分享解析的错误信封；
+- 真机验证工具：`python3 scripts/cloud_smoke.py check|list|upload|download`（`make cloud-smoke`；`--impl auto|python|node`、`--cookie-file` / `FREEDECKCY_COOKIE`，见 [CLOUD_SMOKE.md](CLOUD_SMOKE.md)）；
+- 测试：`tests/test_cloud_crypto.py`、`tests/test_cloud_upload_py.py`、`tests/test_share_resolver_py.py`、`tests/test_cloud_impl_switch.py`、`tests/test_packaging_runtime.py`（离线可跑）。
 
-**代价**：需要在 Python 侧实现 AES-128-ECB 加密、RSA 公钥加密、MD5/HMAC 签名与 10 MB 分片上传；Decky 自带 Python 不保证有 `cryptography` / `pycryptodome`，要么自带纯 Python 实现（性能/复杂度），要么引入 vendored 库；Node 兜底应保留为开关，便于对比与回滚。
+**仍未做 / 边界**：真机账号上传冒烟需人工执行（脚本/步骤见 CLOUD_SMOKE.md）；`scripts/check_release.py` 的全量本地预检（不带 `--skip-runtime`）仍按旧口径要求 node，发布 CI 用 `--skip-runtime` 跳过；`FREEDECKCY_CLOUD_IMPL=node` 只在带 node 的构建/环境可用。
 
-**验收标准**：
-
-- 在**没有 node** 的环境下，云存档上传 / 列版本 / 下载、分享解析兜底全部可用（用 Python 实现，Node 实现保留为 `FREEDECKCY_CLOUD_IMPL=node` 之类的回退）；
-- 上传结果与现有 Node 实现一致（同一测试账号下文件名、分片、`sliceMd5` 校验通过）；
-- `make runtime` 可选择不再下载 node（`--only aria2,7z`），zip 体积显著下降；
-- 新增实现有离线单测（签名/crypto 用固定向量）。
-
-**涉及文件**：`py_modules/tianyi_client.py`、`backend/*.js`、`scripts/fetch_runtime.sh`、`docs/DEVELOPMENT.md`。
-
----
-
-## 5. release 自动化工作流（P1）
-
-**现状**：发布靠手动 `make runtime && make package` 产出 `dist-artifacts/freedeckCY-v<version>.zip`；仓库没有 tag/release CI（本次补全只加了测试与前端构建的 CI）。
-
-**为什么**：运行时二进制较大且来源外网，手工打包容易漏 `defaults/runtime/` 或忘记重建 `dist/index.js`；自动化可以产出可复现、带校验和的安装包。
-
-**代价**：GitHub Actions runner 需要能下载 aria2/7z/node（涉及外网与体积，需缓存策略）；版本号/发布说明需要约定；产物校验（sha256）与签名策略要定。
-
-**验收标准**：
-
-- 推送 `v*` tag（或手动 `workflow_dispatch`）触发：pytest → `pnpm build` → `make runtime` → `make package` → 上传 zip + `sha256sum` 到 GitHub Release；
-- 产物结构用 `unzip -l` 校验（`main.py`、`plugin.json`、`dist/`、`py_modules/`、`backend/`、`defaults/` 齐全，`docs/`、`tests/` 不进入包）；
-- 打出的包能在 Steam Deck 上通过 Decky Loader 安装并启动（人工验收一次）；
-- 版本号与 `package.json` 联动，release notes 模板化。
-
-**涉及文件**：`.github/workflows/`、`Makefile`、`scripts/package.sh`、`docs/DEVELOPMENT.md`。
+**涉及文件**：`py_modules/tianyi_client.py`、`py_modules/cloud_crypto.py`、`py_modules/tianyi_cloud_upload.py`、`py_modules/tianyi_share_resolver.py`、`backend/*.js`、`scripts/fetch_runtime.sh`、`scripts/package.sh`、`scripts/cloud_smoke.py`、`scripts/verify_no_node_package.py`、`.github/workflows/release.yml`、`.github/workflows/ci.yml`、`docs/CLOUD_SMOKE.md`、`docs/DEVELOPMENT.md`。
 
 ---
 
-## 6. 资源清单更新机制（P2 ✅ 手动导入已落地，v0.50.0）
+## 5. release 自动化工作流（✅ v0.37.1 已落地）
 
-**现状**：资源清单 `defaults/tianyi_catalog/*.csv` 随插件分发，更新链接必须改仓库重新打包发版；失效链接只能用户报错后手工修。
+**现状**：发布已改为 tag 驱动（v0.37.1）：推送 `v*` tag 触发 `.github/workflows/release.yml`，流水线依次执行 pytest + 发布预检 + ruff/mypy、`pnpm build`、x86_64/aarch64 分别下载运行时（aria2/7z）并校验、打包并检查 zip 结构、创建 GitHub Release 并上传两个 zip 与 `.sha256`；v0.48.0 起 package job 固定 `RUNTIME_ONLY=aria2,7z`（默认无 node），并显式拒绝 zip 内出现 node 目录。本地可用 `python3 scripts/check_release.py`（`--skip-runtime` / `--zip`）做发布前预检。
 
-**为什么**：分享链接会失效/换提取码，而清单是插件的核心数据；一个可校验、可回滚的更新机制能显著降低维护成本。
+**已落地文件**：`.github/workflows/release.yml`、`Makefile`、`scripts/package.sh`、`scripts/zip_dir.py`、`scripts/check_release.py`、`tests/test_check_release.py`。
 
-**代价**：需要确定可信分发渠道与完整性校验（签名/hash），否则等于给插件加了"远程下发任意链接"的攻击面；还要处理缓存、并发更新与回滚；若做自动拉取，会进一步放大版权与合规风险。
+**仍未做 / 边界**：运行时二进制仍依赖外网下载（aria2/7z，需 CI 网络）；发布说明用 GitHub 自动生成，未做自定义模板；产物未做签名（只有 sha256）；`check_release.py` 全量本地预检（不带 `--skip-runtime`）仍按旧口径要求 node。
 
-**验收标准（务实版）**：
+**涉及文件**：`.github/workflows/`、`Makefile`、`scripts/package.sh`、`scripts/check_release.py`、`docs/DEVELOPMENT.md`。
 
-- 支持"手动导入本地 CSV"：校验表头/`down_url` 域名/重复 `game_id` → 通过后原子替换当前清单并保留旧版备份；
-- 可选"从固定 URL 拉取"：必须带 `sha256` 校验、失败自动回滚到旧清单、默认关闭且需用户显式开启；
-- 更新过程有日志与 UI 结果提示；不引入后台常驻网络请求；
-- 文档明确合规风险，默认行为不改变"随包分发"。
+---
 
-**涉及文件**：`py_modules/game_catalog.py`、`py_modules/tianyi_service.py`、`py_modules/tianyi_http.py`、`defaults/tianyi_catalog/`。
+## 6. 资源清单更新机制（P2 ✅ 手动导入 v0.50.0 / 回滚 v0.52.0）
+
+**现状（v0.52.0 后）**：资源清单默认仍随插件分发（`defaults/tianyi_catalog/*.csv`），但已不再只能改仓库重发版：
+
+- **服务器目录更新**（v0.26.19 / 验签 v0.26.24）：设置「目录服务器 CSV 地址」或 `FREEDECKCY_CATALOG_CSV_URL` 指定 CSV（未填用内置地址），启动时自动检查；用 ETag / Last-Modified + SHA256 判断变化，比对 `catalog.csv.sig`（Ed25519 内置公钥）验签，失败保留旧目录；替换前保留 `catalog.csv.bak-<时间戳>`；
+- **手动导入本地 CSV**（v0.50.0）：QAM 设置 → 路径 → 游戏目录填写本地 CSV 路径 → 「校验并导入本地目录」；校验表头（`game_id/title/down_url/openpath`）、每行标题与分享链接域名、`game_id` 唯一、有效条目 ≥ 10、文件 ≤ 64MB → 备份旧清单 → 临时文件 + `os.replace` 原子替换状态目录 `catalog.csv` → 立即重载；失败时旧清单保持不变；RPC `import_tianyi_catalog_csv(path, dry_run=False)`，HTTP `POST /api/tianyi/catalog/import`；
+- **回滚**（v0.52.0）：读取最近一份 `catalog.csv.bak-<时间戳>`，重校验后原子恢复；回滚前把当前清单另存 `catalog.csv.before-rollback-<时间戳>`；服务器目录更新与手动导入共用同一套备份，二者都可回滚；RPC `rollback_tianyi_catalog`，HTTP `POST /api/tianyi/catalog/rollback`；
+- **健壮性硬化**：拒绝“导入源就是当前目录文件”（含符号链接/硬链接指向同一文件，dry-run 也拒绝）；`catalog.csv.bak-*` 与 `catalog.csv.before-rollback-*` 各保留最近 5 份；备份/原子替换不跟随符号链接；替换后重载失败会自动恢复旧目录，保证“导入/回滚失败不破坏当前清单”；
+- 更新过程有日志与 QAM 结果提示；不引入后台常驻网络请求（服务器目录仅在启动/手动触发时检查）。
+
+**为什么**：分享链接会失效/换提取码，而清单是插件的核心数据；手动导入 + 可回滚能显著降低维护成本，又不需要扩大自动分发面。
+
+**代价 / 边界**：导入只校验结构与链接域名，不验证资源可下载性；回滚只回最近一份备份（备份最多各保留 5 份）；手动导入清单存插件状态目录（不写仓库 `defaults/`），不会随插件升级被覆盖；服务器更新仍只认内置/设置的服务地址与 Ed25519 签名，不接受任意第三方 URL，避免“远程下发任意链接”的攻击面。
+
+**验收标准（务实版，已完成情况）**：
+
+- ✅ 手动导入本地 CSV：校验表头/域名/重复 `game_id` → 备份 → 原子替换 → 保留旧版备份；
+- ✅ 回滚：最近一份 `catalog.csv.bak-*` 校验后恢复，回滚前保留 `before-rollback` 副本；无备份/坏备份报错且不动当前清单；
+- ✅ 更新过程有日志与 UI 结果提示；无后台常驻网络请求；默认行为仍是随包分发；
+- ⚠️ 未按原方案做“用户自定义固定 URL + sha256 自动拉取”：服务器目录走 Ed25519 验签 + 备份，不接受任意 URL；
+- ✅ 测试：`tests/test_catalog_import.py`（dry-run、原子替换+重载、备份、校验失败、缺失文件、回滚、无备份/坏备份）与 `tests/test_catalog_import_hardening.py`（备份上限、符号链接、导入源等于当前文件、重载失败恢复）。
+
+**涉及文件**：`py_modules/catalog_flow.py`、`py_modules/tianyi_service.py`、`py_modules/tianyi_http.py`、`main.py`、`src/index.tsx`、`defaults/tianyi_catalog/`、`tests/test_catalog_import.py`。
 
 ---
 
@@ -166,26 +160,26 @@
 
 ---
 
-## 8. i18n（P2）
+## 8. i18n（P2 ✅ 前端双语已落地（v0.28.14）；后端错误码化未做）
 
-**现状**：界面与错误消息全中文硬编码在 `src/index.tsx`、`defaults/tianyi_library_ui/`、Python 返回值与日志里（`ARCHITECTURE.md` P2-22）。
+**现状**：QAM/设置页/原生游戏库/详情页已支持 中文 / English 切换；首次打开 QAM 且无语言记录时先弹语言选择，选择持久化在 `localStorage["freedeckcy.language"]`（`zh`/`en`）；语言入口在 QAM 主页与设置页各一处，切换后立即翻译/恢复。实现：`src/i18n.ts`（`getLanguage` / `hasLanguage` / `setLanguage` / `useLanguage` / `translateString` / `useI18nRoot` / `startI18nObserver`）+ 词表 `src/i18n.en.ts` / `src/i18n.missing.ts`（精确匹配 → 动态数量/状态正则 → 短语兜底）；翻译范围由 `data-fdc-i18n` 根节点标记，MutationObserver 跟踪动态节点，用户数据/路径等用 `data-fdc-i18n-skip` 保留原文；toast 的 title/body 也走 `translateString`。
 
-**为什么**：英文用户无法使用；文案集中后也更容易维护与统一术语。
+**仍未做**：Python 侧返回给前端的中文消息未统一改成“错误码 + 参数”，只能靠前端正则/短语兜底（动态错误仍可能是中文）；`defaults/tianyi_library_ui/` 旧 Vue 页面不在翻译范围；浏览器端的语言切换/动态翻译仍靠 DEVELOPMENT §6.14.1 手工验证（离线词表与接线契约测试见 `tests/test_i18n_coverage.py`）。
 
-**代价**：前端 React 侧可接 `i18next` 之类方案，Vue 无构建页面需要轻量字典；Python 侧返回给前端的中文消息应改为"错误码 + 参数"，由前端翻译，否则两端各维护一套文案；工作量大且要持续同步。
+**为什么 / 代价**：英文用户可用、文案集中；剩余工作量主要在 Python 错误消息错误码化与双端持续同步，短期不做也不影响前端双语。
 
-**验收标准**：
+**验收标准（完成情况）**：
 
-- 至少 `zh-CN` / `en-US` 两套文案；语言可配置/自动跟随系统，持久化到设置；
-- 前端所有用户可见文案来自字典（`src/index.tsx` 与 `defaults/tianyi_library_ui/` 无硬编码中文）；
-- Python 关键错误提供稳定 `reason` 错误码，前端能翻译；未知错误回退原文；
-- 文档与测试同步（至少覆盖语言切换与缺 key 回退）。
+- ✅ 至少 `zh-CN` / `en-US` 两套文案；语言可切换并持久化（localStorage），首次打开弹选择；
+- ✅（前端）QAM/设置/原生库/详情的用户可见文案走词表或兜底翻译；旧 Vue 库除外；
+- ⚠️ Python 关键错误未提供稳定 `reason` 错误码，前端只能兜底翻译；
+- ⚠️ 无 CEF/浏览器端自动化测试，语言切换/动态翻译仍靠 DEVELOPMENT §6.14.1 手工验证（离线词表/接线契约见 `tests/test_i18n_coverage.py`）。
 
-**涉及文件**：`src/index.tsx`、`defaults/tianyi_library_ui/`、`py_modules/tianyi_http.py`、`py_modules/tianyi_service.py`、`docs/`。
+**涉及文件**：`src/i18n.ts`、`src/i18n.en.ts`、`src/i18n.missing.ts`、`src/index.tsx`、`defaults/tianyi_library_ui/`、`py_modules/tianyi_service.py`、`docs/DEVELOPMENT.md`。
 
 ---
 
-## 9. v0.6 对齐候选（9.2 / 9.4 已落地；9.6 已在 v0.3.0 完成；9.8 的 10 平台模拟器已在 v0.6.0~v0.11.0 完成；9.9 百度 OpenAPI 已在 v0.14.0 完成；其余未做）
+## 9. v0.6 对齐候选（9.2 / 9.4 已落地；9.3 自动重启 Steam 已在 v0.49.0 落地；9.6 已在 v0.3.0 完成；9.8 的 10 平台模拟器已在 v0.6.0~v0.11.0 完成；9.9 百度 OpenAPI 已在 v0.14.0 完成；其余未做）
 
 作者 v0.6 发行版（本地只读参考 `0.6/freedeck-plugin`，不随本仓库分发）在下载管线、模拟器与资源池上完整得多。三轮补全只采纳了下载/Steam 写入相关的少数能力（见 [ARCHITECTURE.md](ARCHITECTURE.md) §13）；**v0.1.1 落地 9.2（compatdata 清理）与 9.4（`7z t` best-effort 校验）；v0.2.0 起步 9.6；v0.3.0 完成 9.6（全量目录 7084 条 / 11 平台 + cover_index 3470 行 + 平台/分类双筛选 UI）；v0.3.1 做数据质量（分类清洗 + validate_catalog --strict CI）**，其余按 **性价比 + 工作量** 从高到低排列，供后续认领。
 
@@ -193,7 +187,7 @@
 |---|---|---|---|---|---|
 | 9.1 | ~~Range 续传探测~~ ✅ | ~~P1~~ | ~~小~~ | `_remote_supports_resume()` | **v0.28.15 已落地**：恢复/换链前探测 Range；不支持则隔离半成品重下 |
 | 9.2 | ~~compatdata 卸载清理~~ ✅ | ~~P1~~ | ~~小~~ | `uninstall_installed_game(delete_compatdata=)` | **已在 v0.1.1 落地**：卸载可选回收 Proton 前缀 |
-| 9.3 | ~~自动重启 Steam~~ ✅ | ~~P1~~ | ~~小~~ | `main.py::restart_steam` | **v0.49.0 已落地**：可选开关（默认关闭），写入快捷方式后自动重启 Steam |
+| 9.3 | ~~自动重启 Steam~~ ✅ | ~~P1~~ | ~~小~~ | `main.py::restart_steam` | **v0.49.0 已落地**：可选开关（默认关闭），安装成功且写入快捷方式后自动重启 Steam |
 | 9.4 | ~~`7z t` 全量归档校验~~ ✅ | ~~P1~~ | ~~中~~ | `archive_validator.test_archive` | **已在 v0.1.1 落地（best-effort）**：解压前发现坏包并自动重下 |
 | 9.5 | SQLite 任务库 | P2 | 大 | `archive_task_db.py` | 任务持久化/查询与崩溃恢复更可靠 |
 | 9.6 | ~~平台目录 + 封面索引~~ ✅ | ~~P2~~ | ~~大~~ | `gba_catalog.py` 等 + `generate_*_cover_urls.py` | **v0.3.0 完成**（7084 条/11 平台 + cover_index + 双筛选），**v0.3.1 数据清洗/体检**；封面生成流水线仍未做 |
@@ -227,18 +221,17 @@
 
 **v0.6 参考**：`main.py::_restart_steam_best_effort()`，通过用户会话 `systemctl --user restart steam-launcher.service`（必要时 `sudo -u <user>`）。
 
-**为什么**：写 `shortcuts.vdf` 后必须重启 Steam 才可见；手动重启对掌机用户门槛高。
+**落地实现（v0.49.0）**：
 
-**代价**：重启 Steam 会打断正在运行的游戏/下载；必须用户显式触发、检测 Steam 是否在运行，且**不能引入 root**（仅用 deck 用户会话；`sudo` 分支不采纳）。
+- 设置新增 `auto_restart_steam`（默认关闭；QAM 设置 → 安装行为开关，说明“仅在写入 Steam 快捷方式后触发，可能中断正在运行的游戏”），HTTP / panel state / `state.json` 全链路同步；
+- 安装成功且写入 Steam 快捷方式（AppID > 0）后，`install_post_flow._schedule_auto_steam_restart()` 延迟 3 秒 best-effort 调用 `_restart_steam_best_effort()`；同一时间只挂一个重启任务，后台失败只记日志、不影响安装结果；
+- 手动路径保留（v0.26.11 起）：安装完成后面板 `steam_restart.pending=true`，QAM 主页显示「Steam 快捷方式已写入」提示，按钮「免重启刷新 / 现在重启 / 稍后」；RPC `restart_steam` / `clear_steam_restart_pending`；
+- 重启命令：`systemctl --user restart steam-launcher.service`，显式设置 `XDG_RUNTIME_DIR` / `DBUS_SESSION_BUS_ADDRESS`；仅当插件以 root 运行且目标用户不同才尝试 `runuser` / `sudo -u` 降权（不改变插件运行方式），失败返回错误并提示手动重启；
+- 单测：`tests/test_auto_restart.py`（5 个用例）覆盖默认关闭、开启后触发/跳过、best-effort 失败不影响安装。
 
-**验收标准**：
+**边界 / 仍未做**：不检测是否有游戏正在运行（靠默认关闭 + 开关说明规避），也不是默认自动重启；真机 systemd 会话行为需在 SteamOS 验证。
 
-- QAM 设置页/安装完成提示里提供"重启 Steam"按钮（显式点击，不自动）；
-- 通过 `systemctl --user restart steam-launcher.service`（设置 `XDG_RUNTIME_DIR` / `DBUS_SESSION_BUS_ADDRESS`），失败时给出"请手动重启"提示；
-- 拒绝在 Steam 有运行中游戏时执行（或二次确认）；
-- 单测覆盖命令构造与失败分支（不真正重启）；文档写清副作用。
-
-**涉及文件**：`main.py`、`py_modules/tianyi_service.py`、`src/index.tsx`、`tests/`。
+**涉及文件**：`main.py`、`py_modules/install_post_flow.py`、`py_modules/tianyi_service.py`、`py_modules/tianyi_store.py`、`py_modules/tianyi_http.py`、`src/index.tsx`、`tests/test_auto_restart.py`。
 
 ### 9.4 ~~`7z t` 全量归档校验~~（✅ 已在 v0.1.1 落地，best-effort）
 
@@ -381,7 +374,7 @@
 | 原生库返回/关闭修复 ✅ | **v0.24.0 起，v0.27.12+ 根节点 onCancel**：modal 用 `onClose→modal.Close()`，route 用 `Navigation.NavigateBack()`；顶部栏返回/Steam 库/刷新；「Steam 库」走 `Router.NavigateToLibraryTab()`；B 键绑定详情/库根节点。**剩余**：全屏模式优化 | 已完成 |
 | 原生库兜底 + QR 超时 ✅ | **v0.23.0 起，v0.26.51 移除版本标识**：QAM「游戏库」`showModal(<LibraryPage />)` 优先、`Navigation.Navigate(LIBRARY_ROUTE)` 兜底；百度扫码点击立即 toast，前后端超时与 `Baidu QR` 日志（只记 sign 长度）。**剩余**：前端热重载提示 | 已完成；版本以插件列表/package.json 为准 |
 | 诊断自检 + 一键诊断包 ✅ | **v0.22.0 已落地**：QAM 设置「诊断」页「运行自检」（`run_tianyi_diagnostics`，summary + 每项 label/status/detail/fix）与「导出诊断包」（`export_tianyi_diagnostics_file`，写下载目录 0600 zip）；检查插件/目录/runtime/目录数据/Steam/存储/天翼网络/百度 QR/任务/日志；zip 含 `diagnostics.json`/`self-check.json`/`log-tail.txt`/`README.txt`；百度 QR 只输出 sign 长度。**剩余**：日志在线查看、诊断上传（如 issue 附件自动上传） | 已完成；网络项受连通性影响 |
-| 扫描已安装 + 自动补 Steam ✅ | **v0.21.0 已落地**：扫描入口移到 **QAM 设置 → 安装**（原生库已安装页不再有按钮）；`scan_installed_games()` 用 `list_all_shortcuts_sync()` 同名/同 exe 查重，PC 用 `_find_scanned_executable()` 找 exe、模拟器 `ensure_emulator(allow_download=False)` + wrapper 自动补建快捷方式；第二遍补已有 `steam_app_id=0` 的 PC；返回 `steam_added`/`steam_recovered_count`/`shortcut_error`。**剩余**：Steam 自动重启、自定义 exe 选择 | 已完成；Steam 需重启/切用户/重开库页才显示新快捷方式 |
+| 扫描已安装 + 自动补 Steam ✅ | **v0.21.0 已落地**：扫描入口移到 **QAM 设置 → 安装**（原生库已安装页不再有按钮）；`scan_installed_games()` 用 `list_all_shortcuts_sync()` 同名/同 exe 查重，PC 用 `_find_scanned_executable()` 找 exe、模拟器 `ensure_emulator(allow_download=False)` + wrapper 自动补建快捷方式；第二遍补已有 `steam_app_id=0` 的 PC；返回 `steam_added`/`steam_recovered_count`/`shortcut_error`。**剩余**：自定义 exe 选择（Steam 自动重启已由 §9.3 v0.49.0 可选落地） | 已完成；Steam 需重启/切用户/重开库页才显示新快捷方式 |
 | 扫描已安装游戏 ✅ | **v0.18.0 已落地**：`scan_installed_games()` 扫 `settings.install_dir` 一层（最多 500 项，跳过 compatdata/steamapps/downloads 等），按目录名与目录标题归一化匹配，回填 Steam appid、模拟器用 `find_rom_file()` 找 ROM，补 `TianyiInstalledGame`；网页库「扫描已安装」按钮 + `POST /api/tianyi/installed/scan`。**边界**：只扫一层、目录名需匹配、只补记录不建快捷方式 | 已完成；后续按需支持自定义目录名别名 |
 | 自动云存档（Ludusavi + gamewatch + 模拟器存档）✅ | **v0.8.0 已落地**：内置 Ludusavi 清单（53,549 游戏，MIT）做标题/SteamID 匹配并解析到 Proton 前缀，与原有 Proton 扫描合并；gamewatch 每 8 s 检测游戏退出，只上传**刚退出的那个 game_id**（30 s 防抖）；指纹（相对路径+size+mtime，≤5000 文件）持久化去重，未变化 `reason=unchanged`；设置 `cloud_save_auto_upload` 默认开、QAM 可关。**v0.15.0 模拟器存档上传**：`emulator_saves.py` 覆盖 10 平台（GBA/FC/MD/NDS 单游戏按 ROM 匹配；PSP/PS1/PS2/3DS/PS3/Switch 共享记忆卡/标题目录按路径签名去重），`source_strategy=emulator_saves`；设置 `cloud_save_include_emulators` 默认开。**v0.16.0 恢复/拆分**：`restore_roots`/`build_restore_targets` 白名单恢复（同机原父目录/跨机首根、冲突确认、`*.freedeckcy-bak-*` 备份）；PSP/PS3（PARAM.SFO）、3DS（NCSD title id）按游戏拆分；PS1 多碟 `.m3u` 优先/自动生成。**剩余**：PS1/PS2 单片记忆卡、Switch 目录仍不能按游戏拆；跨设备 3DS 路径可能退化到根目录；共享卡冲突策略（整卡覆盖）仍较粗；3DS/Switch 大目录裁剪、跨设备同步/版本保留 | 已完成上传+恢复/拆分；后续按"剩余"继续 |
 | 第一梯队：目录浏览 / 分页 / 排序 / 已安装管理 / 诊断导出 / 更新检查 ✅ | **v0.5.0 已落地，v0.27.20 改为原生 30 条/页+加载更多/筛选 chip**：库页打开即浏览全部资源、平台/分类/排序筛选、已安装页签、诊断导出、更新检查 | 已完成 |
@@ -391,10 +384,11 @@
 | 下载完整性升级为 hash | 目前只比对 `file_size` | 清单提供 sha256 时校验；不提供时保持现状 |
 | `7z t` 之外的归档增强 | §9.4 落地后，再评估非标准分卷命名识别 | 归档预检错误码统一、可读 |
 | `make doctor` 自检 | 用一条命令检查运行时/Steam 路径/state 权限 | 与诊断页共享同一套检测函数，CI 不跑（依赖真实环境） |
+| 云上传真机冒烟 CLI ✅ | **v0.48.0 已落地**：`python3 scripts/cloud_smoke.py` 提供 check / list / upload / download 四个动作（`make cloud-smoke`），支持 `--cookie-file`/`FREEDECKCY_COOKIE`、`--impl auto/python/node` 与 `--json`；只向用户自己的天翼账号上传指定测试文件，输出脱敏、不打印 cookie/token，仅手动运行不进 CI | 需真实天翼账号；用法见 [CLOUD_SMOKE.md](CLOUD_SMOKE.md) |
 
 ---
 
-| 双语界面/首次语言选择 ✅ | **v0.28.14 已落地**：首次打开 QAM 插件显示中文/English 选择；localStorage 持久化；QAM/设置/原生库/详情通过 `data-fdc-i18n` 根节点和 MutationObserver 翻译，支持动态数量/状态；QAM 主页可切换 | 已完成；后端动态错误消息可能仍为中文 |
+| 双语界面/首次语言选择 ✅ | **v0.28.14 已落地**：首次打开 QAM 插件显示中文/English 选择；localStorage 持久化；QAM/设置/原生库/详情通过 `data-fdc-i18n` 根节点和 MutationObserver 翻译，支持动态数量/状态；QAM 主页可切换 | 已完成；剩余：后端动态错误消息仍可能为中文、i18n 无自动化测试 |
 | 我的：收藏/最近/隐藏 ✅ | **v0.28.19 已落地**：`library_prefs.py` 本机偏好（0700/0600 原子写）；详情页收藏/隐藏；「我的」Tab 三货架；主目录排除隐藏项；最近按启动/安装时间排序 | 已完成 |
 | 批量安装 ✅ | **v0.28.19 已落地**：目录页批量选择最多 20 个，`batch_install_games()` 顺序创建安装任务，单个失败不中断，返回成功/失败汇总 | 已完成 |
 | Mod Profile 导出/导入 ✅ | **v0.36.0 已落地**：JSON 导出/检查/匹配计划/确认应用；脱敏、版本不匹配不自动应用 | 已完成 |
@@ -419,4 +413,4 @@
 - 架构与问题清单：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 与作者 v0.6 的能力对照：[ARCHITECTURE.md](ARCHITECTURE.md) §13
 - 本地开发、调试、故障排查：[DEVELOPMENT.md](DEVELOPMENT.md)
-- 当前测试基线：`make test` → 3235 tests（Linux CI；2026-12 v0.48.0）
+- 当前测试基线：`make test` → 3335 tests（Linux CI；2026-12 v0.48.0）

@@ -16,6 +16,17 @@
 - New `docs/CLOUD_UPLOAD_PROTOCOL.md`, `tests/test_cloud_crypto.py`, `tests/test_cloud_upload_py.py`, `tests/test_share_resolver_py.py`, `tests/test_cloud_impl_switch.py`, `tests/test_packaging_runtime.py`.
 - 2951 → **3213 tests**; the next step is switching the default runtime/Release build to node-free.
 
+## v0.52.0
+
+### P2 wrap-up: i18n dictionary completion, catalog import hardening, cloud self-check, node-free CI
+
+- English dictionary completion: +141 mappings (49 static UI + 92 interpolated phrases); under the `translateString` simulation 1000/1000 static Chinese literals translate and leftover Chinese in dynamic templates drops from 60 to 1; new `tests/test_i18n_coverage.py` covers structure/merge/fallback/wiring.
+- Catalog import/rollback hardening: reject source==target (including symlink/hardlink), unique backup names with 5-file retention, ignore symlinked backups, order rollbacks by filename timestamp, restore the old catalog if reload fails, atomic meta writes; +27 offline tests.
+- Cloud upload: new real-HTTP mock E2E (upload/slice/commit/list/download 26-request sequence) and fixed-vector protocol tests; CI gains a node-free package job using `scripts/verify_no_node_package.py` to verify zip structure and run an offline smoke with no node on PATH.
+- New `cloud_impl` diagnostic: reports implementation switch, pure-Python module importability, Node availability/need; missing Node is warn under auto/python.
+- Docs synced for catalog import/rollback, auto-restart, i18n and node-free releases.
+- 3235 → **3335 tests**.
+
 ## v0.51.0
 
 ### P2-6 catalog rollback

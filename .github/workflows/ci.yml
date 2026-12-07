@@ -1,7 +1,9 @@
 # freedeckCY CI
 #
-# 三个独立 job：
+# 互不依赖、可并行的独立 job（按类别）：
 #   - python：Python 3.12 跑 pytest + 目录/提交校验 + 运行时脚本离线自检 + 打包冒烟
+#   - package-no-node：Linux 上打 RUNTIME_ONLY=aria2,7z 的无 node 包，校验 zip 结构
+#         并在解压后的插件内离线冒烟纯 Python 云实现（不下载运行时，秒级完成）
 #   - ui：pnpm 9 + Node 24 构建 Decky 前端 dist/index.js，并校验 CI Node
 #         主版本与 scripts/fetch_runtime.sh 内置 Node 版本一致
 #   - runtime：下载内置 aria2c/7zz/node 后校验 SHA256/版本清单并实际执行冒烟
@@ -84,6 +86,42 @@ jobs:
           test -n "$zip_file"
           test -f "${zip_file}.sha256"
           unzip -Z1 "$zip_file" | grep -qx 'freedeckCY/plugin.json'
+
+  # 无 node 包：独立于上面的 python job（不跑 pytest、不依赖其 Package smoke），
+  # 只验证 RUNTIME_ONLY=aria2,7z 能出结构正确的 zip，且解压后的插件在无 node 环境
+  # 里能离线导入纯 Python 云实现并返回稳定的错误信封；预期总耗时 < 60s。
+  package-no-node:
+    name: No-node package (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install pure-Python cloud runtime dependency
+        # 插件在 Decky 运行时装机自带 aiohttp；这里只补离线冒烟所需的最小运行期依赖。
+        run: python -m pip install --disable-pip-version-check "aiohttp>=3.9"
+
+      - name: Build node-free package
+        # 与 Release 一致：RUNTIME_ONLY=aria2,7z 时 zip 内不含 node 运行时（P1.4 无 node 构建）。
+        # CI 不下载 defaults/runtime（保持秒级），package.sh 会警告缺运行时但照常出包。
+        run: RUNTIME_ONLY=aria2,7z bash scripts/package.sh --out-dir /tmp/freedeckcy-no-node
+
+      - name: Verify node-free zip and run offline Python smoke
+        # 校验 zip 不含 defaults/runtime/node、含纯 Python 云模块（cloud_crypto /
+        # tianyi_cloud_upload / tianyi_share_resolver）与 dist/index.js；解压后在插件
+        # 目录内离线导入模块并验证 run_action 错误信封（PATH 中无 node）。
+        run: |
+          zip_file="$(find /tmp/freedeckcy-no-node -maxdepth 1 -name 'freedeckCY-v*.zip' -print -quit)"
+          test -n "$zip_file"
+          python scripts/verify_no_node_package.py --zip "$zip_file"
 
   ui:
     name: UI build (pnpm)

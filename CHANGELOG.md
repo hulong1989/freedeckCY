@@ -15,6 +15,17 @@
 - 新增 `docs/CLOUD_UPLOAD_PROTOCOL.md`、`tests/test_cloud_crypto.py`、`tests/test_cloud_upload_py.py`、`tests/test_share_resolver_py.py`、`tests/test_cloud_impl_switch.py`、`tests/test_packaging_runtime.py`。
 - 2951 → **3213 tests**（Linux CI）；Node 移除的下一步是把默认 runtime/Release 切到无 node 构建。
 
+## v0.52.0
+
+### P2 收尾：i18n 词表补齐、目录导入加固、云实现检查与无 node CI
+
+- 英文词典补齐：新增 141 条映射（49 条静态 UI + 92 条插值短语），`translateString` 模拟下 1000/1000 静态中文文案可翻译，动态模板残留中文词从 60 降到 1；新增 `tests/test_i18n_coverage.py` 覆盖词表结构/合并/回退/wiring。
+- 目录导入/回滚加固：拒绝源文件与目标相同（含软链/硬链）、备份唯一命名 + 最多保留 5 份、忽略符号链接备份、按文件名时间戳排序回滚、加载失败自动恢复旧清单、原子 meta 写入；新增 27 个离线测试。
+- 云上传：新增真实 HTTP mock E2E（上传/分片/提交/列版本/下载 26 请求序列）与协议固定向量测试；无 node 打包 CI 新增 job，`scripts/verify_no_node_package.py` 校验 zip 结构并在 PATH 无 node 下跑离线冒烟。
+- 诊断新增 `cloud_impl` 检查：报告实现开关、纯 Python 模块可导入性、Node 是否可用/必需；node 缺失在 auto/python 下只 warn。
+- 目录导入/回滚、自动重启、i18n、无 node 发布等文档同步。
+- 3235 → **3335 tests**。
+
 ## v0.51.0
 
 ### P2-6 目录回滚
