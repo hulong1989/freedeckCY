@@ -3,8 +3,10 @@
 # 常用：
 #   make runtime                 # 下载本机架构运行所需的 aria2/7z/node 到 defaults/runtime
 #   make runtime ARCH=all        # 同时下载 x86_64 与 aarch64
+#   make runtime RUNTIME_ONLY=aria2,7z   # 只下 aria2+7z（不下载 node，P1.4 无 node 构建用）
 #   make package                 # 生成 dist-artifacts/freedeckCY-v<version>.zip
 #   make package PACKAGE_ARGS=--build-ui
+#   make package RUNTIME_ONLY=aria2,7z   # 打不含 node 的 zip（默认仍包含 node）
 #   make test                    # 使用 .venv/bin/pytest 运行测试
 #   make lint                    # 静态检查：ruff check . + mypy py_modules/task_center.py
 #   make doctor                  # 环境诊断（只读）
@@ -17,6 +19,11 @@ SHELL := /bin/bash
 
 # runtime 目标参数：ARCH 为空时由脚本按 uname -m 自动识别。
 ARCH ?=
+# 运行时组件白名单：留空 = 全部（aria2,7z,node，默认下载/打包行为不变）；
+# 例：make runtime RUNTIME_ONLY=aria2,7z → 不下载 node；make package RUNTIME_ONLY=aria2,7z
+# → zip 内不含 node（P1.4 起云存档上传/分享解析有纯 Python 实现，node 仅作回退）。
+RUNTIME_ONLY ?=
+RUNTIME_ONLY_FLAG := $(if $(RUNTIME_ONLY),--only "$(RUNTIME_ONLY)",)
 RUNTIME_ARGS ?= $(if $(ARCH),--arch $(ARCH),)
 # package 目标参数：例如 PACKAGE_ARGS=--build-ui 或 PACKAGE_ARGS="--out-dir /tmp/out"。
 PACKAGE_ARGS ?=
@@ -33,11 +40,11 @@ help:
 	@echo "用法: make <target> [变量=值]"
 	@echo ""
 	@echo "目标:"
-	@echo "  runtime    下载 aria2c / 7zz / node 到 defaults/runtime/（幂等，可重复执行）"
+	@echo "  runtime    下载运行时到 defaults/runtime/（默认 aria2c/7zz/node；RUNTIME_ONLY 可只下部分组件）"
 	@echo "  catalog-json  导出 NewFreedeck 兼容目录 JSON 到 catalog-json/（仓库内，可直接读）"
 	@echo "  ludusavi-manifest  下载并转换 Ludusavi 存档清单到 defaults/ludusavi/"
 	@echo "  validate-submissions  校验 submissions/*.json"
-	@echo "  package    组装 Decky 插件 zip 到 dist-artifacts/freedeckCY-v<version>.zip"
+	@echo "  package    组装 Decky 插件 zip 到 dist-artifacts/freedeckCY-v<version>.zip（RUNTIME_ONLY 控制进包的运行时）"
 	@echo "  package-droiddeck  组装 aarch64 包（DroidDeck/ARM 设备）到 ...-arm64.zip"
 	@echo "  test       使用 .venv/bin/pytest 运行测试（未安装则提示安装 dev 依赖）"
 	@echo "  lint       静态检查：ruff check . + mypy py_modules/task_center.py（需先装 dev 依赖）"
@@ -49,21 +56,24 @@ help:
 	@echo ""
 	@echo "变量:"
 	@echo "  ARCH=x86_64|aarch64|all   runtime 目标的目标架构（默认按本机自动识别）"
-	@echo "  RUNTIME_ARGS=\"...\"       透传给 scripts/fetch_runtime.sh 的额外参数"
+	@echo "  RUNTIME_ONLY=aria2,7z     只准备/打包这些运行时组件（留空=全部 aria2,7z,node，默认行为不变）"
+	@echo "  RUNTIME_ARGS=\"...\"       透传给 scripts/fetch_runtime.sh 的额外参数（如 --dry-run）"
 	@echo "  PACKAGE_ARGS=\"...\"       透传给 scripts/package.sh 的额外参数，如 --build-ui"
 	@echo "  CLEAN_RUNTIME=1          clean 时一并删除 defaults/runtime/"
 	@echo ""
 	@echo "示例:"
 	@echo "  make runtime"
 	@echo "  make runtime ARCH=all"
+	@echo "  make runtime RUNTIME_ONLY=aria2,7z     # 不下载 node（无 node 构建）"
 	@echo "  make package"
 	@echo "  make package PACKAGE_ARGS=--build-ui"
+	@echo "  make package RUNTIME_ONLY=aria2,7z     # zip 内不含 node（默认仍包含）"
 	@echo "  make test"
 	@echo "  make lint"
 	@echo "  make clean CLEAN_RUNTIME=1"
 
 runtime:
-	@cd "$(ROOT)" && bash scripts/fetch_runtime.sh $(RUNTIME_ARGS)
+	@cd "$(ROOT)" && RUNTIME_ONLY="$(RUNTIME_ONLY)" bash scripts/fetch_runtime.sh $(RUNTIME_ARGS) $(RUNTIME_ONLY_FLAG)
 
 catalog-json:
 	@cd "$(ROOT)" && python3 scripts/export_remote_catalog.py
@@ -72,10 +82,10 @@ ludusavi-manifest:
 	@cd "$(ROOT)" && python3 scripts/fetch_ludusavi_manifest.py
 
 package:
-	@cd "$(ROOT)" && bash scripts/package.sh
+	@cd "$(ROOT)" && RUNTIME_ONLY="$(RUNTIME_ONLY)" bash scripts/package.sh $(PACKAGE_ARGS)
 
 package-droiddeck:
-	@cd "$(ROOT)" && PACKAGE_ARCH=aarch64 bash scripts/package.sh $(PACKAGE_ARGS)
+	@cd "$(ROOT)" && PACKAGE_ARCH=aarch64 RUNTIME_ONLY="$(RUNTIME_ONLY)" bash scripts/package.sh $(PACKAGE_ARGS)
 
 doctor:
 	@cd "$(ROOT)" && bash scripts/doctor.sh

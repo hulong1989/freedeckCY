@@ -3,6 +3,19 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.47.0
+
+### P1.4 Node dependency MVP: pure-Python cloud upload / share resolver + optional node-free packaging
+
+- New `py_modules/cloud_crypto.py`: stdlib-only AES-128-ECB (PKCS#7), RSA PKCS#1 v1.5, MD5, JS-compatible `md5Signature`, HMAC-SHA1; validated against NIST/RFC vectors and Node output.
+- New `py_modules/tianyi_cloud_upload.py`: pure-Python Tianyi OpenAPI, slice upload/commit, list-versions and download flows (signature headers, AES params, RSA key exchange, 10 MB slices, sliceMd5).
+- New `py_modules/tianyi_share_resolver.py`: pure-Python share resolution with the JS-compatible envelope; Node remains a read-only fallback.
+- `tianyi_client.py` adds `FREEDECKCY_CLOUD_IMPL=auto|python|node`: `auto` prefers Python and falls back to Node only when Python is unavailable; write actions never retry Node on business errors.
+- `diagnostics_flow.py` reports a missing Node runtime as `warn` (when Python is active) instead of `fail`.
+- `make runtime RUNTIME_ONLY=aria2,7z` / `scripts/fetch_runtime.sh --only aria2,7z` can skip Node; the default package still includes Node for rollback.
+- New `docs/CLOUD_UPLOAD_PROTOCOL.md`, `tests/test_cloud_crypto.py`, `tests/test_cloud_upload_py.py`, `tests/test_share_resolver_py.py`, `tests/test_cloud_impl_switch.py`, `tests/test_packaging_runtime.py`.
+- 2951 → **3213 tests**; the next step is switching the default runtime/Release build to node-free.
+
 ## v0.46.0
 
 ### P0 refactor, phases 4D/4E/4F: local import, profiles, Save Vault

@@ -9,7 +9,14 @@
 # arch 统一使用 x86_64 / aarch64，与 Python 侧 platform.machine() 对齐。
 # 依赖：curl；aria2 需要 unzip；7z / node 需要 python3（本机无 xz 命令，用 tarfile 解压）。
 # 特性：幂等（已存在且 SHA256 校验通过则跳过，损坏文件自动删除重下）、--force 强制重下、
+#       --only/RUNTIME_ONLY 按组件下载（可跳过 node，用于无 node 构建）、--dry-run 只打印计划不联网、
 #       --verify-only 只校验已安装运行时、--self-test 离线自检脚本逻辑、失败时打印源地址与建议。
+#
+# 组件选择（P1.4 起 node 可选）：
+#   bash scripts/fetch_runtime.sh --only aria2,7z        # 命令行只下 aria2c + 7zz
+#   RUNTIME_ONLY=aria2,7z bash scripts/fetch_runtime.sh  # 环境变量等价写法（make/CI 透传）
+#   make runtime RUNTIME_ONLY=aria2,7z                   # 同上（Makefile 转发）
+# 不指定时仍下载 aria2 + 7z + node 全部三个组件（默认行为不变）。
 # 安装成功后在 <dest>/runtime-manifest.txt 记录各组件版本，供 verify_runtime.sh 做版本一致性校验。
 set -euo pipefail
 
@@ -54,7 +61,10 @@ ARCH_INPUT=""
 FORCE=0
 VERIFY_ONLY=0
 SELF_TEST=0
+DRY_RUN=0
 SELECTED=()
+# 环境变量 RUNTIME_ONLY 与 --only 等价（命令行显式 --only 优先），供 make/CI 透传。
+RUNTIME_ONLY_INPUT="${RUNTIME_ONLY:-}"
 ARCH_LIST=()
 FAILURES=0
 TMP_DIR=""
@@ -87,21 +97,28 @@ usage() {
 下载 freedeckCY 运行所需的 Linux 二进制到 defaults/runtime/：
   aria2/<arch>/aria2c       aria2 ${ARIA2_VERSION} 静态构建（来自 ${ARIA2_REPO}）
   7z/<arch>/7zz             7-Zip ${SEVEN_ZIP_VERSION} 官方 Linux 版
-  node/<arch>/bin/node      Node.js v${NODE_VERSION}（天翼 JS 解析器使用）
+  node/<arch>/bin/node      Node.js v${NODE_VERSION}（JS 回退实现使用；纯 Python 实现可用时可不下载）
 
 选项:
   --arch <x86_64|aarch64|all>  目标架构，默认按本机 uname -m 自动识别
-  --only <aria2|7z|node>       只下载指定组件；可重复，也可逗号分隔
+  --only <aria2|7z|node>       只下载指定组件；可重复，也可逗号/空格分隔（默认全部）
   --dest <目录>                输出目录，默认 <repo>/defaults/runtime
   -f, --force                  已存在也强制重新下载
   --verify-only                只校验 --dest 里已安装的运行时（不联网、不下载）
+  --dry-run                    只校验参数并打印将下载的组件/架构（不联网、不下载）
   --self-test                  离线自检脚本逻辑（版本一致性/SHA/跳过与损坏重下判断）
   -h, --help                   显示本帮助并退出
+
+环境变量:
+  RUNTIME_ONLY                 等价于 --only（如 RUNTIME_ONLY=aria2,7z 跳过 node；命令行 --only 优先）
+  GITHUB_TOKEN / GH_TOKEN      aria2 release 查询用（CI 传入可避免未认证 API 限流）
 
 示例:
   bash scripts/fetch_runtime.sh                        # 本机架构，下载全部组件
   bash scripts/fetch_runtime.sh --arch all             # Steam Deck(x86_64) + ARM 设备
-  bash scripts/fetch_runtime.sh --only aria2,7z        # 只补 aria2 与 7z
+  bash scripts/fetch_runtime.sh --only aria2,7z        # 只补 aria2 与 7z（不下载 node）
+  RUNTIME_ONLY=aria2,7z bash scripts/fetch_runtime.sh  # 等价写法（make/CI 透传）
+  bash scripts/fetch_runtime.sh --dry-run --only aria2,7z  # 只打印计划，不联网、不下载
   bash scripts/fetch_runtime.sh --only 7z --arch x86_64 --force
   bash scripts/fetch_runtime.sh --verify-only          # 校验 defaults/runtime 是否完整
   bash scripts/fetch_runtime.sh --self-test            # CI/本地离线自检
@@ -116,6 +133,8 @@ usage() {
     aria2 上游 zip 仅含 aria2c，没有可拷贝的许可证/说明文件时会明确跳过（不编造）。
   - 安装完成后写 <dest>/runtime-manifest.txt（组件版本），verify_runtime.sh 据此校验
     Node/7-Zip/aria2 实际版本，避免"二进制能跑但版本不对"。
+  - 不指定 --only/RUNTIME_ONLY 时下载全部三个组件（默认行为不变）；P1.4 起云存档上传与
+    分享解析默认走纯 Python 实现，node 只在回退时使用，可用 --only aria2,7z 跳过下载。
   - 下载失败时会打印源地址与网络/代理建议。
 EOF
 }
@@ -153,18 +172,27 @@ cleanup() {
 }
 
 # ---- 参数解析 ---------------------------------------------------------------
-add_only() {
+# 组件串归一化：逗号/分号/空白分隔 -> 每行一个组件（小写、去空项）。
+# --only 与 RUNTIME_ONLY 共用，保证两种入口的解析规则一致。
+split_components() {
     local raw="${1:-}" item
-    local normalized
-    normalized="$(printf '%s' "${raw}" | tr ',' '\n')"
-    while IFS= read -r item; do
+    # 末尾补换行：否则 while read 会丢掉没有行尾的最后一项（如 "bogus" / "aria2,7z"）。
+    printf '%s\n' "${raw}" | tr ',;[:space:]' '\n' | while IFS= read -r item; do
         item="$(printf '%s' "${item}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+        [[ -n "${item}" ]] && printf '%s\n' "${item}"
+    done
+    return 0
+}
+
+add_only() {
+    local item
+    while IFS= read -r item; do
         [[ -n "${item}" ]] || continue
         case "${item}" in
             aria2 | 7z | node) SELECTED+=("${item}") ;;
-            *) die "--only 只接受 aria2|7z|node（可重复或逗号分隔），收到: ${item}" ;;
+            *) die "--only/RUNTIME_ONLY 只接受 aria2|7z|node（可重复或逗号分隔），收到: ${item}" ;;
         esac
-    done <<<"${normalized}"
+    done < <(split_components "${1:-}")
 }
 
 while [[ $# -gt 0 ]]; do
@@ -183,7 +211,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --only)
-            [[ $# -ge 2 ]] || die "--only 需要一个值（aria2|7z|node）"
+            [[ $# -ge 2 ]] || die "--only 需要一个值（aria2|7z|node，可逗号分隔）"
             add_only "$2"
             shift 2
             ;;
@@ -197,6 +225,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --verify-only)
             VERIFY_ONLY=1
+            shift
+            ;;
+        --dry-run)
+            DRY_RUN=1
             shift
             ;;
         --self-test)
@@ -248,6 +280,12 @@ else
             ARCH_LIST=("${ARCH_NORMALIZED}")
             ;;
     esac
+fi
+
+if [[ ${#SELECTED[@]} -eq 0 && -n "${RUNTIME_ONLY_INPUT}" ]]; then
+    # 环境变量入口与 --only 等价；命令行显式 --only 已在上面解析，优先级更高。
+    log "使用环境变量 RUNTIME_ONLY=${RUNTIME_ONLY_INPUT}"
+    add_only "${RUNTIME_ONLY_INPUT}"
 fi
 
 if [[ ${#SELECTED[@]} -eq 0 ]]; then
@@ -853,6 +891,30 @@ run_self_test() {
     fi
     self_test_ok "架构归一化/白名单正确"
 
+    # 2b) 组件选择解析：--only 与 RUNTIME_ONLY 共用同一归一化规则（P1.4 起可跳过 node）。
+    local split_out
+    split_out="$(split_components 'aria2, 7z;node')"
+    if [[ "${split_out}" != $'aria2\n7z\nnode' ]]; then
+        self_test_fail "split_components 未按逗号/分号/空白归一: ${split_out}"
+        return 1
+    fi
+    split_out="$(split_components ' NODE ')"
+    if [[ "${split_out}" != "node" ]]; then
+        self_test_fail "split_components 未统一小写/去空白: ${split_out}"
+        return 1
+    fi
+    split_out="$(split_components 'aria2,,7z')"
+    if [[ "${split_out}" != $'aria2\n7z' ]]; then
+        self_test_fail "split_components 未忽略空闲项: ${split_out}"
+        return 1
+    fi
+    split_out="$(split_components '')"
+    if [[ -n "${split_out}" ]]; then
+        self_test_fail "split_components 对空输入应无输出: ${split_out}"
+        return 1
+    fi
+    self_test_ok "组件选择支持逗号/分号/空白分隔，--only 与 RUNTIME_ONLY 规则一致"
+
     # 3) SHA256 校验本身。
     tmp="$(mktemp -d "${TMP_BASE}/freedeckcy-runtime-selftest.XXXXXX")"
     printf 'selftest-%s' "$(date +%s)" >"${tmp}/payload"
@@ -1025,5 +1087,14 @@ fi
 if [[ "${VERIFY_ONLY}" -eq 1 ]]; then
     verify_installed_runtime
     exit $?
+fi
+if [[ "${DRY_RUN}" -eq 1 ]]; then
+    # 只打印计划：必须在依赖预检/下载之前返回，保证可离线验证参数（--only/RUNTIME_ONLY）。
+    log "dry-run（只校验参数并打印计划，不联网、不下载）"
+    log "输出目录: ${DEST}"
+    log "目标架构: ${ARCH_LIST[*]}"
+    log "下载组件: ${SELECTED[*]}"
+    printf 'PLAN arch=%s components=%s dest=%s\n' "${ARCH_LIST[*]}" "${SELECTED[*]}" "${DEST}"
+    exit 0
 fi
 main_runtime

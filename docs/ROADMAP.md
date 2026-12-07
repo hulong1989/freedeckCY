@@ -21,7 +21,7 @@
 | 1 | 拆分 `tianyi_service.py` | P0（工程健康） | ✅ 完成（v0.46.0） | 主文件 17,130 → **1,004 行**，<1,500 目标达成 |
 | 2 | CI 增加 `ruff` / `mypy` | P0（工程健康） | 中 | 高置信度 ruff + mypy 白名单已落地；扩大规则/类型覆盖待做 |
 | 3 | 云存档 plan/apply 与 HTTP handler 测试 | ✅ P1 已完成（v0.46.0） | 中 | 52 个 plan/apply 用例 + 10 个 HTTP handler 契约测试 |
-| 4 | 去掉 node 依赖（纯 Python 实现） | P1（可部署性） | 中 | 去掉约 90 MB 的 node 运行时与跨架构问题 |
+| 4 | 去掉 node 依赖（纯 Python 实现） | P1 MVP 完成（v0.47.0） | 中 | 纯 Python 云上传/分享已落地，Node 仅回退；下一步切默认无 node 包 |
 | 5 | release 自动化工作流 | P1（发布质量） | 小 | 可复现地打出可安装 zip |
 | 6 | 资源清单更新机制 | P2（内容运营） | 中 | 链接失效时无需重发版 |
 | 7 | ~~诊断页~~ ✅（v0.22.0） | ~~P2~~ | ~~中~~ | 用户能自助定位"为什么装不上"——已落地 QAM「诊断」页 |
@@ -89,7 +89,7 @@
 
 ---
 
-## 4. 去掉 node 依赖（P1）
+## 4. 去掉 node 依赖（P1 🟡 MVP 完成，默认包仍含 Node）
 
 **现状**：分享解析兜底（`backend/tianyi_share_resolver.js`）与云存档上传（`backend/tianyi_cloud_upload.js`）走 Node 子进程；`make runtime` 会把 Node v20 打进 zip（x86_64 单文件约 94 MB，aarch64 需另下）。
 
@@ -419,4 +419,4 @@
 - 架构与问题清单：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 与作者 v0.6 的能力对照：[ARCHITECTURE.md](ARCHITECTURE.md) §13
 - 本地开发、调试、故障排查：[DEVELOPMENT.md](DEVELOPMENT.md)
-- 当前测试基线：`make test` → 2951 tests（Linux CI；2026-12 v0.46.0）
+- 当前测试基线：`make test` → 3213 tests（Linux CI；2026-12 v0.46.0）

@@ -57,6 +57,25 @@ _JS_CLOUD_UPLOAD_RELATIVE_PATHS: Tuple[Tuple[str, str], ...] = (
     ("backend", "tianyi_cloud_upload.cjs"),
 )
 
+CLOUD_IMPL_ENV_VAR = "FREEDECKCY_CLOUD_IMPL"
+CLOUD_IMPL_CHOICES = ("auto", "python", "node")
+
+
+def resolve_cloud_impl(env: Optional[Dict[str, str]] = None) -> str:
+    """Resolve the cloud/share implementation switch.
+
+    Values: auto (Python first, Node only if Python modules are unavailable),
+    python (never touch Node), node (legacy Node path). Invalid/blank -> auto.
+    """
+    source = env if isinstance(env, dict) else os.environ
+    raw = str(source.get(CLOUD_IMPL_ENV_VAR, "auto") or "").strip().lower()
+    aliases = {"py": "python", "js": "node", "javascript": "node", "": "auto"}
+    raw = aliases.get(raw, raw)
+    if raw not in CLOUD_IMPL_CHOICES:
+        _LOGGER.warning("未知 %s=%r，回退 auto", CLOUD_IMPL_ENV_VAR, raw)
+        return "auto"
+    return raw
+
 @dataclass
 class ResolvedFile:
     """分享解析出的文件项。"""
@@ -1098,6 +1117,41 @@ async def get_user_account(cookie: str) -> Optional[str]:
     return account or None
 
 
+async def _resolve_share_via_python(share_url: str, cookie: str) -> ResolvedShare:
+    """Resolve a share with the pure-Python resolver."""
+    from tianyi_share_resolver import resolve_share_result  # lazy import
+
+    result = await resolve_share_result(share_url, cookie)
+    if not isinstance(result, dict) or not result.get("ok"):
+        message = str((result or {}).get("message") or (result or {}).get("error") or "分享解析失败")
+        diagnostics = (result or {}).get("diagnostics")
+        raise TianyiApiError(
+            message,
+            diagnostics=diagnostics if isinstance(diagnostics, dict) else {},
+        )
+    return _build_resolved_share_from_payload(result.get("data"))
+
+
+async def _resolve_share_fallback(share_url: str, cookie: str) -> ResolvedShare:
+    """Dispatch share resolution according to FREEDECKCY_CLOUD_IMPL.
+
+    auto: Python first, Node only when Python is unavailable or fails (read-only
+    fallback). python: never touch Node. node: legacy path.
+    """
+    impl = resolve_cloud_impl()
+    if impl == "node":
+        return await _resolve_share_via_js(share_url, cookie)
+    if impl == "python":
+        return await _resolve_share_via_python(share_url, cookie)
+    try:
+        return await _resolve_share_via_python(share_url, cookie)
+    except (ImportError, ModuleNotFoundError) as exc:
+        _LOGGER.warning("纯 Python 分享解析不可用，回退 Node: %s", exc)
+        return await _resolve_share_via_js(share_url, cookie)
+    except TianyiApiError as exc:
+        _LOGGER.info("纯 Python 分享解析失败，尝试 Node 只读兜底: %s", exc)
+        return await _resolve_share_via_js(share_url, cookie)
+
 async def resolve_share(
     share_url: str,
     cookie: str,
@@ -1374,15 +1428,15 @@ async def resolve_share(
         if not share_id:
             js_error = ""
             try:
-                js_resolved = await _resolve_share_via_js(share_url, cookie)
+                js_resolved = await _resolve_share_fallback(share_url, cookie)
                 _append_attempt(
                     attempts,
-                    step="js_fallback",
-                    endpoint="/backend/tianyi_share_resolver.js",
+                    step="local_fallback",
+                    endpoint="local_fallback",
                     ok=True,
                     share_id=js_resolved.share_id,
                     host="local_js_resolver",
-                    method="NODE",
+                    method="LOCAL_FALLBACK",
                     profile="gamebox_like_js",
                 )
                 return js_resolved
@@ -1390,12 +1444,12 @@ async def resolve_share(
                 js_error = str(exc)
                 _append_attempt(
                     attempts,
-                    step="js_fallback",
-                    endpoint="/backend/tianyi_share_resolver.js",
+                    step="local_fallback",
+                    endpoint="local_fallback",
                     ok=False,
                     message=js_error,
                     host="local_js_resolver",
-                    method="NODE",
+                    method="LOCAL_FALLBACK",
                     profile="gamebox_like_js",
                 )
 
@@ -1406,7 +1460,7 @@ async def resolve_share(
             elif last_share_error:
                 message = f"{message}（{last_share_error}）"
             elif js_error:
-                message = f"{message}（JS兜底失败: {js_error}）"
+                message = f"{message}（本地兜底失败: {js_error}）"
             raise TianyiApiError(
                 message,
                 diagnostics={
@@ -1514,15 +1568,15 @@ async def resolve_share(
                     list_payload = await _request_list_payload(retry_params, step_name="list_share_dir_retry_root")
                 except TianyiApiError as second_error:
                     try:
-                        js_resolved = await _resolve_share_via_js(share_url, cookie)
+                        js_resolved = await _resolve_share_fallback(share_url, cookie)
                         _append_attempt(
                             attempts,
-                            step="js_fallback_on_list_error",
-                            endpoint="/backend/tianyi_share_resolver.js",
+                            step="local_fallback_on_list_error",
+                            endpoint="local_fallback",
                             ok=True,
                             share_id=js_resolved.share_id,
                             host="local_js_resolver",
-                            method="NODE",
+                            method="LOCAL_FALLBACK",
                             profile="gamebox_like_js",
                             message=f"python_list_failed: {second_error}",
                         )
@@ -1531,11 +1585,11 @@ async def resolve_share(
                         js_list_error = str(js_exc)
                         _append_attempt(
                             attempts,
-                            step="js_fallback_on_list_error",
-                            endpoint="/backend/tianyi_share_resolver.js",
+                            step="local_fallback_on_list_error",
+                            endpoint="local_fallback",
                             ok=False,
                             host="local_js_resolver",
-                            method="NODE",
+                            method="LOCAL_FALLBACK",
                             profile="gamebox_like_js",
                             message=js_list_error,
                         )
@@ -1544,25 +1598,25 @@ async def resolve_share(
                         raise TianyiApiError(
                             "解析失败：该分享可能需要提取码，请补充 ?pwd= 后重试"
                             + f"（{first_error}; {second_error}"
-                            + (f"; JS兜底失败: {js_list_error}" if js_list_error else "")
+                            + (f"; 本地兜底失败: {js_list_error}" if js_list_error else "")
                             + "）",
                             diagnostics={"share_code": share_code, "share_url": share_url, "attempts": attempts},
                         ) from second_error
                     raise TianyiApiError(
-                        str(second_error) + (f"（JS兜底失败: {js_list_error}）" if js_list_error else ""),
+                        str(second_error) + (f"（本地兜底失败: {js_list_error}）" if js_list_error else ""),
                         diagnostics={"share_code": share_code, "share_url": share_url, "attempts": attempts},
                     ) from second_error
             else:
                 try:
-                    js_resolved = await _resolve_share_via_js(share_url, cookie)
+                    js_resolved = await _resolve_share_fallback(share_url, cookie)
                     _append_attempt(
                         attempts,
-                        step="js_fallback_on_list_error",
-                        endpoint="/backend/tianyi_share_resolver.js",
+                        step="local_fallback_on_list_error",
+                        endpoint="local_fallback",
                         ok=True,
                         share_id=js_resolved.share_id,
                         host="local_js_resolver",
-                        method="NODE",
+                        method="LOCAL_FALLBACK",
                         profile="gamebox_like_js",
                         message=f"python_list_failed: {first_error}",
                     )
@@ -1571,11 +1625,11 @@ async def resolve_share(
                     js_list_error = str(js_exc)
                     _append_attempt(
                         attempts,
-                        step="js_fallback_on_list_error",
-                        endpoint="/backend/tianyi_share_resolver.js",
+                        step="local_fallback_on_list_error",
+                        endpoint="local_fallback",
                         ok=False,
                         host="local_js_resolver",
-                        method="NODE",
+                        method="LOCAL_FALLBACK",
                         profile="gamebox_like_js",
                         message=js_list_error,
                     )
@@ -1584,12 +1638,12 @@ async def resolve_share(
                     raise TianyiApiError(
                         "解析失败：该分享可能需要提取码，请补充 ?pwd= 后重试"
                         + f"（{first_error}"
-                        + (f"; JS兜底失败: {js_list_error}" if js_list_error else "")
+                        + (f"; 本地兜底失败: {js_list_error}" if js_list_error else "")
                         + "）",
                         diagnostics={"share_code": share_code, "share_url": share_url, "attempts": attempts},
                     ) from first_error
                 raise TianyiApiError(
-                    str(first_error) + (f"（JS兜底失败: {js_list_error}）" if js_list_error else ""),
+                    str(first_error) + (f"（本地兜底失败: {js_list_error}）" if js_list_error else ""),
                     diagnostics={"share_code": share_code, "share_url": share_url, "attempts": attempts},
                 ) from first_error
 
@@ -2019,6 +2073,23 @@ async def fetch_session_key(cookie: str, access_token: str = "") -> str:
     raise TianyiApiError("未获取到 sessionKey，请重新登录后重试", diagnostics={"attempts": attempts})
 
 
+
+def _parse_cloud_helper_envelope(result: object, *, source: str) -> Dict[str, object]:
+    """Parse the JS-compatible {ok,data|error,diagnostics} envelope."""
+    if not isinstance(result, dict):
+        raise TianyiApiError(f"云端操作输出结构异常（{source}）")
+    if not bool(result.get("ok", False)):
+        error_message = str(result.get("error", "") or f"云端操作失败（{source}）").strip()
+        diagnostics = result.get("diagnostics")
+        if isinstance(diagnostics, dict) and diagnostics:
+            raise TianyiApiError(error_message, diagnostics=diagnostics)
+        raise TianyiApiError(error_message)
+    data = result.get("data")
+    if not isinstance(data, dict):
+        raise TianyiApiError(f"云端操作结果缺少 data（{source}）")
+    return dict(data)
+
+
 async def _invoke_cloud_helper_via_js(
     *,
     action: str,
@@ -2104,18 +2175,77 @@ async def _invoke_cloud_helper_via_js(
     if not isinstance(result, dict):
         raise TianyiApiError("云上传脚本输出结构异常")
 
-    if not bool(result.get("ok", False)):
-        error_message = str(result.get("error", "") or "云上传失败").strip()
-        diagnostics = result.get("diagnostics")
-        if isinstance(diagnostics, dict) and diagnostics:
-            raise TianyiApiError(error_message, diagnostics=diagnostics)
-        raise TianyiApiError(error_message)
+    return _parse_cloud_helper_envelope(result, source=f"node:{os.path.basename(script_path)}")
 
-    data = result.get("data")
-    if not isinstance(data, dict):
-        raise TianyiApiError("云上传脚本缺少 data")
-    return data
+async def _invoke_cloud_helper_via_python(
+    *,
+    action: str,
+    payload: Dict[str, object],
+    timeout_seconds: float = 360.0,
+) -> Dict[str, object]:
+    """Run one cloud action through the pure-Python implementation."""
+    from tianyi_cloud_upload import run_action  # lazy: keep node-only installs working
 
+    normalized_action = str(action or "").strip().lower() or "upload"
+    normalized_payload: Dict[str, object] = {"action": normalized_action}
+    for key, value in dict(payload or {}).items():
+        normalized_payload[str(key)] = value
+    result = await run_action(normalized_payload, timeout_seconds=max(30.0, float(timeout_seconds or 360.0)))
+    return _parse_cloud_helper_envelope(result, source="python")
+
+
+async def _invoke_cloud_helper(
+    *,
+    action: str,
+    payload: Dict[str, object],
+    timeout_seconds: float = 360.0,
+) -> Dict[str, object]:
+    """Dispatch a cloud action according to FREEDECKCY_CLOUD_IMPL."""
+    impl = resolve_cloud_impl()
+    if impl == "node":
+        return await _invoke_cloud_helper_via_js(
+            action=action, payload=payload, timeout_seconds=timeout_seconds
+        )
+    if impl == "python":
+        return await _invoke_cloud_helper_via_python(
+            action=action, payload=payload, timeout_seconds=timeout_seconds
+        )
+    try:
+        return await _invoke_cloud_helper_via_python(
+            action=action, payload=payload, timeout_seconds=timeout_seconds
+        )
+    except (ImportError, ModuleNotFoundError) as exc:
+        _LOGGER.warning("纯 Python 云端实现不可用，回退 Node: %s", exc)
+        return await _invoke_cloud_helper_via_js(
+            action=action, payload=payload, timeout_seconds=timeout_seconds
+        )
+
+
+async def _upload_archive_via_impl(
+    *,
+    cookie: str,
+    access_token: str,
+    session_key: str,
+    local_file_path: str,
+    remote_folder_parts: Sequence[str],
+    remote_name: str,
+) -> Dict[str, object]:
+    return await _invoke_cloud_helper(
+        action="upload",
+        payload={
+            "cookie": str(cookie or "").strip(),
+            "access_token": str(access_token or "").strip(),
+            "session_key": str(session_key or "").strip(),
+            "local_file_path": str(local_file_path or "").strip(),
+            "remote_folder_parts": [
+                str(item or "").strip()
+                for item in list(remote_folder_parts or [])
+                if str(item or "").strip()
+            ],
+            "remote_name": str(remote_name or "").strip(),
+        },
+        timeout_seconds=360.0,
+    )
 
 async def _upload_archive_via_js(
     *,
@@ -2167,7 +2297,7 @@ async def upload_archive_to_cloud(
     access_token = await fetch_access_token(normalized_cookie)
     session_key = await fetch_session_key(normalized_cookie, access_token)
 
-    data = await _upload_archive_via_js(
+    data = await _upload_archive_via_impl(
         cookie=normalized_cookie,
         access_token=access_token,
         session_key=session_key,
@@ -2201,7 +2331,7 @@ async def list_cloud_archives(
     access_token = await fetch_access_token(normalized_cookie)
     session_key = await fetch_session_key(normalized_cookie, access_token)
 
-    data = await _invoke_cloud_helper_via_js(
+    data = await _invoke_cloud_helper(
         action="list_versions",
         payload={
             "cookie": normalized_cookie,
@@ -2254,7 +2384,7 @@ async def download_cloud_archive(
     access_token = await fetch_access_token(normalized_cookie)
     session_key = await fetch_session_key(normalized_cookie, access_token)
 
-    data = await _invoke_cloud_helper_via_js(
+    data = await _invoke_cloud_helper(
         action="download_file",
         payload={
             "cookie": normalized_cookie,

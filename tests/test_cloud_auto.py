@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -178,6 +180,10 @@ def test_cloud_save_fingerprint_detects_changes(tmp_path):
     assert first
 
     save_file.write_bytes(b"two")
+    # 指纹用 mtime_ns 而不是内容哈希；部分文件系统/Windows 的写入时间戳分辨率较粗，
+    # 显式推进 mtime，避免同一 tick 内写入导致测试偶发失败。
+    future = time.time() + 1
+    os.utime(save_file, (future, future))
     second = service._cloud_save_fingerprint([str(save_dir)])
     assert second and second != first
 

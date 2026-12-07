@@ -67,13 +67,13 @@ This document is for secondary developers and corresponds to freedeckCY **v0.37.
 | `src/index.tsx` | All React code: QAM main panel, settings page, playtime injection into the Steam library page, global game event listeners |
 | `defaults/tianyi_library_ui/` | Local Vue game library (browse on open, platform/category filters, **pagination/sorting**, **installed tab**, diagnostics export / update-check toolbar, gamepad focus sequence, non-PC platforms only prompt instead of installing) and the QR login bridge (no build step; edit directly) |
 | `defaults/tianyi_catalog/gamebox_all_links_*.csv` | Resource catalog shipped with the plugin (`game_id,title,categories,down_url,pwd,openpath,filesize_z`, etc.) |
-| `scripts/fetch_runtime.sh` | Downloads aria2c / 7zz / node into `defaults/runtime/` (invoked by `make runtime`) |
-| `scripts/package.sh` | Assembles the Decky plugin zip into `dist-artifacts/` (invoked by `make package`); `PACKAGE_ARCH=x86_64|aarch64|all` controls the target architecture and artifact suffix |
+| `scripts/fetch_runtime.sh` | Downloads aria2c / 7zz / node into `defaults/runtime/` (invoked by `make runtime`); `--only`/`RUNTIME_ONLY` can skip node (node-free builds, P1.4) |
+| `scripts/package.sh` | Assembles the Decky plugin zip into `dist-artifacts/` (invoked by `make package`); `PACKAGE_ARCH=x86_64|aarch64|all` controls the target architecture and artifact suffix; `RUNTIME_ONLY`/`--only` controls which runtime components are packaged (all by default) |
 | `scripts/fetch_ludusavi_manifest.py` | Downloads the upstream YAML and converts the Ludusavi save manifest to `defaults/ludusavi/manifest.json.gz` (invoked by `make ludusavi-manifest`; PyYAML is needed only at build time) |
 | `scripts/doctor.sh` | Environment diagnostics (read-only, invoked by `make doctor`): system/Python/runtime/Steam/state/logs/ports/network |
 | `scripts/normalize_catalog_categories.py` | Cleans catalog `categories` in place (strip platform names / dedupe / emulator fallback; `--check` only reports differences) |
 | `scripts/validate_catalog.py` | Catalog data health check (duplicates/invalid links/empty titles/platform names mixed into categories/cover coverage/platform distribution/total size; `--strict` used by CI) |
-| `tests/` | pytest unit tests (2951 cases; native-library paths are verified by the frontend build): **gamewatch state machine / Ludusavi matching and parsing / auto-upload triggers and fingerprints / emulator save discovery (per-game vs shared, toggles) / restore plans / PSP-PS3-3DS splitting / PS1 multi-disc m3u**, catalog parsing/platform filters/sorting, installed list/diagnostics export/update check, **10-platform plans/ROM lookup/wrappers/registry/BIOS/architecture allowlist/BIOS deployment and portable config, submission validation/merging, Baidu QR login/Cookie + OpenAPI fallback (source detection/QR/plans/headers/auth-code exchange)**, category cleanup, DroidDeck detection/Proton parsing/dual Steam roots, VDF, state store, cloud-save versions, install pipeline, grouping semantics, restart recovery, multi-volume detection, aria2 runtime, multi-library detection, uninstall/compatdata, **install reliability (environment preflight/verify/repair/health/diagnostics/source fallback)**, security boundary, and other offline logic |
+| `tests/` | pytest unit tests (3213 cases; native-library paths are verified by the frontend build): **gamewatch state machine / Ludusavi matching and parsing / auto-upload triggers and fingerprints / emulator save discovery (per-game vs shared, toggles) / restore plans / PSP-PS3-3DS splitting / PS1 multi-disc m3u**, catalog parsing/platform filters/sorting, installed list/diagnostics export/update check, **10-platform plans/ROM lookup/wrappers/registry/BIOS/architecture allowlist/BIOS deployment and portable config, submission validation/merging, Baidu QR login/Cookie + OpenAPI fallback (source detection/QR/plans/headers/auth-code exchange)**, category cleanup, DroidDeck detection/Proton parsing/dual Steam roots, VDF, state store, cloud-save versions, install pipeline, grouping semantics, restart recovery, multi-volume detection, aria2 runtime, multi-library detection, uninstall/compatdata, **install reliability (environment preflight/verify/repair/health/diagnostics/source fallback)**, security boundary, and other offline logic |
 | `clear_freedeckcy_tasks.sh` | Ops script: clears the `tasks` in `state.json` (uses `$HOME`; the path can be overridden with `FREEDECKCY_STATE_FILE`) |
 | `docs/DROIDDECK.md` | DroidDeck (Android/ARM64) install, build, feature support, and troubleshooting guide (v0.4.0) |
 | `gl/` | Data hand-collected by the author (historical CSV, emulator share links); **not read by the code**, can be ignored |
@@ -214,6 +214,7 @@ The repository **does not commit** runtime binaries (`.gitignore` excludes `defa
 ```bash
 make runtime                      # download aria2c + 7zz + node for the local architecture into defaults/runtime/
 make runtime ARCH=all             # download both x86_64 and aarch64
+make runtime RUNTIME_ONLY=aria2,7z   # aria2c + 7zz only (no node; for node-free P1.4 builds)
 make help                         # list all make targets and variables
 bash scripts/fetch_runtime.sh --help   # view script-level options
 ```
@@ -224,9 +225,13 @@ bash scripts/fetch_runtime.sh --help   # view script-level options
 bash scripts/fetch_runtime.sh --only 7z                  # download 7zz only
 bash scripts/fetch_runtime.sh --only aria2 --arch x86_64 # download aria2c only
 bash scripts/fetch_runtime.sh --only node --arch aarch64 # download node only
+bash scripts/fetch_runtime.sh --only aria2,7z            # download aria2c + 7zz only (skip node)
+RUNTIME_ONLY=aria2,7z bash scripts/fetch_runtime.sh      # equivalent env-var form (forwarded by make/CI)
 bash scripts/fetch_runtime.sh --force                    # ignore existing files and force re-download
 bash scripts/fetch_runtime.sh --dest /tmp/runtime        # custom output directory (default <repo>/defaults/runtime)
 ```
+
+`--only` / `RUNTIME_ONLY` accepts only `aria2|7z|node` (comma/space separated, repeatable); **when unset it still downloads all three components, so the default behavior is unchanged**. Since P1.4, cloud-save upload and share resolution default to the pure-Python implementations with node only as a fallback, so node-free builds can skip the node download with `RUNTIME_ONLY=aria2,7z` (or `--only aria2,7z`); an already installed runtime can be verified for the selected components only with `RUNTIME_ONLY=aria2,7z bash scripts/verify_runtime.sh`.
 
 On-disk layout (the code looks them up in this order, highest priority first):
 
@@ -312,6 +317,8 @@ The code prefers these bundled runtimes and falls back to system commands (`aria
 make package                            # → dist-artifacts/freedeckCY-v<version>.zip
 make package PACKAGE_ARGS=--build-ui    # run pnpm build first, then package
 make package PACKAGE_ARGS="--out-dir /tmp/freedeckcy-build"
+make package RUNTIME_ONLY=aria2,7z      # package without node (node is still included by default)
+RUNTIME_ONLY=aria2,7z bash scripts/package.sh   # equivalent (also supports --only aria2,7z)
 bash scripts/package.sh --help          # view all options
 ```
 
@@ -320,6 +327,7 @@ bash scripts/package.sh --help          # view all options
 - The packaging script excludes `__pycache__`, `*.pyc`, `.DS_Store`, `node_modules`, `.git`, `tests`, `scripts`, `.github`, `docs`, `gl`, `dist-artifacts` (anything outside the whitelist is not packaged);
 - By default it reuses the committed `dist/index.js` and does not force a `pnpm build`; use `bash scripts/package.sh --build-ui` when the frontend needs rebuilding (requires pnpm on PATH);
 - If `make runtime` has been run, `defaults/runtime/` is packed into the zip as well (this is the key to offline installation); therefore `make clean` **keeps** `defaults/runtime/` by default, and `make clean CLEAN_RUNTIME=1` is needed to delete it;
+- `RUNTIME_ONLY` / `--only` controls which runtime components are packaged (`aria2|7z|node`, comma/space separated, all by default): unselected component directories are removed from the zip and `runtime-manifest.txt` is trimmed accordingly; `make package RUNTIME_ONLY=aria2,7z` produces a node-free package (about 90MB smaller); node-free packages use the pure-Python upload/share implementations, and the Node fallback needs a system node or `FREEDECKCY_NODE_BIN` on the target machine. Note: **default packaging and the release workflow / `check_release.py` still require node**, so a node-free release needs the release pipeline adjusted as well;
 - Custom output directory: `bash scripts/package.sh --out-dir /tmp/freedeckcy-build`;
 - If `defaults/runtime/` is not prepared, the script only warns and does not fail — but the resulting package will still lack runtimes on the target machine, so run `make runtime` first; a missing `defaults/ludusavi/manifest.json.gz` also only warns (auto cloud save falls back to scanning plain Proton directories), but release packages should include it (`make ludusavi-manifest`);
 - Installation: Decky Loader → Settings → Developer → install plugin from zip (wording differs slightly between Decky versions), or extract to `~/homebrew/plugins/freedeckCY/` and restart the plugin loader.
@@ -333,9 +341,14 @@ make runtime ARCH=aarch64      # defaults/runtime/{aria2,7z,node}/aarch64/… (o
 make package-droiddeck         # = PACKAGE_ARCH=aarch64 bash scripts/package.sh
                                # → dist-artifacts/freedeckCY-v<version>-arm64.zip
 
+# P1.4 node-free builds (prepare/package aria2c + 7zz only)
+make runtime ARCH=aarch64 RUNTIME_ONLY=aria2,7z
+make package-droiddeck RUNTIME_ONLY=aria2,7z
+
 # equivalent low-level invocations (PACKAGE_ARGS can be passed additionally)
 PACKAGE_ARCH=aarch64 bash scripts/package.sh
 PACKAGE_ARCH=all     bash scripts/package.sh   # → ...-universal.zip (both x86_64 + aarch64 kept)
+RUNTIME_ONLY=aria2,7z PACKAGE_ARCH=aarch64 bash scripts/package.sh   # arm64 without node
 ```
 
 - `PACKAGE_ARCH` values: `x86_64` (default, no suffix) / `aarch64` (`-arm64`) / `all` (`-universal`); single-architecture packaging trims `defaults/runtime/{aria2,7z,node}/*/<other arch>` so the package size does not double; the plugin package does not include emulators — they are downloaded online on first install;
@@ -1268,7 +1281,7 @@ cd .. && bash scripts/doctor.sh | grep -A2 '日志'          # make doctor print
 
 ## 10. Pre-Submit Checklist
 
-- [ ] `make test` (or `.venv/bin/pytest -q`) is all green (currently 2951 cases);
+- [ ] `make test` (or `.venv/bin/pytest -q`) is all green (currently 3213 cases);
 - [ ] After changing runtime/Steam/uninstall-related code, run `make doctor` once to confirm the environment self-check is normal;
 - [ ] After changing catalog data, run `make normalize-catalog` and `make validate-catalog` (CI runs `--strict`);
 - [ ] After changing Ludusavi-manifest-related code, confirm `defaults/ludusavi/manifest.json.gz` exists and ships with the package (release packages should bundle it), and run `tests/test_cloud_auto.py` locally;

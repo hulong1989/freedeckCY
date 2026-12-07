@@ -8,6 +8,9 @@
 # 排除：__pycache__、*.pyc、.DS_Store、node_modules、.git、tests、scripts、
 #       .github、docs、gl、dist-artifacts（以及打包白名单之外的一切）。
 # 默认复用已提交的 dist/index.js；只有传入 --build-ui 才执行 pnpm build。
+# 运行时组件选择（P1.4）：留空（默认）时仍打包 aria2/7z/node，行为不变；
+# 设置 RUNTIME_ONLY=aria2,7z 或 --only aria2,7z 时未选中的组件目录会从 staging
+# 移除，runtime-manifest.txt 同步裁剪，便于打无 node 的包。
 # 没有 zip 命令的环境（如 Windows/Git Bash）自动回退到 Python 标准库 zipfile
 # （scripts/zip_dir.py，解释器取 PYTHON_BIN 或 python3/python）；有 zip 时行为不变。
 set -euo pipefail
@@ -19,9 +22,16 @@ DEFAULT_OUT_DIR="$REPO_ROOT/dist-artifacts"
 OUT_DIR="$DEFAULT_OUT_DIR"
 OUT_DIR_INPUT=""
 BUILD_UI=0
+# 运行时组件白名单（RUNTIME_ONLY 环境变量 / --only 选项）：留空=全部 aria2,7z,node。
+RUNTIME_ONLY_INPUT="${RUNTIME_ONLY:-}"
+ONLY_FROM_CLI=0
+RUNTIME_COMPONENTS=()
 STAGE=""
 TMP_BASE="${TMPDIR:-/tmp}"
 TMP_BASE="${TMP_BASE%/}"
+
+# 运行时组件全集（顺序固定：清单/日志输出稳定）。
+RUNTIME_ALL_COMPONENTS=(aria2 7z node)
 
 # 打包进入 zip 根的顶层目录（按顺序复制）。
 PACKAGE_DIRS=(dist py_modules backend defaults)
@@ -50,16 +60,22 @@ usage() {
 环境变量:
   PACKAGE_ARCH       目标架构：x86_64（默认）| aarch64 | all
                      aarch64 产物名带 -arm64 后缀；all 产物名带 -universal 后缀
+  RUNTIME_ONLY       进包的运行时组件：留空=全部（aria2,7z,node，默认行为不变）；
+                     如 RUNTIME_ONLY=aria2,7z 则 zip 内不含 node（P1.4 无 node 构建）
   PYTHON_BIN         回退打包用的 Python 解释器路径；默认自动探测 python3/python
                      （只在系统没有 zip 命令时使用，有 zip 时行为不变）
 
 选项:
   --build-ui         打包前执行 `pnpm build` 重新构建前端（需要 pnpm；默认不构建）
+  --only <组件>      只打包指定运行时组件（aria2|7z|node，可逗号/空格分隔，可重复；
+                     等价于 RUNTIME_ONLY 环境变量；默认全部）
   --out-dir <目录>   输出目录，默认 <repo>/dist-artifacts
   -h, --help         显示本帮助并退出
 
 示例:
   bash scripts/package.sh
+  RUNTIME_ONLY=aria2,7z bash scripts/package.sh   # 不含 node 的包
+  bash scripts/package.sh --only aria2,7z          # 等价写法
   bash scripts/package.sh --build-ui
   bash scripts/package.sh --out-dir /tmp/freedeckcy-build
 
@@ -68,6 +84,9 @@ usage() {
   没有 zip 命令时（如 Windows/Git Bash）改用 PYTHON_BIN/python3/python 执行
   scripts/zip_dir.py 以标准库 zipfile 生成 zip，顶层目录与排除规则保持一致；
   退出时自动清理临时目录。
+  RUNTIME_ONLY / --only 控制进包的运行时组件：未选中的组件目录会从 zip 移除，
+  runtime-manifest.txt 同步裁剪；不含 node 的包在上传/分享时依赖纯 Python 实现，
+  Node 实现仅作回退（需目标机系统 node 或 FREEDECKCY_NODE_BIN）。
   产物旁会生成 <zip>.sha256（供发布/校验使用）；若 defaults/runtime 存在但缺少
   runtime-manifest.txt，会提示重跑 make runtime（verify_runtime.sh 依赖它校验版本）。
 EOF
@@ -94,6 +113,26 @@ while [[ $# -gt 0 ]]; do
             ;;
         --build-ui)
             BUILD_UI=1
+            shift
+            ;;
+        --only)
+            [[ $# -ge 2 ]] || die "--only 需要一个值（aria2|7z|node，可逗号分隔）"
+            if [[ "${ONLY_FROM_CLI}" -eq 0 ]]; then
+                # 命令行首次 --only 覆盖 RUNTIME_ONLY 环境变量；重复 --only 追加。
+                RUNTIME_ONLY_INPUT="$2"
+                ONLY_FROM_CLI=1
+            else
+                RUNTIME_ONLY_INPUT="${RUNTIME_ONLY_INPUT},$2"
+            fi
+            shift 2
+            ;;
+        --only=*)
+            if [[ "${ONLY_FROM_CLI}" -eq 0 ]]; then
+                RUNTIME_ONLY_INPUT="${1#*=}"
+                ONLY_FROM_CLI=1
+            else
+                RUNTIME_ONLY_INPUT="${RUNTIME_ONLY_INPUT},${1#*=}"
+            fi
             shift
             ;;
         --out-dir)
@@ -123,6 +162,58 @@ if [[ -n "$OUT_DIR_INPUT" ]]; then
     esac
 fi
 [[ -n "$OUT_DIR" ]] || die "--out-dir 不能为空"
+
+# ---- 运行时组件选择（RUNTIME_ONLY 环境变量 / --only 选项） ------------------
+# 留空 = 全部 aria2,7z,node（默认行为不变）；显式指定时只打包选中的组件，
+# 未选中的组件目录与 runtime-manifest.txt 条目会从 staging 移除（见下方组装流程）。
+split_runtime_components() { # raw -> 每行一个组件（逗号/分号/空白分隔，小写、去空项）
+    local raw="${1:-}" item
+    # 末尾补换行：否则 while read 会丢掉没有行尾的最后一项（如 "bogus" / "aria2,7z"）。
+    printf '%s\n' "${raw}" | tr ',;[:space:]' '\n' | while IFS= read -r item; do
+        item="$(printf '%s' "${item}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+        [[ -n "${item}" ]] && printf '%s\n' "${item}"
+    done
+    return 0
+}
+
+runtime_component_enabled() { # comp
+    local comp="$1" item
+    for item in "${RUNTIME_COMPONENTS[@]}"; do
+        [[ "${item}" == "${comp}" ]] && return 0
+    done
+    return 1
+}
+
+runtime_binary_name() { # comp -> defaults/runtime 内的二进制文件名
+    case "$1" in
+        aria2) printf 'aria2c' ;;
+        7z) printf '7zz' ;;
+        node) printf 'node' ;;
+        *) printf '' ;;
+    esac
+}
+
+if [[ -n "${RUNTIME_ONLY_INPUT}" ]]; then
+    _only_items="$(split_runtime_components "${RUNTIME_ONLY_INPUT}")"
+    while IFS= read -r _item; do
+        [[ -n "${_item}" ]] || continue
+        case "${_item}" in
+            aria2 | 7z | node) ;;
+            *) die "RUNTIME_ONLY/--only 只接受 aria2|7z|node（可重复或逗号分隔），收到: ${_item}" ;;
+        esac
+    done <<<"${_only_items}"
+    # 按固定顺序（aria2 7z node）收集，顺带去重，保证清单/日志输出稳定。
+    for _component in "${RUNTIME_ALL_COMPONENTS[@]}"; do
+        if grep -qx -- "${_component}" <<<"${_only_items}"; then
+            RUNTIME_COMPONENTS+=("${_component}")
+        fi
+    done
+    [[ ${#RUNTIME_COMPONENTS[@]} -gt 0 ]] ||
+        die "RUNTIME_ONLY/--only 需要至少一个组件（可用: aria2|7z|node）"
+    log "运行时组件: ${RUNTIME_COMPONENTS[*]}（RUNTIME_ONLY/--only；未选中的组件不会打包）"
+else
+    RUNTIME_COMPONENTS=("${RUNTIME_ALL_COMPONENTS[@]}")
+fi
 
 # ---- 打包工具选择 -----------------------------------------------------------
 # zip：Linux/CI 优先使用系统 zip；Windows/Git Bash 等没有 zip 的环境回退到
@@ -247,16 +338,21 @@ runtime_has_binary() { # comp_file_name arch
 }
 
 warn_missing_runtime() { # arch
-    local arch="$1"
-    runtime_has_binary aria2c "${arch}" || warn "defaults/runtime/${arch}/ 中没有 aria2c：建议先 bash scripts/fetch_runtime.sh --arch ${arch}"
-    runtime_has_binary 7zz "${arch}" || warn "defaults/runtime/${arch}/ 中没有 7zz：建议先 bash scripts/fetch_runtime.sh --arch ${arch}"
-    runtime_has_binary node "${arch}" || warn "defaults/runtime/${arch}/ 中没有 node：建议先 bash scripts/fetch_runtime.sh --arch ${arch}"
+    local arch="$1" _component _name
+    for _component in "${RUNTIME_COMPONENTS[@]}"; do
+        _name="$(runtime_binary_name "${_component}")"
+        runtime_has_binary "${_name}" "${arch}" ||
+            warn "defaults/runtime/${arch}/ 中没有 ${_name}：建议先 bash scripts/fetch_runtime.sh --arch ${arch} --only ${_component}"
+    done
 }
 
 if [[ ! -d "$REPO_ROOT/defaults/runtime" ]]; then
-    warn "defaults/runtime/ 不存在：插件将回退系统 aria2c/7zz/node，Steam Deck 上通常没有。"
+    warn "defaults/runtime/ 不存在：插件将回退系统命令（本次打包运行时组件: ${RUNTIME_COMPONENTS[*]}），Steam Deck 上通常没有。"
     warn "建议先执行: bash scripts/fetch_runtime.sh（或 make runtime）"
 else
+    if [[ -n "${RUNTIME_ONLY_INPUT}" ]]; then
+        log "按 RUNTIME_ONLY/--only 只打包运行时组件: ${RUNTIME_COMPONENTS[*]}（其余组件不进入 zip）"
+    fi
     if [[ "$PACKAGE_ARCH" == "all" ]]; then
         # universal 包必须两套运行时都在，否则 ARM/x86 用户装上去会缺二进制。
         for _arch in x86_64 aarch64; do
@@ -326,9 +422,36 @@ for _d in "${PACKAGE_DIRS[@]}"; do
     copy_tree "$_d"
 done
 
+# RUNTIME_ONLY / --only：未选中的运行时组件不进入 zip（默认包含全部，行为不变）。
+# 同时裁剪 runtime-manifest.txt，避免清单声明了未打包的组件（verify_runtime.sh 会据此校验）。
+if [[ -n "${RUNTIME_ONLY_INPUT}" && -d "$PLUGIN_ROOT/defaults/runtime" ]]; then
+    for _component in "${RUNTIME_ALL_COMPONENTS[@]}"; do
+        runtime_component_enabled "${_component}" && continue
+        _component_dir="$PLUGIN_ROOT/defaults/runtime/${_component}"
+        [[ -e "${_component_dir}" ]] || continue
+        rm -rf -- "${_component_dir}"
+        log "按 RUNTIME_ONLY/--only 排除运行时组件: ${_component}"
+    done
+    _staged_manifest="$PLUGIN_ROOT/defaults/runtime/runtime-manifest.txt"
+    if [[ -f "${_staged_manifest}" ]]; then
+        _trimmed_manifest="${_staged_manifest}.tmp.$$"
+        while IFS= read -r _manifest_line; do
+            case "${_manifest_line}" in
+                aria2=* | 7z=* | node=*)
+                    _manifest_component="${_manifest_line%%=*}"
+                    runtime_component_enabled "${_manifest_component}" || continue
+                    ;;
+            esac
+            printf '%s\n' "${_manifest_line}"
+        done <"${_staged_manifest}" >"${_trimmed_manifest}"
+        mv -f "${_trimmed_manifest}" "${_staged_manifest}"
+        log "已按 RUNTIME_ONLY/--only 裁剪 runtime-manifest.txt"
+    fi
+fi
+
 # 单架构打包：删掉 defaults/runtime 下其它架构，避免包体积翻倍
 if [[ "$PACKAGE_ARCH" != "all" && -d "$PLUGIN_ROOT/defaults/runtime" ]]; then
-    for _component in aria2 7z node; do
+    for _component in "${RUNTIME_COMPONENTS[@]}"; do
         _dir="$PLUGIN_ROOT/defaults/runtime/$_component"
         [[ -d "$_dir" ]] || continue
         find "$_dir" -mindepth 1 -maxdepth 1 -type d ! -name "$PACKAGE_ARCH" -exec rm -rf {} + 2>/dev/null || true
@@ -350,7 +473,13 @@ if command -v file >/dev/null 2>&1; then
             aarch64) _elf_pattern="aarch64" ;;
             *) continue ;;
         esac
-        for _rel in "aria2/aria2c" "7z/7zz" "node/bin/node"; do
+        for _component in "${RUNTIME_COMPONENTS[@]}"; do
+            case "${_component}" in
+                aria2) _rel="aria2/aria2c" ;;
+                7z) _rel="7z/7zz" ;;
+                node) _rel="node/bin/node" ;;
+                *) continue ;;
+            esac
             _bin="$PLUGIN_ROOT/defaults/runtime/${_rel%%/*}/${_arch}/${_rel#*/}"
             [[ -f "$_bin" ]] || continue
             if ! file "$_bin" | grep -q "$_elf_pattern"; then
@@ -488,7 +617,13 @@ else
 fi
 
 log "打包完成: ${OUT_ZIP} (${ZIP_MB} MB)"
+if [[ -n "${RUNTIME_ONLY_INPUT}" ]]; then
+    log "运行时组件: ${RUNTIME_COMPONENTS[*]}（RUNTIME_ONLY/--only；未选中的组件未进入 zip）"
+    if ! runtime_component_enabled node; then
+        log "本包不含 node 运行时：云存档上传/分享解析走纯 Python 实现，Node 实现仅作回退（需目标机系统 node 或 FREEDECKCY_NODE_BIN）"
+    fi
+fi
 if [[ ! -d "$REPO_ROOT/defaults/runtime" ]]; then
-    warn "提醒：本次包内不含 defaults/runtime/，安装后需系统具备 aria2c/7zz/node，或先执行 make runtime 再重新打包"
+    warn "提醒：本次包内不含 defaults/runtime/，安装后需系统具备相应的运行时命令（aria2c/7zz/node，可选），或先执行 make runtime 再重新打包"
 fi
 exit 0

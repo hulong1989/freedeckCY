@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **关于本项目**：freedeckCY 是 [Freedeck](https://github.com/panyiwei-home/Freedeck) 的衍生分支（fork），
-> 版本号从 **0.1.0** 起步、当前 **0.46.0**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
+> 版本号从 **0.1.0** 起步、当前 **0.47.0**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
 > 与上游的差异（已对齐 / 我们更强 / 不采纳）见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §13。
 >
 > 交流 QQ 群：**1136434612**（使用交流 / 问题反馈，加群请备注 freedeckCY）
@@ -30,9 +30,9 @@ Steam Deck 的 **Decky Loader 插件**：用天翼云盘 / 百度网盘资源清
 
 | | 说明 |
 |---|---|
-| 当前版本 | **0.46.0**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
+| 当前版本 | **0.47.0**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
 | 代码基线 | 从上游 Freedeck 2026-02 的早期版本（0.2）fork；上游已停止维护 |
-| 测试 | **2951 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
+| 测试 | **3213 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
 | CI | Python 测试 / UI 构建 / 前端 hooks 作用域检查 / x86_64 与 aarch64 运行时冒烟 |
 | 数据目录 | `~/.local/share/freedeckCY/`（`state.json` 权限 0600，目录 0700） |
 | 资源目录 | `defaults/tianyi_catalog/freedeckcy_catalog.csv`（7084 条） |
@@ -145,7 +145,8 @@ Steam Deck 的 **Decky Loader 插件**：用天翼云盘 / 百度网盘资源清
 - **P0 拆分阶段 3B/3C/3D（v0.44.0）**：登录、目录/封面、面板 72 方法 / 2,099 行拆成 `login_flow.py` / `catalog_flow.py` / `cover_flow.py` / `panel_flow.py`；主文件 7,232 → 5,027 行；修复后台安装调度测试竞态。
 - **P0 拆分阶段 4A/4B/4C（v0.45.0）**：任务/已安装/时长/库偏好 55 方法 / 1,892 行拆成 `tasks_flow.py` / `installed_flow.py` / `playtime_flow.py` / `library_flow.py`；主文件 5,027 → 3,123 行。
 - **P0 收尾阶段 4D/4E/4F（v0.46.0）**：本地导入/共享配置/Save Vault 60 方法 / 2,256 行拆成 `local_import_flow.py` / `profiles_flow.py` / `save_vault_flow.py`；主文件 3,123 → **1,004 行**，P0 目标 <1,500 达成。
-- **P0 全部完成**：17,130 → 1,004 行，全部业务域 mixin 化；Web 更新中心已同步 v0.46.0。
+- **P0 全部完成**：17,130 → 1,004 行，全部业务域 mixin 化。
+- **P1.4 Node 依赖 MVP（v0.47.0）**：新增纯 Python 云上传/分享解析（`cloud_crypto.py` / `tianyi_cloud_upload.py` / `tianyi_share_resolver.py`）；`FREEDECKCY_CLOUD_IMPL=auto|python|node` 默认 Python 优先，Node 仅作回退；`RUNTIME_ONLY=aria2,7z` 可打无 node 包。
 - **本地 HTTP 服务**：仅监听 `127.0.0.1:59271`，校验 Host/Origin，请求体有上限。
 - **Cookie/Token 脱敏**：日志、诊断包、错误信息对 BDUSS/STOKEN/cookie 做脱敏。
 - **依赖内置 CA**：`py_modules/cacert.pem` 优先于系统 CA，规避 Decky Python CA 不完整导致的证书错误。
@@ -157,7 +158,7 @@ Steam Deck 的 **Decky Loader 插件**：用天翼云盘 / 百度网盘资源清
 - SteamOS 或其他 Linux（x86_64 / aarch64）
 - [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader)
 - 天翼云盘账号；百度网盘功能需要百度账号扫码
-- 插件自行拉起的外部依赖：`aria2c`、`7zz`、`node`（`make runtime` 准备，打包版已包含）
+- 插件自行拉起的外部依赖：`aria2c`、`7zz`；`node` 仅在 `FREEDECKCY_CLOUD_IMPL=node` 或 auto 回退时使用（默认包仍包含，可用 `RUNTIME_ONLY=aria2,7z` 打无 node 包）
 
 ## 安装
 
@@ -167,8 +168,8 @@ Releases 提供带运行时二进制的安装包：
 
 | 包 | 适用设备 |
 |---|---|
-| `freedeckCY-v0.46.0.zip` | Steam Deck / x86_64 Linux |
-| `freedeckCY-v0.46.0-arm64.zip` | DroidDeck / Android ARM64 |
+| `freedeckCY-v0.47.0.zip` | Steam Deck / x86_64 Linux |
+| `freedeckCY-v0.47.0-arm64.zip` | DroidDeck / Android ARM64 |
 
 下载后使用 **Decky → 开发者 → 从文件安装插件**，选择对应 zip，重启 Decky Loader。
 校验值见 Release 中的 `.sha256` 文件。
@@ -178,7 +179,8 @@ Releases 提供带运行时二进制的安装包：
 ```bash
 git clone <this-repo> freedeckCY && cd freedeckCY
 make runtime              # 下载 aria2c / 7zz / node 到 defaults/runtime/
-make package              # 产出 dist-artifacts/freedeckCY-v0.46.0.zip
+make runtime RUNTIME_ONLY=aria2,7z   # 不下载 node（纯 Python 云实现）
+make package              # 产出 dist-artifacts/freedeckCY-v0.47.0.zip
 ```
 
 ### 方式 C：DroidDeck / ARM64
@@ -220,7 +222,7 @@ pnpm check:ui       # hooks 依赖作用域检查
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q          # 或 make test，当前 2951 个用例
+.venv/bin/pytest -q          # 或 make test，当前 3213 个用例
 make check-ui                # 前端 hooks 作用域检查
 make doctor                  # 环境诊断（只读）
 make package-droiddeck       # ARM64 包
@@ -246,7 +248,8 @@ CI 同时执行目录数据校验、提交校验、打包冒烟与 x86_64/aarch6
 | `FREEDECKCY_CATALOG_JSON` | 改读 NewFreedeck 兼容 JSON（本地路径或 `https://`，默认关闭） |
 | `FREEDECKCY_ARIA2_BIN` | 指定 aria2c 路径 |
 | `FREEDECKCY_7Z_BIN` | 指定 7zz 路径 |
-| `FREEDECKCY_NODE_BIN` | 指定 node 路径 |
+| `FREEDECKCY_CLOUD_IMPL` | `auto`（默认，Python 优先）/ `python`（禁用 Node）/ `node`（旧实现） |
+| `FREEDECKCY_NODE_BIN` | 指定 node 路径（仅回退时使用） |
 | `FREEDECKCY_PROTON_TOOL` | 覆盖 Proton 兼容工具名；`none` 表示不写映射 |
 | `FREEDECKCY_STEAM_ROOT` | 覆盖 Steam 根目录（Flatpak / 自定义安装） |
 | `FREEDECKCY_STATE_FILE` | `clear_freedeckcy_tasks.sh` 使用的 state.json 路径 |
@@ -312,10 +315,10 @@ scripts/check-ui-scope.mjs  前端 hooks 作用域检查
 defaults/tianyi_catalog     资源清单（7084 条）与封面索引
 defaults/ludusavi           存档清单（53,549 游戏）
 submissions/                仓库游戏提交 JSON / schema
-backend/*.js                Node 辅助脚本（分享解析兜底、云存档上传）
+backend/*.js                Node 回退脚本（分享解析兜底、云存档上传；默认走纯 Python）
 scripts/                    运行时获取/打包/诊断/目录校验/提交合并
 docs/                       架构/开发/路线图/DroidDeck
-tests/                      pytest 用例（2951 个）
+tests/                      pytest 用例（3213 个）
 CHANGELOG.md                版本变更
 Makefile                    runtime / package / package-droiddeck / test / check-ui / doctor / ...
 ```
@@ -356,7 +359,7 @@ Web 1.4.0 起，提交表单支持分别填写天翼云盘链接和百度网盘�
 
 - **云盘接口不稳定**：天翼私有签名、百度网页接口都可能随官方调整失效。
 - **百度登录**：Cookie 失效后需要重新扫码；转存受账号空间/接口配额/安全验证影响；临时文件删除失败不影响已下载文件。
-- **云存档**：上传/恢复依赖 `node`（打包版已包含）；PS1/PS2 记忆卡、Switch 存档目录仍可能无法按游戏拆分。
+- **云存档**：v0.47.0 起上传/恢复默认走纯 Python，Node 仅作回退（默认包仍包含）；PS1/PS2 记忆卡、Switch 存档目录仍可能无法按游戏拆分。
 - **模拟器**：首次安装需联网下载官方包；PS1/PS2 BIOS、PS3 固件、3DS system files、Switch keys 需自备；3DS/PS2/PS3 仅 x86_64。
 - **DroidDeck**：ARM64 适配尚未完整真机验证。
 - **更新**：需要 Web 1.3.0+ 发布签名清单；服务器不可用时才回退 GitHub。更新包固定写入 `~/Downloads`。

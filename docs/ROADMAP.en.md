@@ -21,7 +21,7 @@
 | 1 | Split `tianyi_service.py` | P0 (engineering health) | ✅ Done (v0.46.0) | Main file 17,130 → **1,004 lines**; <1,500 target reached |
 | 2 | Add `ruff` / `mypy` to CI | P0 (engineering health) | Medium | High-confidence ruff + mypy whitelist landed; broader rules/type coverage remains |
 | 3 | Cloud-save plan/apply and HTTP handler tests | P1 (data safety) | Medium | Cover the paths most likely to lose saves |
-| 4 | Remove the node dependency (pure Python implementation) | P1 (deployability) | Medium | Drop the ~90 MB node runtime and cross-architecture issues |
+| 4 | Remove the node dependency (pure Python implementation) | P1 MVP done (v0.47.0) | Medium | Pure-Python upload/share landed; Node fallback only; next: node-free default package |
 | 5 | Release automation workflow | P1 (release quality) | Small | Reproducibly build installable zips |
 | 6 | Resource catalog update mechanism | P2 (content operations) | Medium | Fix broken links without shipping a release |
 | 7 | ~~Diagnostics page~~ ✅ (v0.22.0) | ~~P2~~ | ~~Medium~~ | Users can self-diagnose "why won't it install" — delivered via the QAM "Diagnostics" page |
@@ -89,7 +89,7 @@
 
 ---
 
-## 4. Remove the node dependency (P1)
+## 4. Remove the node dependency (P1 🟡 MVP, Node still in default package)
 
 **Current state**: the share-parsing fallback (`backend/tianyi_share_resolver.js`) and cloud-save upload (`backend/tianyi_cloud_upload.js`) run as Node subprocesses; `make runtime` bundles Node v20 into the zip (~94 MB for a single x86_64 file, with a separate download needed for aarch64).
 
@@ -419,4 +419,4 @@ The author's v0.6 release (local read-only reference `0.6/freedeck-plugin`, not 
 - Architecture and issue list: [ARCHITECTURE.en.md](ARCHITECTURE.en.md)
 - Capability comparison with the author's v0.6: [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §13
 - Local development, debugging, troubleshooting: [DEVELOPMENT.en.md](DEVELOPMENT.en.md)
-- Current test baseline: `make test` → 2951 tests (Linux CI; 2026-12 v0.46.0)
+- Current test baseline: `make test` → 3213 tests (Linux CI; 2026-12 v0.46.0)

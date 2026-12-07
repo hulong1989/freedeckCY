@@ -2,6 +2,19 @@
 
 本项目从 v0.1.0 起使用独立版本号（fork 自 Freedeck，与上游 0.2–0.3 不连续）。
 
+## v0.47.0
+
+### P1.4 Node 依赖 MVP：纯 Python 云上传 / 分享解析 + 可选无 node 打包
+
+- 新增 `py_modules/cloud_crypto.py`：纯 stdlib AES-128-ECB（PKCS#7）、RSA PKCS#1 v1.5、MD5、JS 兼容 `md5Signature`、HMAC-SHA1，已用 NIST/RFC 向量与 Node 输出对拍。
+- 新增 `py_modules/tianyi_cloud_upload.py`：天翼云 OpenAPI/分片上传/提交/列版本/下载纯 Python 实现，覆盖签名头、AES 参数、RSA 加密、10MB 分片与 sliceMd5。
+- 新增 `py_modules/tianyi_share_resolver.py`：分享链接纯 Python 解析与 JS 兼容信封，node 只作只读兜底。
+- `tianyi_client.py` 增加 `FREEDECKCY_CLOUD_IMPL=auto|python|node` 开关：`auto` 默认纯 Python 优先，仅 Python 模块不可用时回退 Node；上传写操作不会因业务错误自动重试 Node。
+- `diagnostics_flow.py` 将 node 运行时缺失从 fail 改为 warn（纯 Python 实现启用时），不再误报云存档不可用。
+- `make runtime RUNTIME_ONLY=aria2,7z` / `scripts/fetch_runtime.sh --only aria2,7z` 可跳过 node；默认打包行为仍包含 node，便于回退。
+- 新增 `docs/CLOUD_UPLOAD_PROTOCOL.md`、`tests/test_cloud_crypto.py`、`tests/test_cloud_upload_py.py`、`tests/test_share_resolver_py.py`、`tests/test_cloud_impl_switch.py`、`tests/test_packaging_runtime.py`。
+- 2951 → **3213 tests**（Linux CI）；Node 移除的下一步是把默认 runtime/Release 切到无 node 构建。
+
 ## v0.46.0
 
 ### P0 拆分阶段 4D/4E/4F：本地导入、共享配置、Save Vault 域迁出

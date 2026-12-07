@@ -44,7 +44,7 @@ from steam_shortcuts import _find_steam_root, detect_proton_tool, is_droiddeck, 
 from storage_cleanup import clean_storage_cleanup as _clean_storage_cleanup
 from storage_cleanup import scan_storage_cleanup as _scan_storage_cleanup
 from storage_options import detect_storage_options
-from tianyi_client import build_tls_context
+from tianyi_client import build_tls_context, resolve_cloud_impl
 
 
 class DiagnosticsFlowMixin:
@@ -184,6 +184,13 @@ class DiagnosticsFlowMixin:
             "log_tail": log_tail,
         }
 
+    def _node_runtime_optional(self) -> bool:
+        """Node is optional once the pure-Python cloud implementation is active."""
+        try:
+            return resolve_cloud_impl() != "node"
+        except Exception:
+            return False
+
     async def _runtime_version_check(self, path: str, args: Sequence[str]) -> Tuple[bool, str]:
         """运行运行时 --version，返回 (ok, 摘要)。"""
         if not path or not os.path.isfile(path):
@@ -279,11 +286,15 @@ class DiagnosticsFlowMixin:
         ):
             path = os.path.join(root, "defaults", "runtime", component, arch, rel)
             ok, detail = await self._runtime_version_check(path, list(args))
+            optional_node = component == "node" and not ok and self._node_runtime_optional()
+            detail_text = f"{detail}；{_redact_text(path)}"
+            if optional_node:
+                detail_text += "（可选：纯 Python 云实现已启用）"
             add(
                 f"runtime_{component}",
                 f"运行时 {component}",
-                "ok" if ok else "fail",
-                f"{detail}；{_redact_text(path)}",
+                "ok" if ok else ("warn" if optional_node else "fail"),
+                detail_text,
                 "重新安装插件包，或执行 make runtime 后重打包",
             )
 
