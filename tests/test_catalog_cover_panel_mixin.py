@@ -22,7 +22,7 @@ CATALOG_METHODS = {
     "_auto_update_catalog", "clear_catalog_update_notice", "_parse_catalog_rows",
     "_validate_catalog_csv", "_fetch_catalog_csv", "_fetch_catalog_signature",
     "_download_catalog_csv", "_catalog_update_meta_path", "get_catalog_update",
-    "update_catalog_csv", "_write_catalog_meta", "refresh_catalog", "list_catalog",
+    "update_catalog_csv", "import_catalog_csv", "_write_catalog_meta", "refresh_catalog", "list_catalog",
 }
 COVER_METHODS = {
     "_load_cover_cache", "_save_cover_cache", "_catalog_entry_cover", "resolve_catalog_cover",

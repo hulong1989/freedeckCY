@@ -323,6 +323,19 @@ async def handle_catalog(request: web.Request, plugin: Any) -> web.Response:
         return _json_error_from_exception(exc)
 
 
+async def handle_catalog_import(request: web.Request, plugin: Any) -> web.Response:
+    """手动导入本地目录 CSV（P2-6）：校验、备份旧清单、原子替换。"""
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            body = {}
+        dry_run = bool(body.get("dry_run", False))
+        path = str(body.get("path", "") or "").strip()
+        data = await _service(plugin).import_catalog_csv(path, dry_run=dry_run)
+        return _json_ok({"data": data})
+    except Exception as exc:
+        return _json_error_from_exception(exc)
+
 async def handle_cover_image(request: web.Request, plugin: Any) -> web.Response:
     """封面本地代理：磁盘缓存，减少 QAM 直连 CDN 的卡顿。"""
     url = str(request.query.get("url", "") or "").strip()
@@ -790,6 +803,7 @@ def setup_routes(app: web.Application, plugin: Any) -> None:
     app.router.add_get("/api/tianyi/login/qr/image", lambda request: handle_login_qr_image(request, plugin))
 
     app.router.add_get("/api/tianyi/catalog", lambda request: handle_catalog(request, plugin))
+    app.router.add_post("/api/tianyi/catalog/import", lambda request: handle_catalog_import(request, plugin))
     app.router.add_get("/api/tianyi/catalog/cover", lambda request: handle_catalog_cover(request, plugin))
     app.router.add_get("/api/tianyi/cover-image", lambda request: handle_cover_image(request, plugin))
     app.router.add_get("/api/tianyi/installed", lambda request: handle_installed_games(request, plugin))

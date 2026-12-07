@@ -15,6 +15,16 @@
 - 新增 `docs/CLOUD_UPLOAD_PROTOCOL.md`、`tests/test_cloud_crypto.py`、`tests/test_cloud_upload_py.py`、`tests/test_share_resolver_py.py`、`tests/test_cloud_impl_switch.py`、`tests/test_packaging_runtime.py`。
 - 2951 → **3213 tests**（Linux CI）；Node 移除的下一步是把默认 runtime/Release 切到无 node 构建。
 
+## v0.50.0
+
+### P2-6 手动导入本地目录 CSV
+
+- 新增“手动导入本地目录 CSV”：校验表头/下载域名/重复 game_id → 备份旧清单 → 原子替换 → 立即重新加载目录。
+- 默认仍随包分发；导入失败时旧清单保持不变；成功后保留 `catalog.csv.bak-<时间戳>` 备份。
+- QAM 设置 → 路径 → 游戏目录新增路径输入与“校验并导入本地目录”按钮；同时提供 `import_tianyi_catalog_csv` RPC 与 `POST /api/tianyi/catalog/import`。
+- 新增 `tests/test_catalog_import.py`（6 个用例）。
+- 3226 → **3232 tests**。
+
 ## v0.49.0
 
 ### ROADMAP 9.3：安装完成后可选自动重启 Steam

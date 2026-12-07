@@ -808,6 +808,17 @@ class Plugin:
         except Exception as exc:
             return {"status": "error", "message": str(exc), "data": {}}
 
+    async def import_tianyi_catalog_csv(self, payload=None, path: str = "", dry_run: bool = False) -> dict:
+        """设置页/CLI：手动导入本地目录 CSV（校验、备份、原子替换）。"""
+        try:
+            if isinstance(payload, dict):
+                path = str(payload.get("path", path) or "")
+                dry_run = bool(payload.get("dry_run", dry_run))
+            data = await self._get_tianyi_service().import_catalog_csv(path, dry_run=dry_run)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
     async def refresh_tianyi_catalog(self) -> dict:
         """强制重新拉取远程游戏目录。"""
         try:

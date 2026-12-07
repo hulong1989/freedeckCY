@@ -127,7 +127,7 @@
 
 ---
 
-## 6. Resource catalog update mechanism (P2)
+## 6. Resource catalog update mechanism (P2 ✅ manual import shipped, v0.50.0)
 
 **Current state**: the resource catalog `defaults/tianyi_catalog/*.csv` is distributed with the plugin, so updating links requires editing the repository, repackaging, and publishing a release; broken links can only be fixed manually after users report errors.
 
@@ -419,4 +419,4 @@ The author's v0.6 release (local read-only reference `0.6/freedeck-plugin`, not 
 - Architecture and issue list: [ARCHITECTURE.en.md](ARCHITECTURE.en.md)
 - Capability comparison with the author's v0.6: [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §13
 - Local development, debugging, troubleshooting: [DEVELOPMENT.en.md](DEVELOPMENT.en.md)
-- Current test baseline: `make test` → 3226 tests (Linux CI; 2026-12 v0.48.0)
+- Current test baseline: `make test` → 3232 tests (Linux CI; 2026-12 v0.48.0)

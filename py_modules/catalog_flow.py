@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -22,6 +23,7 @@ import aiohttp
 import catalog_signature
 import config
 from emulator_manager import available_platforms
+from game_catalog import _is_valid_share_url
 from library_prefs import get_library_prefs as _library_get_prefs
 from service_common import _format_size_bytes, _now_wall_ts, _redact_text, _safe_int
 from tianyi_client import build_tls_context
@@ -336,6 +338,138 @@ class CatalogFlowMixin:
             "added_count": int(added_meta["added_count"]),
             "added": list(added_meta["added"]),
             "message": "已下载服务器最新目录",
+        }
+
+    async def import_catalog_csv(self, source_path: str, *, dry_run: bool = False) -> Dict[str, Any]:
+        """手动导入本地目录 CSV：校验 → 备份旧清单 → 原子替换 → 重新加载。
+
+        P2-6 务实版：不联网、不改默认随包行为；导入失败时旧清单保持不变。
+        """
+        raw_path = str(source_path or "").strip()
+        if not raw_path:
+            raise ValueError("目录 CSV 路径不能为空")
+        path = os.path.realpath(os.path.expanduser(raw_path))
+        if not os.path.isfile(path):
+            raise ValueError("目录 CSV 文件不存在")
+        try:
+            size = os.path.getsize(path)
+        except OSError as exc:
+            raise ValueError(f"读取目录 CSV 失败: {exc}") from exc
+        if size <= 0:
+            raise ValueError("目录 CSV 为空")
+        if size > 64 * 1024 * 1024:
+            raise ValueError("目录 CSV 超过 64MB 限制")
+        try:
+            data = Path(path).read_bytes()
+        except OSError as exc:
+            raise ValueError(f"读取目录 CSV 失败: {exc}") from exc
+
+        validation = self._validate_catalog_csv(data)
+        if not validation.get("ok"):
+            raise ValueError(str(validation.get("message") or "目录 CSV 校验失败"))
+        rows = self._parse_catalog_rows(data)
+        seen: set[str] = set()
+        for index, row in enumerate(rows, start=2):
+            game_id = str(row.get("game_id", "") or "").strip()
+            if not game_id:
+                continue
+            if game_id in seen:
+                raise ValueError(f"第 {index} 行 game_id 重复: {game_id}")
+            seen.add(game_id)
+            if not _is_valid_share_url(str(row.get("down_url", "") or "")):
+                raise ValueError(f"第 {index} 行下载链接域名不受支持")
+        row_count = int(validation.get("row_count", 0) or 0)
+        sha256 = hashlib.sha256(data).hexdigest()
+
+        state_dir = os.path.dirname(self.store.state_file)
+        target_path = os.path.join(state_dir, "catalog.csv")
+        meta_path = f"{target_path}.meta.json"
+        backup_path = ""
+        if dry_run:
+            return {
+                "ok": True,
+                "dry_run": True,
+                "rows": row_count,
+                "sha256": sha256,
+                "source": _redact_text(path),
+                "target": _redact_text(target_path),
+                "backup": "",
+                "message": f"校验通过：{row_count} 行，未写入磁盘",
+            }
+
+        os.makedirs(state_dir, exist_ok=True)
+        old_ids: set[str] = set()
+        if os.path.isfile(target_path):
+            try:
+                old_rows = self._parse_catalog_rows(Path(target_path).read_bytes())
+                old_ids = {
+                    str(row.get("game_id", "") or "").strip()
+                    for row in old_rows
+                    if str(row.get("game_id", "") or "").strip()
+                }
+            except Exception:
+                old_ids = set()
+            backup_path = f"{target_path}.bak-{time.strftime('%Y%m%d-%H%M%S')}"
+            try:
+                shutil.copy2(target_path, backup_path)
+            except OSError as exc:
+                raise ValueError(f"备份旧目录失败: {exc}") from exc
+
+        added = [
+            {"game_id": str(row.get("game_id", "") or "").strip(), "title": str(row.get("title", "") or "").strip()}
+            for row in rows
+            if str(row.get("game_id", "") or "").strip() and str(row.get("game_id", "") or "").strip() not in old_ids
+        ]
+        fd, temp_path = tempfile.mkstemp(prefix=".catalog_import_", suffix=".csv", dir=state_dir)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(temp_path, target_path)
+        except Exception:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+            raise
+        try:
+            os.chmod(target_path, 0o644)
+        except Exception:
+            pass
+        new_meta = {
+            "url": "local-import",
+            "source_path": _redact_text(path),
+            "sha256": sha256,
+            "updated_at": int(time.time()),
+            "rows": row_count,
+            "added_count": len(added),
+            "added": added[:500],
+            "backup_path": _redact_text(backup_path),
+        }
+        self._write_catalog_meta(meta_path, new_meta)
+        self.catalog.csv_path = target_path
+        self.catalog.json_path = ""
+        await asyncio.to_thread(self.catalog.load)
+        self._invalidate_panel_cache()
+        if added:
+            self._catalog_update_notice = {
+                "added_count": len(added),
+                "titles": [str(item.get("title", "") or "") for item in added[:5]],
+                "updated_at": int(time.time()),
+            }
+        return {
+            "ok": True,
+            "updated": True,
+            "dry_run": False,
+            "rows": row_count,
+            "sha256": sha256,
+            "source": _redact_text(path),
+            "target": _redact_text(target_path),
+            "backup": _redact_text(backup_path),
+            "added_count": len(added),
+            "added": added[:500],
+            "message": f"已导入目录 CSV：{row_count} 行" + (f"，备份旧清单 {backup_path}" if backup_path else ""),
         }
 
     @staticmethod

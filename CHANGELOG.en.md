@@ -16,6 +16,16 @@
 - New `docs/CLOUD_UPLOAD_PROTOCOL.md`, `tests/test_cloud_crypto.py`, `tests/test_cloud_upload_py.py`, `tests/test_share_resolver_py.py`, `tests/test_cloud_impl_switch.py`, `tests/test_packaging_runtime.py`.
 - 2951 → **3213 tests**; the next step is switching the default runtime/Release build to node-free.
 
+## v0.50.0
+
+### P2-6 manual local catalog CSV import
+
+- Manual import of a local catalog CSV: validates header/down_url domain/duplicate game_id → backs up the old catalog → atomically replaces it → reloads immediately.
+- Default packaged catalog behavior is unchanged; failures leave the old catalog intact and successful imports keep a `catalog.csv.bak-<timestamp>` backup.
+- New QAM Settings → Paths → Game catalog path field and "Validate and import" button; also exposed as the `import_tianyi_catalog_csv` RPC and `POST /api/tianyi/catalog/import`.
+- New `tests/test_catalog_import.py` (6 cases).
+- 3226 → **3232 tests**.
+
 ## v0.49.0
 
 ### ROADMAP 9.3: optional auto-restart of Steam after install
