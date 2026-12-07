@@ -3,9 +3,19 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.39.0
+
+### P0 refactor, phase 1: extract the Community domain
+
+- New `community_flow.py` (`CommunityFlowMixin`, 20 methods / 442 lines): community API base / device-ID context and nickname/author normalization, same-shape server/local payload normalization (fixed comment field shape), remote-first community/comment/reaction/report/delete with local fallback, plus local offline-queue flush, pending counts and synced markers.
+- `tianyi_service.py` drops from 14,340 to 13,866 lines (net −474); `class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, CommunityFlowMixin)` with the public RPC/HTTP contract unchanged.
+- `COMMUNITY_BANNED_MESSAGE` now lives in the new module and is re-exported from `tianyi_service` (the `main.py` import surface is unchanged); `_is_within_dir` moved down into `service_common.py` and is imported from there by both the main module and the new mixin; one monkeypatch target in `tests/test_shared_profiles.py` moved to `community_flow`.
+- New `tests/test_community_flow_mixin.py` (9 contract tests: MRO, 20 reachable methods, constant location, no reverse import, line budget, no duplicated definitions in the main file) and `tests/test_service_contract.py` (48 service/RPC contract snapshots: mixin inheritance, import surface, key methods of each business domain, RPC mappings, module boundaries).
+- 2744 → 2853 tests (Linux CI).
+
 ## v0.38.0
 
-### P0 refactor, phase 1: extract the Mods domain
+### P0 refactor, phase 1B: extract the Mods domain
 
 - New mixin modules: `mods_flow.py` (`ModsFlowMixin`, 57 methods), `mod_install_flow.py` (`ModInstallFlowMixin`, 24 methods), and `mod_profile_flow.py` (`ModProfileFlowMixin`, 10 methods) — 91 methods / 2,732 lines moved out of `tianyi_service.py`.
 - `tianyi_service.py` drops from 17,130 to 14,340 lines; `class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin)` with the public RPC/HTTP contract unchanged.

@@ -20,11 +20,11 @@ from types import SimpleNamespace
 import pytest
 
 import community_client
+import community_flow
 import config
 import game_profiles
 import main
 import profile_share_client
-import tianyi_service as svc_module
 from game_catalog import GameCatalogEntry
 from tianyi_service import TianyiService
 
@@ -708,7 +708,7 @@ def test_profile_share_context_requires_base_and_device(service, monkeypatch):
 
     # base 存在但 device_id 不可用
     service.store.settings.catalog_url = "https://catalog.example.com/catalog.csv"
-    monkeypatch.setattr(svc_module, "_community_get_device_id", lambda path: "")
+    monkeypatch.setattr(community_flow, "_community_get_device_id", lambda path: "")
     with pytest.raises(ValueError, match="共享配置服务不可用"):
         asyncio.run(service.profile_share_context())
 

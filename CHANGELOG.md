@@ -2,9 +2,19 @@
 
 本项目从 v0.1.0 起使用独立版本号（fork 自 Freedeck，与上游 0.2–0.3 不连续）。
 
+## v0.39.0
+
+### P0 拆分阶段 1D：Community 域迁出
+
+- 新增 `community_flow.py`（`CommunityFlowMixin`，20 方法 / 442 行）：社区 API base / 设备 ID 上下文与昵称、作者归一化，server/local 同形 payload 归一化（评论字段形状固定），评论/点赞/点踩/举报/删除的远端优先 + 本机回退，本机离线队列 flush、待同步计数与已同步标记。
+- `tianyi_service.py` 从 14,340 行降到 13,866 行（净减 474 行）；`class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, CommunityFlowMixin)`，公共 RPC / HTTP 契约不变。
+- `COMMUNITY_BANNED_MESSAGE` 定义搬到新模块，由 `tianyi_service` re-export（`main.py` import 面不变）；`_is_within_dir` 下沉到 `service_common.py`，主文件与新模块都从底座 import；`tests/test_shared_profiles.py` 的 1 处 monkeypatch 目标迁到 `community_flow`。
+- 新增 `tests/test_community_flow_mixin.py`（9 个契约测试：MRO、20 个方法可达、常量位置、禁止反向 import、行数预算、主文件不重复定义）与 `tests/test_service_contract.py`（48 个服务/RPC 契约快照：mixin 继承、导入面、各业务域关键方法、RPC 映射、模块边界）。
+- 2744 → 2853 tests（Linux CI）。
+
 ## v0.38.0
 
-### P0 拆分第一阶段：Mods 域迁出
+### P0 拆分阶段 1B：Mods 域迁出
 
 - 新增三个 mixin 模块：`mods_flow.py`（`ModsFlowMixin`，57 方法）、`mod_install_flow.py`（`ModInstallFlowMixin`，24 方法）、`mod_profile_flow.py`（`ModProfileFlowMixin`，10 方法），共 91 方法 / 2,732 行从 `tianyi_service.py` 迁出。
 - `tianyi_service.py` 从 17,130 行降到 14,340 行；`class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin)`，公共 RPC / HTTP 契约不变。
