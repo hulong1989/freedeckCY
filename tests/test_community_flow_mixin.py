@@ -6,7 +6,7 @@
 - `_is_within_dir` 已下沉到 service_common，并保持 tianyi_service 兼容导出；
 - 新模块不反向 import tianyi_service（避免循环依赖）；
 - 原 tianyi_service 不再定义社区方法与常量（纯搬迁，不重复实现）；
-- `get_storage_options` 等非社区方法仍留在主文件；
+- `get_storage_options` 等非社区方法不归 Community mixin（v0.40.0 起归 Diagnostics）；
 - `game_community` 别名仍在新模块模块级，保证测试 monkeypatch 目标可解析。
 """
 
@@ -124,9 +124,9 @@ def test_methods_are_not_duplicated_in_main_file() -> None:
     moved = _defined_methods(PY_MODULES / "community_flow.py", "CommunityFlowMixin")
     assert moved == set(MOVED_METHODS)
     assert not (main_methods & moved)
-    # 紧随社区块之后的存储选项方法必须留在主文件。
-    assert "get_storage_options" in main_methods
+    # get_storage_options 属后续 Diagnostics 域（v0.40.0），不能出现在 Community mixin。
     assert "get_storage_options" not in moved
+    assert hasattr(TianyiService, "get_storage_options")
 
 
 def test_community_constant_not_defined_in_main_file() -> None:
