@@ -30,6 +30,7 @@ import main
 import profile_share_client
 import tianyi_service as svc_module
 import playtime_flow
+import local_import_flow
 from tianyi_service import TianyiInstalledGame, TianyiService
 
 SERVER_BASE = "https://catalog.example.com"
@@ -80,6 +81,11 @@ def service(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(
         playtime_flow,
+        "list_tianyi_shortcuts_sync",
+        lambda: {"ok": False, "rows": [], "by_token": {}, "by_appid": {}},
+    )
+    monkeypatch.setattr(
+        local_import_flow,
         "list_tianyi_shortcuts_sync",
         lambda: {"ok": False, "rows": [], "by_token": {}, "by_appid": {}},
     )
@@ -142,10 +148,10 @@ def _patch_local_shortcut(monkeypatch, *, available=True, shortcut_ok=True):
             return {"ok": False, "message": "未找到 Steam 安装目录"}
         return {"ok": True, "appid_unsigned": 987654}
 
-    monkeypatch.setattr(svc_module, "emulator_status", fake_emulator_status)
-    monkeypatch.setattr(svc_module, "ensure_emulator", fake_ensure_emulator)
-    monkeypatch.setattr(svc_module, "create_launch_wrapper", fake_create_wrapper)
-    monkeypatch.setattr(svc_module, "add_or_update_tianyi_shortcut", fake_shortcut)
+    monkeypatch.setattr(local_import_flow, "emulator_status", fake_emulator_status)
+    monkeypatch.setattr(local_import_flow, "ensure_emulator", fake_ensure_emulator)
+    monkeypatch.setattr(local_import_flow, "create_launch_wrapper", fake_create_wrapper)
+    monkeypatch.setattr(local_import_flow, "add_or_update_tianyi_shortcut", fake_shortcut)
 
 
 def _seed_rom(tmp_path, name="Pokemon Emerald (USA).gba", relative="roms/gba"):

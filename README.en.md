@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **About this project**: freedeckCY is a derivative fork of [Freedeck](https://github.com/panyiwei-home/Freedeck);
-> its version numbers start at **0.1.0** and are currently at **0.45.0**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
+> its version numbers start at **0.1.0** and are currently at **0.46.0**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
 > Differences from upstream (already aligned / stronger here / not adopted) are documented in [docs/ARCHITECTURE.en.md](docs/ARCHITECTURE.en.md) §13.
 >
 > QQ group: **1136434612** (usage discussion / issue reports; please mention freedeckCY when joining)
@@ -30,9 +30,9 @@ A **Decky Loader plugin** for the Steam Deck: using resource catalogs from Tiany
 
 | | Description |
 |---|---|
-| Current version | **0.45.0** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
+| Current version | **0.46.0** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
 | Code baseline | Forked from upstream Freedeck's early version (0.2) dated 2026-02; upstream is no longer maintained |
-| Tests | **2931 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
+| Tests | **2941 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
 | CI | Python tests / UI build / frontend hooks scope check / x86_64 and aarch64 runtime smoke tests |
 | Data directory | `~/.local/share/freedeckCY/` (`state.json` permissions 0600, directory 0700) |
 | Resource catalog | `defaults/tianyi_catalog/freedeckcy_catalog.csv` (7084 entries) |
@@ -144,8 +144,8 @@ A **Decky Loader plugin** for the Steam Deck: using resource catalogs from Tiany
 - **P0 refactor, phase 3A (v0.43.0)**: the 29-method / 1,096-line login-capture domain moved into `LoginCaptureFlowMixin` in `login_capture_flow.py`; `LocalWebNotReadyError` moved to `service_common.py`; the main file drops from 8,347 to 7,232 lines.
 - **P0 refactor, phases 3B/3C/3D (v0.44.0)**: 72 login/catalog/cover/panel methods / 2,099 lines moved into `login_flow.py` / `catalog_flow.py` / `cover_flow.py` / `panel_flow.py`; the main file drops from 7,232 to 5,027 lines; fixed the post-install scheduling test race.
 - **P0 refactor, phases 4A/4B/4C (v0.45.0)**: 55 tasks/installed/playtime/library methods / 1,892 lines moved into `tasks_flow.py` / `installed_flow.py` / `playtime_flow.py` / `library_flow.py`; the main file drops from 5,027 to 3,123 lines.
-- **Web integration (v0.45.0)**: catalog signature verifies (7,084 rows); if the web update manifest still serves v0.36.0, update checking now falls back to GitHub instead of hiding newer releases.
-- Phase 1/2/3 are done; phases 4A/4B/4C are done, leaving localimport/profiles/savevault (4D/4E/4F).
+- **P0 final phases 4D/4E/4F (v0.46.0)**: 60 local-import/profiles/Save-Vault methods / 2,256 lines moved into `local_import_flow.py` / `profiles_flow.py` / `save_vault_flow.py`; the main file drops from 3,123 to **1,004 lines**, reaching the P0 target of <1,500.
+- **P0 complete**: 17,130 → 1,004 lines, every business domain is mixin-based; the web update center is synced to v0.46.0.
 - **Local HTTP service**: listens only on `127.0.0.1:59271`, validates Host/Origin, and caps the request body size.
 - **Cookie/token redaction**: logs, diagnostic bundles and error messages redact BDUSS/STOKEN/cookies.
 - **Bundled CA**: `py_modules/cacert.pem` takes precedence over system CAs, avoiding certificate errors caused by an incomplete Decky Python CA bundle.
@@ -167,8 +167,8 @@ Releases provide installation packages with bundled runtime binaries:
 
 | Package | Applicable device |
 |---|---|
-| `freedeckCY-v0.45.0.zip` | Steam Deck / x86_64 Linux |
-| `freedeckCY-v0.45.0-arm64.zip` | DroidDeck / Android ARM64 |
+| `freedeckCY-v0.46.0.zip` | Steam Deck / x86_64 Linux |
+| `freedeckCY-v0.46.0-arm64.zip` | DroidDeck / Android ARM64 |
 
 After downloading, use **Decky → Developer → Install plugin from file**, select the corresponding zip, and restart Decky Loader.
 Checksums are available in the `.sha256` files attached to the Release.
@@ -178,7 +178,7 @@ Checksums are available in the `.sha256` files attached to the Release.
 ```bash
 git clone <this-repo> freedeckCY && cd freedeckCY
 make runtime              # download aria2c / 7zz / node to defaults/runtime/
-make package              # produces dist-artifacts/freedeckCY-v0.45.0.zip
+make package              # produces dist-artifacts/freedeckCY-v0.46.0.zip
 ```
 
 ### Option C: DroidDeck / ARM64
@@ -220,7 +220,7 @@ pnpm check:ui       # hooks dependency scope check
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q          # or make test; currently 2931 cases
+.venv/bin/pytest -q          # or make test; currently 2941 cases
 make check-ui                # frontend hooks scope check
 make doctor                  # environment diagnostics (read-only)
 make package-droiddeck       # ARM64 package
@@ -315,7 +315,7 @@ submissions/                Repository game submission JSON / schema
 backend/*.js                Node helper scripts (share-parsing fallback, cloud-save upload)
 scripts/                    Runtime fetching/packaging/diagnostics/catalog validation/submission merging
 docs/                       Architecture/development/roadmap/DroidDeck
-tests/                      pytest cases (2931)
+tests/                      pytest cases (2941)
 CHANGELOG.md                Version changes
 Makefile                    runtime / package / package-droiddeck / test / check-ui / doctor / ...
 ```

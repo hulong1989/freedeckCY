@@ -35,6 +35,9 @@ from tasks_flow import TasksFlowMixin
 from installed_flow import InstalledFlowMixin
 from playtime_flow import PlaytimeFlowMixin
 from library_flow import LibraryFlowMixin
+from local_import_flow import LocalImportFlowMixin
+from profiles_flow import ProfilesFlowMixin
+from save_vault_flow import SaveVaultFlowMixin
 from panel_flow import PanelFlowMixin
 from install_post_flow import InstallPostFlowMixin
 from mod_install_flow import ModInstallFlowMixin
@@ -56,6 +59,9 @@ FLOW_MODULES: dict[str, str | None] = {
     "login_capture_flow.py": "LoginCaptureFlowMixin",
     "panel_flow.py": "PanelFlowMixin",
     "library_flow.py": "LibraryFlowMixin",
+    "save_vault_flow.py": "SaveVaultFlowMixin",
+    "profiles_flow.py": "ProfilesFlowMixin",
+    "local_import_flow.py": "LocalImportFlowMixin",
     "playtime_flow.py": "PlaytimeFlowMixin",
     "installed_flow.py": "InstalledFlowMixin",
     "tasks_flow.py": "TasksFlowMixin",

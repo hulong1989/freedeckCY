@@ -30,6 +30,7 @@ import main
 import steam_shortcuts as sc
 import tianyi_service as svc_module
 import installed_flow
+import profiles_flow
 import install_flow
 import install_post_flow
 import vdf
@@ -495,7 +496,7 @@ def test_pc_apply_token_args_and_proton(service, tmp_path, monkeypatch):
         calls["proton_tool"] = proton_tool
         return {"ok": True, "action": "updated", "proton": {"ok": True, "tool": proton_tool}}
 
-    monkeypatch.setattr(svc_module, "update_tianyi_shortcut_launch", _fake_update)
+    monkeypatch.setattr(profiles_flow, "update_tianyi_shortcut_launch", _fake_update)
 
     data = asyncio.run(
         service.update_game_profile("game-1", launch_args="--windowed -lang zh", proton_tool="auto")
@@ -528,7 +529,7 @@ def test_pc_apply_shortcut_missing_reports_not_applied(service, tmp_path, monkey
     async def _fake_update(**kwargs):
         return {"ok": False, "message": "未找到对应 freedeckCY 快捷方式，无法应用启动配置"}
 
-    monkeypatch.setattr(svc_module, "update_tianyi_shortcut_launch", _fake_update)
+    monkeypatch.setattr(profiles_flow, "update_tianyi_shortcut_launch", _fake_update)
 
     data = asyncio.run(service.update_game_profile("game-1", launch_args="--a"))
     assert data["has_profile"] is True
@@ -550,7 +551,7 @@ def test_pc_apply_without_executable_reports_not_applied(service, tmp_path, monk
         called.append(kwargs)
         return {"ok": True}
 
-    monkeypatch.setattr(svc_module, "update_tianyi_shortcut_launch", _fake_update)
+    monkeypatch.setattr(profiles_flow, "update_tianyi_shortcut_launch", _fake_update)
 
     data = asyncio.run(service.update_game_profile("game-1", launch_args="--a"))
     assert data["applied"] is False
@@ -571,7 +572,7 @@ def test_pc_reset_restores_token_only_and_global_proton(service, tmp_path, monke
         calls.append({"launch_options": launch_options, "proton_tool": proton_tool})
         return {"ok": True, "proton": {"ok": True, "tool": proton_tool}}
 
-    monkeypatch.setattr(svc_module, "update_tianyi_shortcut_launch", _fake_update)
+    monkeypatch.setattr(profiles_flow, "update_tianyi_shortcut_launch", _fake_update)
 
     asyncio.run(service.update_game_profile("game-1", launch_args="--a", proton_tool="proton_x"))
     assert calls[-1]["launch_options"] == "freedeckcy:tianyi:game-1 --a"
@@ -610,7 +611,7 @@ def _emulator_service_setup(service, tmp_path, monkeypatch, *, platform="gba", g
     async def _fake_ensure(platform_name, plugin_dir="", *, allow_download=True):
         return ["/usr/bin/mgba"]
 
-    monkeypatch.setattr(svc_module, "ensure_emulator", _fake_ensure)
+    monkeypatch.setattr(profiles_flow, "ensure_emulator", _fake_ensure)
     return record, install, rom
 
 
@@ -625,7 +626,7 @@ def test_emulator_apply_writes_wrapper_args_env(service, tmp_path, monkeypatch):
         wrapper.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
         return str(wrapper)
 
-    monkeypatch.setattr(svc_module, "create_launch_wrapper", _fake_wrapper)
+    monkeypatch.setattr(profiles_flow, "create_launch_wrapper", _fake_wrapper)
 
     data = asyncio.run(
         service.update_game_profile(
@@ -676,7 +677,7 @@ def test_emulator_apply_3ds_cia_not_supported(service, tmp_path, monkeypatch):
     async def _fake_ensure(*args, **kwargs):  # pragma: no cover - 不应被调用
         raise AssertionError("3DS CIA 场景不应调用 ensure_emulator")
 
-    monkeypatch.setattr(svc_module, "ensure_emulator", _fake_ensure)
+    monkeypatch.setattr(profiles_flow, "ensure_emulator", _fake_ensure)
 
     data = asyncio.run(service.update_game_profile("3ds-1", emulator_args="--x"))
     assert data["has_profile"] is True
@@ -717,7 +718,7 @@ def test_emulator_reset_rewrites_default_wrapper(service, tmp_path, monkeypatch)
         captured.update(kwargs)
         return str(kwargs["wrapper_path"])
 
-    monkeypatch.setattr(svc_module, "create_launch_wrapper", _fake_wrapper)
+    monkeypatch.setattr(profiles_flow, "create_launch_wrapper", _fake_wrapper)
     asyncio.run(service.update_game_profile("gba-1", emulator_args="--fullscreen", env={"A": "1"}))
     assert captured["extra_args"] == "--fullscreen"
 
@@ -892,7 +893,7 @@ def test_scan_recovery_applies_pc_profile(service, tmp_path, monkeypatch):
     async def _noop_update(**kwargs):
         return {"ok": False, "message": "test: skip"}
 
-    monkeypatch.setattr(svc_module, "update_tianyi_shortcut_launch", _noop_update)
+    monkeypatch.setattr(profiles_flow, "update_tianyi_shortcut_launch", _noop_update)
     asyncio.run(
         service.update_game_profile("game-1", launch_args="--scan-arg", proton_tool="proton_scan")
     )
@@ -1288,7 +1289,7 @@ def test_pc_apply_allows_mocked_executable_resolution(service, tmp_path, monkeyp
         calls["launch_options"] = launch_options
         return {"ok": True}
 
-    monkeypatch.setattr(svc_module, "update_tianyi_shortcut_launch", _fake_update)
+    monkeypatch.setattr(profiles_flow, "update_tianyi_shortcut_launch", _fake_update)
 
     data = asyncio.run(service.update_game_profile("game-9", launch_args="--x"))
     assert data["applied"] is True
@@ -1317,8 +1318,8 @@ def test_emulator_apply_uses_record_rom_path_without_stat(service, tmp_path, mon
         captured.update(kwargs)
         return str(kwargs["wrapper_path"])
 
-    monkeypatch.setattr(svc_module, "ensure_emulator", _fake_ensure)
-    monkeypatch.setattr(svc_module, "create_launch_wrapper", _fake_wrapper)
+    monkeypatch.setattr(profiles_flow, "ensure_emulator", _fake_ensure)
+    monkeypatch.setattr(profiles_flow, "create_launch_wrapper", _fake_wrapper)
 
     data = asyncio.run(service.update_game_profile("gba-9", emulator_args="--x"))
     assert data["applied"] is True

@@ -2,6 +2,17 @@
 
 本项目从 v0.1.0 起使用独立版本号（fork 自 Freedeck，与上游 0.2–0.3 不连续）。
 
+## v0.46.0
+
+### P0 拆分阶段 4D/4E/4F：本地导入、共享配置、Save Vault 域迁出
+
+- 新增 `local_import_flow.py`（`LocalImportFlowMixin`，14 方法 / 571 行）：本地扫描/导入、快捷方式、feature 状态/备份路径 helper。
+- 新增 `profiles_flow.py`（`ProfilesFlowMixin`，31 方法 / 971 行）：游戏 Profile CRUD/应用、安装期 override、共享配置与评分。
+- 新增 `save_vault_flow.py`（`SaveVaultFlowMixin`，15 方法 / 714 行）：Save Vault 快照索引、备份导出/检查/恢复计划。
+- `tianyi_service.py` 从 3,123 行降到 **1,004 行**（净减 2,118 行）；基类追加 3 个 mixin，`main.py` / `tianyi_http.py` 的 RPC/HTTP 契约不变。
+- **P0 目标达成**：主文件首次低于 1,500 行，全部业务域已完成 mixin 化；新增 `tests/test_phase4_final_mixins.py`（4 个契约测试）。
+- 2931 → 2941 tests（Linux CI）。
+
 ## v0.45.0
 
 ### P0 拆分阶段 4A/4B/4C：任务、已安装、时长/库偏好域迁出

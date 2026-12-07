@@ -3,6 +3,17 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.46.0
+
+### P0 refactor, phases 4D/4E/4F: local import, profiles, Save Vault
+
+- New `local_import_flow.py` (`LocalImportFlowMixin`, 14 methods / 571 lines): local scan/import, shortcut creation, feature state/backup path helpers.
+- New `profiles_flow.py` (`ProfilesFlowMixin`, 31 methods / 971 lines): game Profile CRUD/apply, install-time overrides, shared profiles and ratings.
+- New `save_vault_flow.py` (`SaveVaultFlowMixin`, 15 methods / 714 lines): Save Vault snapshot index, backup export/inspect/restore plan.
+- `tianyi_service.py` drops from 3,123 to **1,004 lines** (−2,118); the base list gains three mixins while the `main.py` / `tianyi_http.py` RPC/HTTP contract stays unchanged.
+- **P0 goal achieved**: the main file is below 1,500 lines and every business domain is mixin-based; new `tests/test_phase4_final_mixins.py` (4 contract tests).
+- 2931 → 2941 tests (Linux CI).
+
 ## v0.45.0
 
 ### P0 refactor, phases 4A/4B/4C: tasks, installed, playtime/library
