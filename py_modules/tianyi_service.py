@@ -46,6 +46,7 @@ import local_import
 import playtime_stats
 import profile_share_client
 import save_vault
+import task_center
 from archive_bundle import build_bundle_index, looks_like_multi_volume_name
 from aria2_manager import Aria2Error, Aria2Manager
 from baidu_client import (
@@ -1055,6 +1056,21 @@ class TianyiService(UpdateFlowMixin):
             "steam_restart": dict(self._steam_restart_pending or {"pending": False}),
             "catalog_update_notice": dict(self._catalog_update_notice or {}),
         }
+
+    async def get_task_center(self, *, recent_limit: int = 20) -> Dict[str, Any]:
+        """返回原生任务中心聚合数据（统计、分类与最近任务）。"""
+        try:
+            limit = int(recent_limit)
+        except (TypeError, ValueError):
+            limit = 20
+        limit = max(1, min(100, limit))
+        data = await self.get_panel_state(
+            request_context={"poll_mode": "active", "visible": True, "has_focus": True}
+        )
+        tasks = data.get("tasks") if isinstance(data, dict) else None
+        if not isinstance(tasks, list):
+            tasks = [_task_to_view(task) for task in list(self.store.tasks)]
+        return task_center.build_task_center(tasks, recent_limit=limit)
 
     def get_cloud_login_url(self) -> str:
         """返回天翼云官方登录网址。"""
@@ -10166,7 +10182,7 @@ class TianyiService(UpdateFlowMixin):
                 "size": os.path.getsize(path) if exists else 0,
             }
 
-        log_file = "/tmp/freedeckcy.log"
+        log_file = str(getattr(config, "LOG_FILE", "") or config.DEFAULT_LOG_FILE)
         log_tail = _redact_text(await asyncio.to_thread(_tail_text, log_file, 300))
         recent_errors = [
             line for line in log_tail.splitlines() if re.search(r"ERROR|Exception|失败", line)
@@ -10214,7 +10230,7 @@ class TianyiService(UpdateFlowMixin):
             "paths": {
                 "plugin_dir": _redact_text(root),
                 "state_file": _redact_text(self.store.state_file),
-                "log_file": log_file,
+                "log_file": _redact_text(log_file),
                 "steam_root": _redact_text(steam_root),
             },
             "runtime": runtime,
@@ -10491,13 +10507,14 @@ class TianyiService(UpdateFlowMixin):
 
         # 日志
         try:
-            log_tail = await asyncio.to_thread(_tail_text, "/tmp/freedeckcy.log", 300)
+            log_file = str(getattr(config, "LOG_FILE", "") or config.DEFAULT_LOG_FILE)
+            log_tail = await asyncio.to_thread(_tail_text, log_file, 300)
             error_lines = [line for line in log_tail.splitlines() if re.search(r"ERROR|Exception|失败", line)]
             add(
                 "log",
                 "日志",
                 "warn" if error_lines else "ok",
-                f"最近错误行 {len(error_lines)} 条；/tmp/freedeckcy.log",
+                f"最近错误行 {len(error_lines)} 条；{_redact_text(log_file)}",
                 "导出诊断包查看 log-tail.txt" if error_lines else "",
             )
         except Exception as exc:
@@ -10533,7 +10550,7 @@ class TianyiService(UpdateFlowMixin):
                 "freedeckCY 诊断包\n\n"
                 "diagnostics.json：版本/路径/运行时/任务/已安装统计（cookie 与 token 已脱敏，HOME 替换为 ~）\n"
                 "self-check.json：自检结果（插件/目录/运行时/Steam/存储/网络/百度扫码/任务/日志）\n"
-                "log-tail.txt：/tmp/freedeckcy.log 末尾 300 行（同样脱敏）\n\n"
+                f"log-tail.txt：{diagnostics.get('paths', {}).get('log_file', '')} 末尾 300 行（同样脱敏）\n\n"
                 "提交 issue 时请附上本 zip；如需进一步排查，可在 Deck 桌面终端运行 make doctor。\n",
             )
         return buffer.getvalue()

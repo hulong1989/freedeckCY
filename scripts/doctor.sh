@@ -31,7 +31,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 STATE_FILE="${FREEDECKCY_STATE_FILE:-$HOME/.local/share/freedeckCY/tianyi/state.json}"
-LOG_FILE="/tmp/freedeckcy.log"
+LOG_FILE="${FREEDECKCY_LOG_FILE:-/tmp/freedeckcy.log}"
 PORT="${FREEDECKCY_PORT:-59271}"
 ARCH="$(uname -m)"
 case "$ARCH" in
@@ -157,12 +157,40 @@ else
 fi
 
 section "日志"
-if [[ -f "$LOG_FILE" ]]; then
-    info "$LOG_FILE ($(du -h "$LOG_FILE" | awk '{print $1}'))"
+# 与插件 config.resolve_log_file 保持同一套规则：~ 展开、必须绝对路径、父目录必须已存在；
+# 非法/不可用时插件会静默回退默认路径，这里显式提示，避免 doctor 查错文件。
+EFFECTIVE_LOG_FILE="$LOG_FILE"
+LOG_SOURCE="默认"
+if [[ -n "${FREEDECKCY_LOG_FILE:-}" ]]; then
+    LOG_SOURCE="环境变量"
+    if [[ "$EFFECTIVE_LOG_FILE" == "~"* ]]; then
+        EFFECTIVE_LOG_FILE="$HOME${EFFECTIVE_LOG_FILE:1}"
+    fi
+    if [[ "$EFFECTIVE_LOG_FILE" != /* ]]; then
+        warn "FREEDECKCY_LOG_FILE 不是绝对路径：$EFFECTIVE_LOG_FILE（插件会回退 /tmp/freedeckcy.log）"
+        EFFECTIVE_LOG_FILE="/tmp/freedeckcy.log"
+        LOG_SOURCE="回退"
+    elif [[ ! -d "$(dirname "$EFFECTIVE_LOG_FILE")" ]]; then
+        warn "日志父目录不存在：$(dirname "$EFFECTIVE_LOG_FILE")（插件会回退 /tmp/freedeckcy.log，且不会创建目录）"
+        EFFECTIVE_LOG_FILE="/tmp/freedeckcy.log"
+        LOG_SOURCE="回退"
+    elif [[ -L "$EFFECTIVE_LOG_FILE" ]]; then
+        warn "日志路径是符号链接：$EFFECTIVE_LOG_FILE（插件 O_NOFOLLOW 会拒绝并退回 stderr）"
+    fi
+fi
+info "日志路径: $EFFECTIVE_LOG_FILE（来源: $LOG_SOURCE）"
+if [[ -f "$EFFECTIVE_LOG_FILE" ]]; then
+    info "$EFFECTIVE_LOG_FILE ($(du -h "$EFFECTIVE_LOG_FILE" | awk '{print $1}'))"
+    if command -v stat >/dev/null 2>&1; then
+        info "权限: $(stat -c '%a' "$EFFECTIVE_LOG_FILE" 2>/dev/null || echo unknown)（应为 600）"
+    fi
     info "最近错误:"
-    grep -E "ERROR|Exception|失败" "$LOG_FILE" 2>/dev/null | tail -5 | sed 's/^/         /' || info "无"
+    grep -E "ERROR|Exception|失败" "$EFFECTIVE_LOG_FILE" 2>/dev/null | tail -5 | sed 's/^/         /' || info "无"
 else
-    warn "日志不存在: $LOG_FILE（插件可能还没启动过）"
+    warn "日志不存在: $EFFECTIVE_LOG_FILE（插件可能还没启动过；也确认 Decky 服务环境里是否设置了 FREEDECKCY_LOG_FILE）"
+    if [[ "$EFFECTIVE_LOG_FILE" != "/tmp/freedeckcy.log" && -f "/tmp/freedeckcy.log" ]]; then
+        info "默认路径 /tmp/freedeckcy.log 存在，可能实际日志在那里（环境变量未生效或插件已回退）"
+    fi
 fi
 
 section "本地服务"
@@ -190,4 +218,4 @@ else
     warn "缺少 curl，跳过网络检查"
 fi
 
-printf '\n诊断完成。把上面输出（或 /tmp/freedeckcy.log）发出来即可定位大部分问题。\n'
+printf '\n诊断完成。把上面输出（或 %s）发出来即可定位大部分问题。\n' "$EFFECTIVE_LOG_FILE"

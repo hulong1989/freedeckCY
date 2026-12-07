@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **关于本项目**：freedeckCY 是 [Freedeck](https://github.com/panyiwei-home/Freedeck) 的衍生分支（fork），
-> 版本号从 **0.1.0** 起步、当前 **0.36.0**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
+> 版本号从 **0.1.0** 起步、当前 **0.37.0**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
 > 与上游的差异（已对齐 / 我们更强 / 不采纳）见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §13。
 >
 > 交流 QQ 群：**1136434612**（使用交流 / 问题反馈，加群请备注 freedeckCY）
@@ -30,9 +30,9 @@ Steam Deck 的 **Decky Loader 插件**：用天翼云盘 / 百度网盘资源清
 
 | | 说明 |
 |---|---|
-| 当前版本 | **0.36.0**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
+| 当前版本 | **0.37.0**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
 | 代码基线 | 从上游 Freedeck 2026-02 的早期版本（0.2）fork；上游已停止维护 |
-| 测试 | **2549 passed**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
+| 测试 | **2708 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
 | CI | Python 测试 / UI 构建 / 前端 hooks 作用域检查 / x86_64 与 aarch64 运行时冒烟 |
 | 数据目录 | `~/.local/share/freedeckCY/`（`state.json` 权限 0600，目录 0700） |
 | 资源目录 | `defaults/tianyi_catalog/freedeckcy_catalog.csv`（7084 条） |
@@ -74,6 +74,7 @@ Steam Deck 的 **Decky Loader 插件**：用天翼云盘 / 百度网盘资源清
 - **解压保护**：等待 `.aria2` 释放、大小稳定后再解压；空文件/HTML 错误页提前拦截。
 - **Steam 配置安全**：`shortcuts.vdf` / `config.vdf` 写前留时间戳备份（保留 12 份），无变化不重写。
 - **下载管理**：全部暂停/继续、全局限速、失败任务单个/全部重试；任务进度在插件主页展示。
+- **原生任务中心**：原生游戏库新增「任务」页签，分「进行中 / 失败 / 最近完成」三组展示阶段、进度与速度；单任务暂停/继续/重试/移除（移除不删已下载文件），批量全部暂停/继续/重试；仅任务页签打开时每 1.5s 轮询。
 - **安装可靠性**：
   - **安装前环境自检**：检查下载/安装目录可写性与剩余空间，设置页「环境」页可手动检查；安装确认弹窗发现异常时提示「仍然下载」。
   - **已安装校验/修复**：逐项检查安装目录、主程序/ROM、Steam 快捷方式；可一键重建快捷方式、Proton 映射与四件套封面，文件缺失时明确提示需重下。
@@ -137,6 +138,7 @@ Steam Deck 的 **Decky Loader 插件**：用天翼云盘 / 百度网盘资源清
 - **本地 HTTP 服务**：仅监听 `127.0.0.1:59271`，校验 Host/Origin，请求体有上限。
 - **Cookie/Token 脱敏**：日志、诊断包、错误信息对 BDUSS/STOKEN/cookie 做脱敏。
 - **依赖内置 CA**：`py_modules/cacert.pem` 优先于系统 CA，规避 Decky Python CA 不完整导致的证书错误。
+- **日志路径可配置**：`FREEDECKCY_LOG_FILE` 覆盖默认 `/tmp/freedeckcy.log`，支持 `~` 展开、仅接受绝对路径且父目录已存在（不自动建目录），非法/不可用值回退默认；日志仍 0600 + O_NOFOLLOW、5MB×3 轮转；`make doctor` 使用同一变量并显示实际路径。
 - **CI**：pytest、UI 构建、hooks 作用域检查、x86_64/aarch64 运行时冒烟、目录数据校验、打包冒烟。
 
 ## 环境要求
@@ -154,8 +156,8 @@ Releases 提供带运行时二进制的安装包：
 
 | 包 | 适用设备 |
 |---|---|
-| `freedeckCY-v0.36.0.zip` | Steam Deck / x86_64 Linux |
-| `freedeckCY-v0.36.0-arm64.zip` | DroidDeck / Android ARM64 |
+| `freedeckCY-v0.37.0.zip` | Steam Deck / x86_64 Linux |
+| `freedeckCY-v0.37.0-arm64.zip` | DroidDeck / Android ARM64 |
 
 下载后使用 **Decky → 开发者 → 从文件安装插件**，选择对应 zip，重启 Decky Loader。
 校验值见 Release 中的 `.sha256` 文件。
@@ -165,7 +167,7 @@ Releases 提供带运行时二进制的安装包：
 ```bash
 git clone <this-repo> freedeckCY && cd freedeckCY
 make runtime              # 下载 aria2c / 7zz / node 到 defaults/runtime/
-make package              # 产出 dist-artifacts/freedeckCY-v0.36.0.zip
+make package              # 产出 dist-artifacts/freedeckCY-v0.37.0.zip
 ```
 
 ### 方式 C：DroidDeck / ARM64
@@ -207,7 +209,7 @@ pnpm check:ui       # hooks 依赖作用域检查
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q          # 或 make test，当前 2549 个用例
+.venv/bin/pytest -q          # 或 make test，当前 2708 个用例
 make check-ui                # 前端 hooks 作用域检查
 make doctor                  # 环境诊断（只读）
 make package-droiddeck       # ARM64 包
@@ -237,6 +239,7 @@ CI 同时执行目录数据校验、提交校验、打包冒烟与 x86_64/aarch6
 | `FREEDECKCY_PROTON_TOOL` | 覆盖 Proton 兼容工具名；`none` 表示不写映射 |
 | `FREEDECKCY_STEAM_ROOT` | 覆盖 Steam 根目录（Flatpak / 自定义安装） |
 | `FREEDECKCY_STATE_FILE` | `clear_freedeckcy_tasks.sh` 使用的 state.json 路径 |
+| `FREEDECKCY_LOG_FILE` | 覆盖日志文件路径（默认 `/tmp/freedeckcy.log`；需绝对路径且父目录已存在，非法/不可用值回退默认；需插件启动前设置） |
 | `FREEDECKCY_PORT` | `make doctor` 检测的本地服务端口（默认 59271） |
 | `FREEDECKCY_TLS_CA_FILE` | 覆盖 TLS CA 文件（默认优先内置 `cacert.pem`） |
 | `FREEDECKCY_LUDUSAVI_MANIFEST` | 覆盖 Ludusavi 存档清单路径 |
@@ -301,7 +304,7 @@ submissions/                仓库游戏提交 JSON / schema
 backend/*.js                Node 辅助脚本（分享解析兜底、云存档上传）
 scripts/                    运行时获取/打包/诊断/目录校验/提交合并
 docs/                       架构/开发/路线图/DroidDeck
-tests/                      pytest 用例（2549 个）
+tests/                      pytest 用例（2708 个）
 CHANGELOG.md                版本变更
 Makefile                    runtime / package / package-droiddeck / test / check-ui / doctor / ...
 ```

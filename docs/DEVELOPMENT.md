@@ -2,7 +2,7 @@
 
 > [English](DEVELOPMENT.en.md) | 中文
 
-本文面向二次开发者，对应 freedeckCY **v0.36.0**：如何在本地跑起来、改代码、打补丁、排查故障。DroidDeck（Android/ARM64）的安装、构建与排障单独见 [DROIDDECK.md](DROIDDECK.md)。架构与协议细节见 [ARCHITECTURE.md](ARCHITECTURE.md)，与作者 v0.6 的能力对照见 [ARCHITECTURE.md](ARCHITECTURE.md) §13，后续可做项见 [ROADMAP.md](ROADMAP.md)。
+本文面向二次开发者，对应 freedeckCY **v0.37.0**：如何在本地跑起来、改代码、打补丁、排查故障。DroidDeck（Android/ARM64）的安装、构建与排障单独见 [DROIDDECK.md](DROIDDECK.md)。架构与协议细节见 [ARCHITECTURE.md](ARCHITECTURE.md)，与作者 v0.6 的能力对照见 [ARCHITECTURE.md](ARCHITECTURE.md) §13，后续可做项见 [ROADMAP.md](ROADMAP.md)。
 
 > 前提：本项目只支持 **SteamOS / Linux**。开发机可以是 Steam Deck，也可以是装了 Decky Loader 的 Linux 桌面环境；Windows / macOS 只能改代码，不能完整运行。
 
@@ -13,8 +13,9 @@
 | 路径 | 职责（一句话） |
 |---|---|
 | `main.py` | Decky 插件入口：`Plugin` 类持有 Python 侧状态，把 24 个可调用 RPC 薄转发给 `TianyiService` / `server_manager`；主循环周期调用后台维护 |
-| `py_modules/config.py` | 路径常量（下载目录、`~/.local/share/freedeckCY`）、后台维护间隔与日志器（`/tmp/freedeckcy.log`，`RotatingFileHandler` 5 MB × 3） |
+| `py_modules/config.py` | 路径常量（下载目录、`~/.local/share/freedeckCY`）、后台维护间隔与日志器（`config.LOG_FILE`，默认 `/tmp/freedeckcy.log`、可用 `FREEDECKCY_LOG_FILE` 覆盖；`RotatingFileHandler` 5 MB × 3） |
 | `py_modules/tianyi_service.py` | **业务内核**：安装计划、下载任务、后台安装、云存档、登录、游玩时长、面板状态缓存、封面解析与缓存、GBA/mGBA 注册；关键函数 `maintenance_tick`（后台维护）、`refresh_tasks`（状态同步）、`_try_recover_task` / `_readd_task_download`（重启恢复 + `changeUri` 原地换链）、`_maybe_schedule_group_post_process` / `_finalize_group_install`（分卷分组）、`_verify_downloaded_file` / `_quarantine_download_file`（完整性校验与自愈）、`_wait_payload_settled` / `_precheck_archive_payload` / `_schedule_archive_repair`（解压前收紧与 `7z t` 失败自动重下）、`retry_task`（失败任务重试）、`preview_uninstall` / `uninstall_installed_game`（卸载预览与 Proton 前缀回收）、`resolve_catalog_cover`（封面优先级链）、`_load_cover_cache` / `_save_cover_cache`（磁盘缓存）、`_auto_register_task_to_steam` / `_auto_register_emulator_to_steam`（GBA 启动脚本与原生快捷方式） |
+| `py_modules/task_center.py` | **原生任务中心纯函数（v0.37.0）**：`normalize_phase()` 把 `status`+`install_status` 归一成 9 个 phase 常量、`build_task_view()` 补 `phase/title/percent/actions` 等展示字段、`build_task_center()` 分 active/failed/recent 三组并统计；仅标准库、无副作用、JSON-safe |
 | `py_modules/tianyi_client.py` | **天翼云盘协议客户端**：分享解析（`resolve_share(target_name, max_pages)` 支持分页找目标 ROM）、accessToken、下载直链、上传（调 Node）、sessionKey |
 | `py_modules/tianyi_http.py` | 本地 HTTP 路由与 handler（**41 条路由 / 38 条 REST**）：Vue 页面、REST API、诊断 zip、更新检查、统一 JSON 响应 |
 | `py_modules/server_manager.py` | aiohttp 生命周期、本地 API 安全边界（Host/Origin 校验）、设置备份、`/_healthz` |
@@ -49,7 +50,7 @@
 | `scripts/doctor.sh` | 环境诊断（只读，`make doctor` 调用）：系统/Python/运行时/Steam/state/日志/端口/网络 |
 | `scripts/normalize_catalog_categories.py` | 原地清洗目录 `categories`（去平台名/去重/模拟器兜底；`--check` 只报告差异） |
 | `scripts/validate_catalog.py` | 目录数据体检（重复/非法链接/空标题/分类混平台名/封面覆盖率/平台分布/总大小；`--strict` 用于 CI） |
-| `tests/` | pytest 单测（2549 个用例；原生库为前端构建验证）：**gamewatch 状态机 / Ludusavi 匹配解析 / 自动上传触发与指纹 / 模拟器存档发现（单游戏 vs 共享、开关）/ 恢复计划 / PSP-PS3-3DS 拆分 / PS1 多碟 m3u**、目录解析/平台筛选/排序、已安装列表/诊断导出/更新检查、**10 平台计划/ROM 查找/wrapper/注册表/BIOS/架构白名单/BIOS 部署与 portable 配置、提交校验/合并、百度扫码/Cookie + OpenAPI 回退（来源识别/二维码/计划/header/授权码交换）**、分类清洗、DroidDeck 检测/Proton 解析/双 Steam 根、VDF、状态存储、云存档版本、安装链路、分组语义、重启恢复、多分卷识别、aria2 运行时、多库识别、卸载/compatdata、**安装可靠性（环境自检/校验/修复/体检/诊断/换源）**、安全边界等离线逻辑 |
+| `tests/` | pytest 单测（2708 个用例；原生库为前端构建验证）：**gamewatch 状态机 / Ludusavi 匹配解析 / 自动上传触发与指纹 / 模拟器存档发现（单游戏 vs 共享、开关）/ 恢复计划 / PSP-PS3-3DS 拆分 / PS1 多碟 m3u**、目录解析/平台筛选/排序、已安装列表/诊断导出/更新检查、**10 平台计划/ROM 查找/wrapper/注册表/BIOS/架构白名单/BIOS 部署与 portable 配置、提交校验/合并、百度扫码/Cookie + OpenAPI 回退（来源识别/二维码/计划/header/授权码交换）**、分类清洗、DroidDeck 检测/Proton 解析/双 Steam 根、VDF、状态存储、云存档版本、安装链路、分组语义、重启恢复、多分卷识别、aria2 运行时、多库识别、卸载/compatdata、**安装可靠性（环境自检/校验/修复/体检/诊断/换源）**、安全边界等离线逻辑 |
 | `clear_freedeckcy_tasks.sh` | 运维脚本：清空 `state.json` 的 `tasks`（用 `$HOME`，可用 `FREEDECKCY_STATE_FILE` 覆盖路径） |
 | `docs/DROIDDECK.md` | DroidDeck（Android/ARM64）安装、构建、功能支持与排障指南（v0.4.0） |
 | `gl/` | 作者手工囤的数据（历史 CSV、模拟器分享链接），**代码不读**，可忽略 |
@@ -80,7 +81,7 @@ ln -s /path/to/freedeckCY ~/homebrew/plugins/freedeckCY
 
 1. 修改代码；
 2. 在 Decky Loader 中重载 freedeckCY（或重启插件加载器）；
-3. 看日志确认加载成功：`tail -f /tmp/freedeckcy.log`。
+3. 看日志确认加载成功：`tail -f "${FREEDECKCY_LOG_FILE:-/tmp/freedeckcy.log}"`（默认路径见 §3 环境变量表）。
 
 注意：插件主循环会每 `config.MAINTENANCE_INTERVAL_SECONDS`（默认 8 s）调用一次 `TianyiService.maintenance_tick()`，负责同步下载进度与补做中断的安装；启动时也会先执行一次。调试下载/安装链路时优先看这个循环有没有在跑。
 
@@ -275,6 +276,7 @@ defaults/runtime/node/<arch>/bin/node
 | `FREEDECKCY_BAIDU_OPENAPI_APP_KEY` | 百度开放平台 App Key（无头环境用；state 里保存的值优先） |
 | `FREEDECKCY_BAIDU_OPENAPI_SECRET_KEY` | 百度开放平台 Secret Key（无头环境用；state 里的值优先） |
 | `FREEDECKCY_BAIDU_OPENAPI_REFRESH_TOKEN` | 百度 refresh_token 覆盖（state 为空时用；仍建议走 QAM 授权） |
+| `FREEDECKCY_LOG_FILE` | 覆盖日志文件路径（v0.37.0）：须为绝对路径、支持 `~`、父目录必须已存在（插件不会自动创建目录）；默认 `/tmp/freedeckcy.log`，Windows 上默认回退系统临时目录；非法值回退默认 |
 | `FREEDECKCY_STATE_FILE` | 仅供 `clear_freedeckcy_tasks.sh`：覆盖 `state.json` 路径 |
 
 > 三个运行时都只在需要时才用到：不下载也不会导致插件启动失败，但会在下载/解压/云存档时分别报"下载组件不可用""解压组件不可用""未找到 node 运行时"。
@@ -340,9 +342,10 @@ make test
 
 - `requirements-dev.txt` 在仓库根目录，只需 `pytest` / `pytest-asyncio` / `aiohttp` 等开发依赖；**运行期依赖以 Decky 自带 Python 为准**，不要装进插件环境。
 - 系统 Python 太老（如 3.9）时请用 `python3.12 -m venv .venv`（CI 使用 3.12）。`package.json` 里的 `test` 脚本也是 `python3 -m pytest -q`。
-- 当前共 **2549 个用例**（`make test` 实测 `2549 passed`）。`tests/test_droiddeck.py` 覆盖 DroidDeck 检测、ARM Proton 解析、双 Steam 根排序与设置项读写；`tests/test_install_reliability.py` 覆盖安装前自检、已安装校验/修复、体检、失败诊断/换源与失败任务批量重试；`tests/test_resume_probe.py` 覆盖 Range 续传探测与恢复重下分支；`tests/test_storage_cleanup.py` / `test_update_install.py` / `test_reinstall.py` 覆盖存储清理、更新准备与批量重装；`tests/test_game_community.py` 覆盖评论/点赞存储、长度限制与权限；`tests/test_community_governance.py` 覆盖昵称、评论点赞/举报、封禁与离线队列 flush；`tests/test_game_profiles.py` 覆盖启动配置存储/校验、PC 快捷方式应用、模拟器 wrapper、安装时自动应用与重置；`tests/test_shared_profiles.py` 覆盖分享客户端、危险 env 过滤、默认不分享 env、列表/详情/下载/举报与共享配置应用校验；`tests/test_feature_integration.py` 覆盖本地导入/Save Vault/备份/环境健康/统计/评分的 callable 与 service 接线；`tests/test_mod_manager.py` / `tests/test_mod_manager_integration.py` 覆盖 Mod 文件部署/冲突/回滚/Profile 与 callable 接线；`tests/test_mod_archive.py`、`test_mod_loader.py`、`test_mod_metadata.py`、`test_mod_game_state.py`、`test_mod_advanced_integration.py` 覆盖压缩包/加载器/元数据依赖/游戏更新与完整接线；`tests/test_loader_lifecycle_integration.py` 覆盖加载器备份/恢复/卸载/原生 Mod 启停接线；`tests/test_mod_source.py` / `test_mod_source_integration.py` 覆盖 URL 解析/下载/来源记录/安装接线；`tests/test_mod_profile_io.py` / `test_mod_profile_io_integration.py` 覆盖 Profile 导出/检查/导入匹配与接线；`tests/test_local_import.py`、`test_save_vault.py`、`test_backup_migrate.py`、`test_download_queue.py`、`test_emulator_health.py`、`test_playtime_stats.py` 覆盖对应纯后端模块；`tests/test_library_prefs.py` / `test_batch_install.py` / `test_community_client.py` 覆盖收藏/最近/隐藏、批量安装与共享社区客户端；`tests/test_utils.py` 的端口相关用例依赖真实 socket 与计时，在机器高负载时可能偶发超时失败，重跑即可。
+- 当前共 **2708 个用例**（`make test` 实测 `2708 passed`）。`tests/test_droiddeck.py` 覆盖 DroidDeck 检测、ARM Proton 解析、双 Steam 根排序与设置项读写；`tests/test_install_reliability.py` 覆盖安装前自检、已安装校验/修复、体检、失败诊断/换源与失败任务批量重试；`tests/test_resume_probe.py` 覆盖 Range 续传探测与恢复重下分支；`tests/test_storage_cleanup.py` / `test_update_install.py` / `test_reinstall.py` 覆盖存储清理、更新准备与批量重装；`tests/test_game_community.py` 覆盖评论/点赞存储、长度限制与权限；`tests/test_community_governance.py` 覆盖昵称、评论点赞/举报、封禁与离线队列 flush；`tests/test_game_profiles.py` 覆盖启动配置存储/校验、PC 快捷方式应用、模拟器 wrapper、安装时自动应用与重置；`tests/test_shared_profiles.py` 覆盖分享客户端、危险 env 过滤、默认不分享 env、列表/详情/下载/举报与共享配置应用校验；`tests/test_feature_integration.py` 覆盖本地导入/Save Vault/备份/环境健康/统计/评分的 callable 与 service 接线；`tests/test_mod_manager.py` / `tests/test_mod_manager_integration.py` 覆盖 Mod 文件部署/冲突/回滚/Profile 与 callable 接线；`tests/test_mod_archive.py`、`test_mod_loader.py`、`test_mod_metadata.py`、`test_mod_game_state.py`、`test_mod_advanced_integration.py` 覆盖压缩包/加载器/元数据依赖/游戏更新与完整接线；`tests/test_loader_lifecycle_integration.py` 覆盖加载器备份/恢复/卸载/原生 Mod 启停接线；`tests/test_mod_source.py` / `test_mod_source_integration.py` 覆盖 URL 解析/下载/来源记录/安装接线；`tests/test_mod_profile_io.py` / `test_mod_profile_io_integration.py` 覆盖 Profile 导出/检查/导入匹配与接线；`tests/test_local_import.py`、`test_save_vault.py`、`test_backup_migrate.py`、`test_download_queue.py`、`test_emulator_health.py`、`test_playtime_stats.py` 覆盖对应纯后端模块；`tests/test_library_prefs.py` / `test_batch_install.py` / `test_community_client.py` 覆盖收藏/最近/隐藏、批量安装与共享社区客户端；`tests/test_task_center.py` 覆盖任务中心的阶段映射/分组/排序/动作/容错，`tests/test_task_center_service.py` 覆盖服务层与 callable 契约（面板载荷缺失回退、`recent_limit` 收敛、异常兜底），`tests/test_log_path.py` 覆盖 `FREEDECKCY_LOG_FILE` 解析/回退/setup_logger 接线；`tests/test_utils.py` 的端口相关用例依赖真实 socket 与计时，在机器高负载时可能偶发超时失败，重跑即可。
 - CI 在 `.github/workflows/ci.yml` 中运行两个 job：`python`（3.12，pytest）与 `ui`（Node 20 + pnpm，`pnpm build` 并校验 `dist/index.js` 存在），触发条件为 push / pull_request。
 - 新增改动建议：改 `tianyi_service.py` 的恢复/分组逻辑时，优先复用 `tests/test_install_pipeline.py` 里已有的假 aria2 脚手架。
+- **定向回归命令（v0.37.0 起）**：任务中心纯函数 `python -m pytest tests/test_task_center.py -q`、服务层/callable 契约 `python -m pytest tests/test_task_center_service.py -q`、日志路径 `python -m pytest tests/test_log_path.py -q`；一起跑 `python -m pytest tests/test_task_center.py tests/test_task_center_service.py tests/test_log_path.py -q`。这几个模块不联网、不写状态目录，适合改任务阶段/动作或 `config.py` 日志逻辑后先跑。
 
 ---
 
@@ -352,7 +355,7 @@ make test
 
 | 目标 | 位置 / 命令 |
 |---|---|
-| 日志 | `/tmp/freedeckcy.log`（`config.py` 写死；`RotatingFileHandler` 5 MB × 3 轮转；`tail -f /tmp/freedeckcy.log`） |
+| 日志 | `config.LOG_FILE`（默认 `/tmp/freedeckcy.log`，可用 `FREEDECKCY_LOG_FILE` 覆盖；`RotatingFileHandler` 5 MB × 3 轮转；`tail -f "${FREEDECKCY_LOG_FILE:-/tmp/freedeckcy.log}"`） |
 | 状态 | `~/.local/share/freedeckCY/tianyi/state.json` |
 | 健康检查 | `curl -s http://127.0.0.1:59271/_healthz` → `{"status": "ok"}` |
 
@@ -380,7 +383,7 @@ curl -s -X POST http://127.0.0.1:59271/api/tianyi/install/prepare \
   -H 'Content-Type: application/json' -d '{"game_id":"18194"}' | python3 -m json.tool
 
 # 过滤错误
-grep -nE "ERROR|Traceback|失败" /tmp/freedeckcy.log | tail -50
+grep -nE "ERROR|Traceback|失败" "${FREEDECKCY_LOG_FILE:-/tmp/freedeckcy.log}" | tail -50
 ```
 
 ### 6.3 直接改 `state.json` 的注意事项
@@ -437,7 +440,7 @@ bash scripts/doctor.sh --help             # 查看参数
 | 运行时二进制 | aria2c / 7zz / node 的内置路径与大小、`file` 类型；缺失时提示是否回退系统命令或需 `make runtime` |
 | Steam | Steam 根目录、`libraryfolders.vdf` 里的库路径、`userdata` 用户目录 |
 | 状态文件 | `state.json` 大小/权限、登录态、任务数（error/waiting）、已安装记录、下载/安装目录 |
-| 日志 | `/tmp/freedeckcy.log` 大小与最近 5 条 `ERROR/Exception/失败` |
+| 日志 | `$FREEDECKCY_LOG_FILE`（默认 `/tmp/freedeckcy.log`）大小与最近 5 条 `ERROR/Exception/失败` |
 | 本地服务 | 端口 59271 是否监听、`/_healthz` 是否 200 |
 | 网络 | `cloud.189.cn` 连通性与 HTTP 状态码 |
 
@@ -485,7 +488,7 @@ curl -s http://127.0.0.1:59271/api/tianyi/update-check | python3 -m json.tool
 **诊断包怎么读**：`freedeckcy-diagnostics.zip` 解压后：
 
 - `diagnostics.json`：`version/python/system/arch/paths/runtime/steam/catalog/tasks/installed/settings/recent_errors`（`log_tail` 已移到单独文件）；
-- `log-tail.txt`：`/tmp/freedeckcy.log` 末尾 300 行；
+- `log-tail.txt`：`config.LOG_FILE` 末尾 300 行；
 - `README.txt`：说明与提交 issue 指引。
 
 所有文本已脱敏：HOME 替换为 `~`，`cookie/authorization/token/sessionkey/accesstoken/uid/pwd` 的值替换为 `<redacted>`；日志关键字筛出的最近 20 条错误在 `recent_errors`。先看 `runtime.*.exists`、`steam.proton_tool`、`droiddeck`、`installed.missing_paths`，再对照 `log-tail.txt`。
@@ -873,7 +876,7 @@ QAM「设置 → 路径」：下载目录/安装目录下会按外置挂载渲�
 
 **页面结构（v0.27.20）**：
 
-- 顶部栏：返回 / Steam 库 / 标题 / 游戏库 / 已安装 / 刷新（普通流式，非 sticky）。
+- 顶部栏：返回 / Steam 库 / 标题 / 页签（游戏库 / 已安装 / 我的 / 任务）/ 刷新（普通流式，非 sticky；任务页签 v0.37.0 起，见 §6.17）。
 - 搜索：placeholder「搜索游戏」+ 搜索 / 筛选按钮；筛选面板含平台/分类/排序 chip。
 - 默认 Hero + 最近更新 + 分类横向货架；搜索/筛选后显示封面网格；卡片含来源/已安装角标。
 - 详情：`GameDetailModal` + `showModal`；下载源选择、固定「安装/退出」操作栏。
@@ -887,7 +890,7 @@ QAM「设置 → 路径」：下载目录/安装目录下会按外置挂载渲�
 | 方向键 / 左摇杆 | 在 `flow-children` 分组内左右/上下移动；焦点卡片自动滚动到可视区 |
 | A | 激活当前按钮/卡片/筛选 chip |
 | B | 关闭详情；游戏库内退出（`onCancel`） |
-| L1/R1 | 切换「游戏库 / 已安装」 |
+| L1/R1 | 切换「游戏库 / 已安装 / 我的 / 任务」（v0.37.0 起四页签循环） |
 | L2/R2 | 游戏库/详情内容约 0.8 屏滚动 |
 | 触控板 / 触摸 | 纵向列表、横向货架滚动；按钮/卡片可点击 |
 | 搜索框 | A 聚焦后输入，Enter 提交 |
@@ -918,7 +921,7 @@ curl -s http://<deck-ip>:8081/json/list
 4. 详情「安装/退出」完整可见；
 5. 搜索/筛选/更新按钮同排。
 
-**callable**：`list_tianyi_catalog`、`prepare_tianyi_install`、`start_tianyi_install`、`list_tianyi_installed_games`、`launch_tianyi_installed_game`、`open_tianyi_installed_folder`、`scan_tianyi_installed_games`。
+**callable**：`list_tianyi_catalog`、`get_tianyi_task_center`、`prepare_tianyi_install`、`start_tianyi_install`、`list_tianyi_installed_games`、`launch_tianyi_installed_game`、`open_tianyi_installed_folder`、`scan_tianyi_installed_games`。
 
 **常见问题**：
 
@@ -955,7 +958,7 @@ curl -s -X POST http://127.0.0.1:59271/api/tianyi/diagnostics/run | python3 -m j
 # 返回 version/arch/summary{ok,warn,fail,skip}/checks[{id,label,status,detail,fix}]
 ```
 
-**检查项**：plugin（版本/目录）、state_dir（可写/权限）、download_dir/install_dir（存在/可写/剩余空间，<2GB warn）、runtime_aria2/7z/node（存在+可执行+`--version`/`i`，5s）、catalog（条数/平台/封面）、steam（root + `list_all_shortcuts_sync` 数量）、storage（SD/外置挂载）、network_tianyi（GET cloud.189.cn）、baidu_qr（`request_qr()` 12s，只输出 sign 长度）、tasks（失败/已安装）、log（末尾 300 行 ERROR/Exception/失败 数）。
+**检查项**：plugin（版本/目录）、state_dir（可写/权限）、download_dir/install_dir（存在/可写/剩余空间，<2GB warn）、runtime_aria2/7z/node（存在+可执行+`--version`/`i`，5s）、catalog（条数/平台/封面）、steam（root + `list_all_shortcuts_sync` 数量）、storage（SD/外置挂载）、network_tianyi（GET cloud.189.cn）、baidu_qr（`request_qr()` 12s，只输出 sign 长度）、tasks（失败/已安装）、log（末尾 300 行 ERROR/Exception/失败 数；v0.37.0 起日志器路径可配，但自检/导出仍固定读 `/tmp/freedeckcy.log`）。
 
 **导出包**（`export_diagnostics_to_downloads`）：`diagnostics.json` + `self-check.json` + `log-tail.txt` + `README.txt`，写到 `settings.download_dir`（空则插件 downloads 目录，再退 `~/Downloads`），文件名 `freedeckcy-diagnostics-YYYYmmdd-HHMMSS.zip`，权限 0600。
 
@@ -987,6 +990,60 @@ curl -s -X POST http://127.0.0.1:59271/api/tianyi/diagnostics/run | python3 -m j
 **测试**：`python -m pytest tests/test_diagnostics.py -q`（`test_library_time_stats_unmanaged_games_get_no_hltb`：未托管 → `managed=false` 且不查 HLTB）。
 
 **排障**：原版游戏仍出现块 → 确认前端 `dist` 是 v0.25.0+、Steam 库页是否缓存旧 patch（重启 Steam/重载插件）；插件游戏不出现块 → 检查该游戏是否在 `installed_games`、AppID/标题是否匹配；HLTB 查询失败只影响块内数值。
+
+### 6.17 原生任务中心调试（v0.37.0）
+
+**入口与链路**：原生游戏库顶栏第 4 个页签「任务」→ callable `get_tianyi_task_center` → `main.py` 的 `Plugin.get_tianyi_task_center(payload=None, recent_limit=20)` → `TianyiService.get_task_center()` → `get_panel_state(poll_mode="active")` 的 `tasks` → `py_modules/task_center.py` 的 `build_task_center()`。返回 `{"status":"success","data":{generated_at,counts,active,failed,recent,tasks}}`；`recent_limit` 收敛 1..100（默认 20），`counts` 统计全部任务、不会被 recent 截断。
+
+**页签行为**：进入任务页签立即拉一次，之后每 1.5 s 静默轮询（`silent` 不显示刷新态）；打开游戏库时也会静默预拉一次，用于页签角标和「N 个进行中 · M 个失败」副标题；切走页签会清掉定时器。顶部「刷新」在任务页签走非静默加载。轮询失败不会清空已有数据，只在面板顶部显示错误框 +「重试」。
+
+**纯函数直调**（不启动插件，验证阶段/分组是否符合预期）：
+
+```bash
+cd py_modules
+python3 -c "from task_center import build_task_center; import json; print(json.dumps(build_task_center([{'task_id': 't1', 'status': 'active', 'progress': 12.5, 'updated_at': 1700000000}], recent_limit=20), ensure_ascii=False))"
+```
+
+`task_center.py` 只依赖标准库、无副作用：可 `PYTHONPATH=py_modules` 直接 import，也可在工作目录 `py_modules/` 下运行。
+
+**阶段/分组对照**（与 `normalize_phase()` 一致）：
+
+- `status` 优先：`removed→removed`、`error→error`、`paused→paused`、`active/downloading→downloading`、`waiting/queued/pending→queued`；
+- 只有 `status=complete` 时才看 `install_status`：`failed/gave_up/error→install_failed`、`installing/waiting/pending→installing`，其余 `→complete`；
+- 其余/缺失 → `unknown`（归入 active 组）；`recent` 只收 `complete` 与 `removed`，默认最多 20 条。
+
+**常见现象**：
+
+| 现象 | 检查 |
+|---|---|
+| 页签一直「读取任务中心...」 | RPC 是否返回 `{"status":"error","message":...}`；`get_tianyi_panel_state` 的 `tasks` 是否正常；Decky 日志搜 `get_tianyi_task_center` |
+| 有任务但统计为 0 / 列表为空 | `state.json` 的 `tasks` 是否为空；`_task_to_view` 字段是否齐全；`build_task_center` 会跳过非 Mapping 元素 |
+| 已完成任务不在「最近任务」 | 最近任务默认折叠，先点「展开最近任务」；只有 complete/removed 进入 recent，且受 `recent_limit` 截断 |
+| 阶段显示与 aria2 实际不符 | 看 `state.json` 的 `status`/`install_status`；`status` 优先级更高，下载中不会因残留 `install_status=failed` 显示安装失败 |
+| 按钮点了没反应 | 前端按后端 `actions` 渲染（pause 仅 downloading/queued、resume 仅 paused、retry 仅 error/install_failed、remove 除 removed 外都可）；检查对应 callable 是否返回 `status=success` |
+| 移除后文件还在 | 预期行为：移除只删任务记录，不删已下载/已安装文件 |
+
+新增中文文案（任务/进行中/最近任务等）已补进 `src/i18n.en.ts` 词表，改 UI 文案时同步补词表。
+
+**测试**：`python -m pytest tests/test_task_center.py tests/test_task_center_service.py -q`（纯函数 + 服务层/callable 契约）。
+
+### 6.18 可配置日志路径调试（v0.37.0）
+
+**生效路径**：`config.LOG_FILE` 在 `config` 被 import 时解析一次（`resolve_log_file()`），插件运行期间不会重新读取：
+
+```bash
+cd py_modules
+python3 -c "import config; print(config.LOG_FILE)"          # 本进程实际使用的路径
+cd .. && bash scripts/doctor.sh | grep -A3 '日志'            # make doctor 打印/检查同一路径
+```
+
+**覆盖方式**：在 Decky 插件加载器的运行环境里设置 `FREEDECKCY_LOG_FILE=/path/to/freedeckcy.log`（例如 systemd unit 的 `Environment=`），然后重启插件加载器；`~` 会展开，父目录必须已存在，相对路径与含 NUL 的值会被拒绝。非法值会静默回退默认路径，务必用上面两条命令确认覆盖是否真的生效。
+
+**切换后**：`tail -f "${FREEDECKCY_LOG_FILE:-/tmp/freedeckcy.log}"`；旧日志不会自动迁移，轮转仍是 5 MB × 3、0600；`scripts/doctor.sh` 会显示路径来源（默认/环境变量/回退）并在符号链接或父目录缺失时给出警告。
+
+**诊断包**：`get_diagnostics()` / `run_diagnostics()` / `export_diagnostics()` 都读取 `config.LOG_FILE`，`diagnostics.json` 的 `paths.log_file` 与 zip 内 `README.txt` 使用同一路径（HOME 已脱敏）。
+
+**测试**：`python -m pytest tests/test_log_path.py tests/test_diagnostics.py -q`。
 
 ---
 
@@ -1160,7 +1217,7 @@ curl -s -X POST http://127.0.0.1:59271/api/tianyi/diagnostics/run | python3 -m j
 
 ## 10. 提交前检查清单
 
-- [ ] `make test`（或 `.venv/bin/pytest -q`）全绿（当前 2549 用例）；
+- [ ] `make test`（或 `.venv/bin/pytest -q`）全绿（当前 2708 用例）；
 - [ ] 改动运行期/Steam/卸载相关代码后，跑一次 `make doctor` 确认环境自检正常；
 - [ ] 改了目录数据后跑 `make normalize-catalog` 与 `make validate-catalog`（CI 会跑 `--strict`）；
 - [ ] 改 Ludusavi 清单相关代码后确认 `defaults/ludusavi/manifest.json.gz` 存在且随包（发布包应内置），本地跑 `tests/test_cloud_auto.py`；

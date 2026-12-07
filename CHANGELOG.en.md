@@ -3,6 +3,17 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.37.0
+
+### Native task center + configurable log path
+
+- **Native task center**: the native game library gains a "Tasks" tab with In Progress / Failed / Recently Completed groups showing phase, progress percentage, speed, file name, update time and install state; it polls every 1.5 s only while the Tasks tab is open and stops when switching away.
+- **Task actions**: per-task pause / resume / retry / remove (removal only deletes the task record, never downloaded files) plus bulk "Pause All / Resume All / Retry All", with retry returning a success/failure summary.
+- **Callable**: new `get_tianyi_task_center` (`recent_limit` 1–100, default 20) aggregates counts and grouped lists; the aggregation lives in the side-effect-free, JSON-safe `task_center.py`.
+- **Configurable log path**: `FREEDECKCY_LOG_FILE` overrides the log path with `~` expansion; only absolute paths whose parent directory already exists are accepted (no directories are created), and invalid/unusable values fall back to the default `/tmp/freedeckcy.log` (the system temp directory on Windows when `/tmp` is unavailable).
+- `scripts/doctor.sh` / `make doctor` use the same variable: the actual log path is shown and checked for size/recent errors.
+- 159 new tests; 2708 plugin tests (Linux CI).
+
 ## v0.36.0
 
 ### Mod Profile export/import

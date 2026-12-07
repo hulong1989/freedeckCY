@@ -283,6 +283,20 @@ class Plugin:
         except Exception as exc:
             return {"status": "error", "message": str(exc), "data": {}}
 
+    async def get_tianyi_task_center(self, payload=None, recent_limit: int = 20) -> dict:
+        """原生任务中心：聚合任务统计、分类列表与最近任务。"""
+        try:
+            if isinstance(payload, dict):
+                recent_limit = payload.get("recent_limit", recent_limit)
+            try:
+                recent_limit = int(recent_limit)
+            except (TypeError, ValueError):
+                recent_limit = 20
+            data = await self._get_tianyi_service().get_task_center(recent_limit=recent_limit)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
     async def get_tianyi_library_url(self) -> dict:
         """本地游戏库页面地址。"""
         try:

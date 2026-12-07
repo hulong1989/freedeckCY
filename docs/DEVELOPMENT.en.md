@@ -2,7 +2,7 @@
 
 # freedeckCY Development Guide
 
-This document is for secondary developers and corresponds to freedeckCY **v0.36.0**: how to run it locally, change code, apply patches, and troubleshoot. For installing, building, and troubleshooting DroidDeck (Android/ARM64), see [DROIDDECK.en.md](DROIDDECK.en.md) separately. For architecture and protocol details see [ARCHITECTURE.en.md](ARCHITECTURE.en.md); for a capability comparison with the author's v0.6 see [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §13; for follow-up work see [ROADMAP.en.md](ROADMAP.en.md).
+This document is for secondary developers and corresponds to freedeckCY **v0.37.0**: how to run it locally, change code, apply patches, and troubleshoot. For installing, building, and troubleshooting DroidDeck (Android/ARM64), see [DROIDDECK.en.md](DROIDDECK.en.md) separately. For architecture and protocol details see [ARCHITECTURE.en.md](ARCHITECTURE.en.md); for a capability comparison with the author's v0.6 see [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §13; for follow-up work see [ROADMAP.en.md](ROADMAP.en.md).
 
 > Prerequisite: this project supports **SteamOS / Linux** only. The development machine can be a Steam Deck, or a Linux desktop with Decky Loader installed; on Windows / macOS you can only edit code, not run it fully.
 
@@ -13,8 +13,9 @@ This document is for secondary developers and corresponds to freedeckCY **v0.36.
 | Path | Responsibility (one sentence) |
 |---|---|
 | `main.py` | Decky plugin entry: the `Plugin` class holds Python-side state and thin-forwards the 24 callable RPCs to `TianyiService` / `server_manager`; the main loop periodically calls background maintenance |
-| `py_modules/config.py` | Path constants (download directory, `~/.local/share/freedeckCY`), background-maintenance interval, and logger (`/tmp/freedeckcy.log`, `RotatingFileHandler` 5 MB × 3) |
+| `py_modules/config.py` | Path constants (download directory, `~/.local/share/freedeckCY`), background-maintenance interval, and logger (`config.LOG_FILE`, default `/tmp/freedeckcy.log` overridable with `FREEDECKCY_LOG_FILE`; `RotatingFileHandler` 5 MB × 3) |
 | `py_modules/tianyi_service.py` | **Business core**: install plans, download tasks, background installs, cloud saves, login, playtime, panel-state cache, cover resolution and caching, GBA/mGBA registration; key functions `maintenance_tick` (background maintenance), `refresh_tasks` (state sync), `_try_recover_task` / `_readd_task_download` (restart recovery + in-place relinking via `changeUri`), `_maybe_schedule_group_post_process` / `_finalize_group_install` (volume grouping), `_verify_downloaded_file` / `_quarantine_download_file` (integrity verification and self-healing), `_wait_payload_settled` / `_precheck_archive_payload` / `_schedule_archive_repair` (pre-extraction settling and automatic re-download when `7z t` fails), `retry_task` (retry failed tasks), `preview_uninstall` / `uninstall_installed_game` (uninstall preview and Proton prefix reclamation), `resolve_catalog_cover` (cover priority chain), `_load_cover_cache` / `_save_cover_cache` (disk cache), `_auto_register_task_to_steam` / `_auto_register_emulator_to_steam` (GBA launch scripts and native shortcuts) |
+| `py_modules/task_center.py` | **Native task center pure functions (v0.37.0)**: `normalize_phase()` normalizes `status`+`install_status` into 9 phase constants, `build_task_view()` adds display fields such as `phase/title/percent/actions`, and `build_task_center()` groups tasks into `active/failed/recent` with counts; standard library only, no side effects, JSON-safe |
 | `py_modules/tianyi_client.py` | **Tianyi Cloud Drive protocol client**: share resolution (`resolve_share(target_name, max_pages)` supports paging to find the target ROM), accessToken, direct download links, upload (calls Node), sessionKey |
 | `py_modules/tianyi_http.py` | Local HTTP routes and handlers (**41 routes / 38 REST**): Vue pages, REST API, diagnostics zip, update check, unified JSON responses |
 | `py_modules/server_manager.py` | aiohttp lifecycle, local API security boundary (Host/Origin validation), settings backup, `/_healthz` |
@@ -49,7 +50,7 @@ This document is for secondary developers and corresponds to freedeckCY **v0.36.
 | `scripts/doctor.sh` | Environment diagnostics (read-only, invoked by `make doctor`): system/Python/runtime/Steam/state/logs/ports/network |
 | `scripts/normalize_catalog_categories.py` | Cleans catalog `categories` in place (strip platform names / dedupe / emulator fallback; `--check` only reports differences) |
 | `scripts/validate_catalog.py` | Catalog data health check (duplicates/invalid links/empty titles/platform names mixed into categories/cover coverage/platform distribution/total size; `--strict` used by CI) |
-| `tests/` | pytest unit tests (2549 cases; native-library paths are verified by the frontend build): **gamewatch state machine / Ludusavi matching and parsing / auto-upload triggers and fingerprints / emulator save discovery (per-game vs shared, toggles) / restore plans / PSP-PS3-3DS splitting / PS1 multi-disc m3u**, catalog parsing/platform filters/sorting, installed list/diagnostics export/update check, **10-platform plans/ROM lookup/wrappers/registry/BIOS/architecture allowlist/BIOS deployment and portable config, submission validation/merging, Baidu QR login/Cookie + OpenAPI fallback (source detection/QR/plans/headers/auth-code exchange)**, category cleanup, DroidDeck detection/Proton parsing/dual Steam roots, VDF, state store, cloud-save versions, install pipeline, grouping semantics, restart recovery, multi-volume detection, aria2 runtime, multi-library detection, uninstall/compatdata, **install reliability (environment preflight/verify/repair/health/diagnostics/source fallback)**, security boundary, and other offline logic |
+| `tests/` | pytest unit tests (2708 cases; native-library paths are verified by the frontend build): **gamewatch state machine / Ludusavi matching and parsing / auto-upload triggers and fingerprints / emulator save discovery (per-game vs shared, toggles) / restore plans / PSP-PS3-3DS splitting / PS1 multi-disc m3u**, catalog parsing/platform filters/sorting, installed list/diagnostics export/update check, **10-platform plans/ROM lookup/wrappers/registry/BIOS/architecture allowlist/BIOS deployment and portable config, submission validation/merging, Baidu QR login/Cookie + OpenAPI fallback (source detection/QR/plans/headers/auth-code exchange)**, category cleanup, DroidDeck detection/Proton parsing/dual Steam roots, VDF, state store, cloud-save versions, install pipeline, grouping semantics, restart recovery, multi-volume detection, aria2 runtime, multi-library detection, uninstall/compatdata, **install reliability (environment preflight/verify/repair/health/diagnostics/source fallback)**, security boundary, and other offline logic |
 | `clear_freedeckcy_tasks.sh` | Ops script: clears the `tasks` in `state.json` (uses `$HOME`; the path can be overridden with `FREEDECKCY_STATE_FILE`) |
 | `docs/DROIDDECK.md` | DroidDeck (Android/ARM64) install, build, feature support, and troubleshooting guide (v0.4.0) |
 | `gl/` | Data hand-collected by the author (historical CSV, emulator share links); **not read by the code**, can be ignored |
@@ -80,7 +81,7 @@ Then reload the plugin in Decky Loader (or restart the plugin loader/Steam). The
 
 1. Modify the code;
 2. Reload freedeckCY in Decky Loader (or restart the plugin loader);
-3. Watch the log to confirm a successful reload: `tail -f /tmp/freedeckcy.log`.
+3. Watch the log to confirm a successful reload: `tail -f "${FREEDECKCY_LOG_FILE:-/tmp/freedeckcy.log}"` (see the default path in the §3 environment-variable table).
 
 Note: the plugin main loop calls `TianyiService.maintenance_tick()` once every `config.MAINTENANCE_INTERVAL_SECONDS` (8 s by default), which syncs download progress and finishes interrupted installs; it also runs once at startup. When debugging the download/install pipeline, first check whether this loop is running.
 
@@ -275,6 +276,7 @@ The code prefers these bundled runtimes and falls back to system commands (`aria
 | `FREEDECKCY_BAIDU_OPENAPI_APP_KEY` | Baidu Open Platform App Key (for headless environments; the value saved in state takes priority) |
 | `FREEDECKCY_BAIDU_OPENAPI_SECRET_KEY` | Baidu Open Platform Secret Key (for headless environments; the value in state takes priority) |
 | `FREEDECKCY_BAIDU_OPENAPI_REFRESH_TOKEN` | Baidu refresh_token override (used when state is empty; authorizing via QAM is still recommended) |
+| `FREEDECKCY_LOG_FILE` | overrides the log file path (v0.37.0): must be an absolute path, `~` is expanded, and the parent directory must already exist (the plugin never creates directories); the default is `/tmp/freedeckcy.log`, falling back to the system temp directory on Windows; invalid values fall back to the default |
 | `FREEDECKCY_STATE_FILE` | for `clear_freedeckcy_tasks.sh` only: overrides the `state.json` path |
 
 > All three runtimes are only used on demand: skipping the download does not make the plugin fail to start, but downloads/extraction/cloud saves will respectively report "download component unavailable", "extraction component unavailable", and "node runtime not found".
@@ -340,9 +342,10 @@ Notes:
 
 - `requirements-dev.txt` lives at the repository root and only needs dev dependencies such as `pytest` / `pytest-asyncio` / `aiohttp`; **runtime dependencies follow the Python shipped with Decky**, so do not install them into the plugin environment.
 - If the system Python is too old (e.g. 3.9), use `python3.12 -m venv .venv` (CI uses 3.12). The `test` script in `package.json` is also `python3 -m pytest -q`.
-- There are currently **2549 cases** (`make test` measured `2549 passed`). `tests/test_droiddeck.py` covers DroidDeck detection, ARM Proton resolution, dual Steam root ordering, and settings read/write; `tests/test_install_reliability.py` covers the pre-install preflight, installed-game verify/repair, health report, failure diagnostics/source fallback and batch retry of failed tasks; `tests/test_resume_probe.py` covers Range resume probing and the recovery/restart branches; `tests/test_storage_cleanup.py` / `test_update_install.py` / `test_reinstall.py` cover storage cleanup, update preparation and batch reinstall; `tests/test_game_community.py` covers review/reaction storage, length limits and permissions; `tests/test_community_governance.py` covers nicknames, review likes/reports, bans and offline-queue flush; `tests/test_game_profiles.py` covers profile storage/validation, PC shortcut application, emulator wrappers, install-time auto-apply and reset; `tests/test_shared_profiles.py` covers the share client, dangerous env filtering, env-off-by-default, list/detail/download/report and shared-profile apply validation; `tests/test_feature_integration.py` covers callable/service wiring for local import, Save Vault, backup, environment health, stats and ratings; `tests/test_mod_manager.py` / `tests/test_mod_manager_integration.py` cover mod deploy/conflict/rollback/profiles and callable wiring; `tests/test_mod_archive.py`, `test_mod_loader.py`, `test_mod_metadata.py`, `test_mod_game_state.py` and `test_mod_advanced_integration.py` cover archives/loaders/metadata dependencies/game updates and full wiring; `tests/test_loader_lifecycle_integration.py` covers loader backups/restore/uninstall/native mod toggles; `tests/test_mod_source.py` / `test_mod_source_integration.py` cover URL parsing/download/source metadata/install wiring; `tests/test_mod_profile_io.py` / `test_mod_profile_io_integration.py` cover profile export/inspect/import matching and wiring; `tests/test_local_import.py`, `test_save_vault.py`, `test_backup_migrate.py`, `test_download_queue.py`, `test_emulator_health.py` and `test_playtime_stats.py` cover their pure modules; `tests/test_library_prefs.py` / `test_batch_install.py` / `test_community_client.py` cover favorites/recent/hidden, batch install and the shared-community client; the port-related cases in `tests/test_utils.py` rely on real sockets and timing and may occasionally time out under heavy machine load — just rerun.
+- There are currently **2708 cases** (`make test` measured `2708 passed`). `tests/test_droiddeck.py` covers DroidDeck detection, ARM Proton resolution, dual Steam root ordering, and settings read/write; `tests/test_install_reliability.py` covers the pre-install preflight, installed-game verify/repair, health report, failure diagnostics/source fallback and batch retry of failed tasks; `tests/test_resume_probe.py` covers Range resume probing and the recovery/restart branches; `tests/test_storage_cleanup.py` / `test_update_install.py` / `test_reinstall.py` cover storage cleanup, update preparation and batch reinstall; `tests/test_game_community.py` covers review/reaction storage, length limits and permissions; `tests/test_community_governance.py` covers nicknames, review likes/reports, bans and offline-queue flush; `tests/test_game_profiles.py` covers profile storage/validation, PC shortcut application, emulator wrappers, install-time auto-apply and reset; `tests/test_shared_profiles.py` covers the share client, dangerous env filtering, env-off-by-default, list/detail/download/report and shared-profile apply validation; `tests/test_feature_integration.py` covers callable/service wiring for local import, Save Vault, backup, environment health, stats and ratings; `tests/test_mod_manager.py` / `tests/test_mod_manager_integration.py` cover mod deploy/conflict/rollback/profiles and callable wiring; `tests/test_mod_archive.py`, `test_mod_loader.py`, `test_mod_metadata.py`, `test_mod_game_state.py` and `test_mod_advanced_integration.py` cover archives/loaders/metadata dependencies/game updates and full wiring; `tests/test_loader_lifecycle_integration.py` covers loader backups/restore/uninstall/native mod toggles; `tests/test_mod_source.py` / `test_mod_source_integration.py` cover URL parsing/download/source metadata/install wiring; `tests/test_mod_profile_io.py` / `test_mod_profile_io_integration.py` cover profile export/inspect/import matching and wiring; `tests/test_local_import.py`, `test_save_vault.py`, `test_backup_migrate.py`, `test_download_queue.py`, `test_emulator_health.py` and `test_playtime_stats.py` cover their pure modules; `tests/test_library_prefs.py` / `test_batch_install.py` / `test_community_client.py` cover favorites/recent/hidden, batch install and the shared-community client; `tests/test_task_center.py` covers the task center's phase mapping/grouping/sorting/actions/fault tolerance, `tests/test_task_center_service.py` covers the `TianyiService.get_task_center` + `get_tianyi_task_center` callable wiring, and `tests/test_log_path.py` covers `FREEDECKCY_LOG_FILE` resolution/fallback and the `setup_logger()` wiring; the port-related cases in `tests/test_utils.py` rely on real sockets and timing and may occasionally time out under heavy machine load — just rerun.
 - CI runs two jobs in `.github/workflows/ci.yml`: `python` (3.12, pytest) and `ui` (Node 20 + pnpm, `pnpm build` plus verifying that `dist/index.js` exists), triggered on push / pull_request.
 - Advice for new changes: when changing the recovery/grouping logic in `tianyi_service.py`, prefer reusing the existing fake-aria2 scaffolding in `tests/test_install_pipeline.py`.
+- **Targeted regression commands (since v0.37.0)**: task center pure functions `python -m pytest tests/test_task_center.py -q`; service/callable wiring `python -m pytest tests/test_task_center_service.py -q`; log path `python -m pytest tests/test_log_path.py -q`; all together `python -m pytest tests/test_task_center.py tests/test_task_center_service.py tests/test_log_path.py -q`. These modules are offline and do not write the state directory, so run them first after changing task phases/actions or the `config.py` log logic.
 
 ---
 
@@ -352,7 +355,7 @@ Notes:
 
 | Target | Location / Command |
 |---|---|
-| Log | `/tmp/freedeckcy.log` (hard-coded in `config.py`; `RotatingFileHandler` 5 MB × 3 rotation; `tail -f /tmp/freedeckcy.log`) |
+| Log | `config.LOG_FILE` (default `/tmp/freedeckcy.log`, overridable with `FREEDECKCY_LOG_FILE`; `RotatingFileHandler` 5 MB × 3 rotation; `tail -f "${FREEDECKCY_LOG_FILE:-/tmp/freedeckcy.log}"`) |
 | State | `~/.local/share/freedeckCY/tianyi/state.json` |
 | Health check | `curl -s http://127.0.0.1:59271/_healthz` → `{"status": "ok"}` |
 
@@ -379,8 +382,8 @@ curl -s http://127.0.0.1:59271/api/tianyi/settings | python3 -m json.tool
 curl -s -X POST http://127.0.0.1:59271/api/tianyi/install/prepare \
   -H 'Content-Type: application/json' -d '{"game_id":"18194"}' | python3 -m json.tool
 
-# filter for errors
-grep -nE "ERROR|Traceback|失败" /tmp/freedeckcy.log | tail -50
+# filter for errors (respects the configurable log path)
+grep -nE "ERROR|Traceback|失败" "${FREEDECKCY_LOG_FILE:-/tmp/freedeckcy.log}" | tail -50
 ```
 
 ### 6.3 Caveats When Editing `state.json` Directly
@@ -437,7 +440,7 @@ The output is divided into 8 sections (`system / Python / runtime binaries / Ste
 | Runtime binaries | bundled paths and sizes of aria2c / 7zz / node, and their `file` type; if missing, hints whether to fall back to system commands or to run `make runtime` |
 | Steam | Steam root, library paths in `libraryfolders.vdf`, `userdata` user directories |
 | State file | `state.json` size/permissions, login state, task counts (error/waiting), installed records, download/install directories |
-| Logs | size of `/tmp/freedeckcy.log` and the latest 5 `ERROR/Exception/失败` (failure) entries |
+| Logs | size of `$FREEDECKCY_LOG_FILE` (default `/tmp/freedeckcy.log`) and the latest 5 `ERROR/Exception/失败` (failure) entries |
 | Local service | whether port 59271 is listening, whether `/_healthz` returns 200 |
 | Network | connectivity to `cloud.189.cn` and its HTTP status code |
 
@@ -485,7 +488,7 @@ curl -s http://127.0.0.1:59271/api/tianyi/update-check | python3 -m json.tool
 **How to read the diagnostics bundle**: after extracting `freedeckcy-diagnostics.zip`:
 
 - `diagnostics.json`: `version/python/system/arch/paths/runtime/steam/catalog/tasks/installed/settings/recent_errors` (`log_tail` has moved to a separate file);
-- `log-tail.txt`: the last 300 lines of `/tmp/freedeckcy.log`;
+- `log-tail.txt`: the last 300 lines of `config.LOG_FILE`;
 - `README.txt`: explanation and issue-submission guidance.
 
 All text has been redacted: HOME is replaced with `~`, and the values of `cookie/authorization/token/sessionkey/accesstoken/uid/pwd` are replaced with `<redacted>`; the latest 20 errors filtered from the log by keyword are in `recent_errors`. Check `runtime.*.exists`, `steam.proton_tool`, `droiddeck`, and `installed.missing_paths` first, then cross-reference `log-tail.txt`.
@@ -873,7 +876,7 @@ QAM "Settings → Paths": under the download/install directories, entries are re
 
 **Page structure (v0.27.20)**:
 
-- Top bar: Back / Steam Library / title / Game Library / Installed / Refresh (normal flow, not sticky).
+- Top bar: Back / Steam Library / title / tabs (Game Library / Installed / My / Tasks) / Refresh (normal flow, not sticky; the Tasks tab landed in v0.37.0, see §6.17).
 - Search: placeholder "Search games" + Search / Filter buttons; the filter panel contains platform/category/sort chips.
 - By default a Hero + Recently Updated + horizontal category shelves; after searching/filtering a cover grid is shown; cards carry source/installed badges.
 - Details: `GameDetailModal` + `showModal`; download-source selection and a fixed "Install/Exit" action bar.
@@ -887,7 +890,7 @@ QAM "Settings → Paths": under the download/install directories, entries are re
 | D-pad / left stick | Left/right/up/down movement within `flow-children` groups; the focused card scrolls into view automatically |
 | A | Activates the current button/card/filter chip |
 | B | Closes details; exits within the game library (`onCancel`) |
-| L1/R1 | Switch between "Game Library / Installed" |
+| L1/R1 | Cycle the four tabs "Game Library / Installed / My / Tasks" (since v0.37.0) |
 | L2/R2 | Scroll the library/detail content by about 0.8 screen |
 | Trackpad / touch | Scrolls vertical lists and horizontal shelves; buttons/cards are clickable |
 | Search box | Focus with A, then type; Enter submits |
@@ -918,7 +921,7 @@ Checklist:
 4. The details "Install/Exit" buttons are fully visible;
 5. The search/filter/update buttons are on the same row.
 
-**callable**: `list_tianyi_catalog`, `prepare_tianyi_install`, `start_tianyi_install`, `list_tianyi_installed_games`, `launch_tianyi_installed_game`, `open_tianyi_installed_folder`, `scan_tianyi_installed_games`.
+**callable**: `list_tianyi_catalog`, `get_tianyi_task_center`, `prepare_tianyi_install`, `start_tianyi_install`, `list_tianyi_installed_games`, `launch_tianyi_installed_game`, `open_tianyi_installed_folder`, `scan_tianyi_installed_games`.
 
 **Common issues**:
 
@@ -956,7 +959,7 @@ curl -s -X POST http://127.0.0.1:59271/api/tianyi/diagnostics/run | python3 -m j
 # returns version/arch/summary{ok,warn,fail,skip}/checks[{id,label,status,detail,fix}]
 ```
 
-**Checks**: plugin (version/directory), state_dir (writable/permissions), download_dir/install_dir (exists/writable/free space; <2GB is a warn), runtime_aria2/7z/node (exists + executable + `--version`/`i`, 5s), catalog (count/platforms/covers), steam (root + `list_all_shortcuts_sync` count), storage (SD/external mounts), network_tianyi (GET cloud.189.cn), baidu_qr (`request_qr()` for 12s, only outputs the sign length), tasks (failed/installed), log (count of ERROR/Exception/失败 in the last 300 lines).
+**Checks**: plugin (version/directory), state_dir (writable/permissions), download_dir/install_dir (exists/writable/free space; <2GB is a warn), runtime_aria2/7z/node (exists + executable + `--version`/`i`, 5s), catalog (count/platforms/covers), steam (root + `list_all_shortcuts_sync` count), storage (SD/external mounts), network_tianyi (GET cloud.189.cn), baidu_qr (`request_qr()` for 12s, only outputs the sign length), tasks (failed/installed), log (count of ERROR/Exception/失败 in the last 300 lines; the logger path is configurable since v0.37.0, but the self-check/export still reads `/tmp/freedeckcy.log`).
 
 **Export bundle** (`export_diagnostics_to_downloads`): `diagnostics.json` + `self-check.json` + `log-tail.txt` + `README.txt`, written to `settings.download_dir` (if empty, the plugin downloads directory, then `~/Downloads`), file name `freedeckcy-diagnostics-YYYYmmdd-HHMMSS.zip`, permissions 0600.
 
@@ -988,6 +991,60 @@ curl -s -X POST http://127.0.0.1:59271/api/tianyi/diagnostics/run | python3 -m j
 **Tests**: `python -m pytest tests/test_diagnostics.py -q` (`test_library_time_stats_unmanaged_games_get_no_hltb`: unmanaged → `managed=false` and no HLTB query).
 
 **Troubleshooting**: the block still appears for native games → verify the frontend `dist` is v0.25.0+ and whether the Steam library page caches the old patch (restart Steam/reload the plugin); the block does not appear for plugin games → check whether the game is in `installed_games` and whether the AppID/title matches; an HLTB query failure only affects the values inside the block.
+
+### 6.17 Native Task Center Debugging (v0.37.0)
+
+**Entry and chain**: native game library top bar, 4th tab "Tasks" → callable `get_tianyi_task_center` → `main.py` `Plugin.get_tianyi_task_center(payload=None, recent_limit=20)` → `TianyiService.get_task_center()` → `get_panel_state(poll_mode="active")`'s `tasks` → `py_modules/task_center.py` `build_task_center()`. It returns `{"status":"success","data":{generated_at,counts,active,failed,recent,tasks}}`; `recent_limit` is clamped to 1–100 (default 20), and `counts` counts all tasks and is not truncated by `recent`.
+
+**Tab behavior**: entering the Tasks tab fetches immediately, then polls silently every 1.5 s (silent means no refresh state); opening the game library also does one silent prefetch for the tab badge and the "N in progress · M failed" subtitle; switching away clears the timer. The top-bar "Refresh" performs a non-silent load on the Tasks tab. A polling failure does not clear existing data — it shows an error box with "Retry" at the top of the panel.
+
+**Direct pure-function call** (no plugin startup needed, to verify phases/grouping):
+
+```bash
+cd py_modules
+python3 -c "from task_center import build_task_center; import json; print(json.dumps(build_task_center([{'task_id': 't1', 'status': 'active', 'progress': 12.5, 'updated_at': 1700000000}], recent_limit=20), ensure_ascii=False))"
+```
+
+`task_center.py` depends on the standard library only and has no side effects: import it with `PYTHONPATH=py_modules` or run from the `py_modules/` directory.
+
+**Phase/group mapping** (consistent with `normalize_phase()`):
+
+- `status` takes priority: `removed→removed`, `error→error`, `paused→paused`, `active/downloading→downloading`, `waiting/queued/pending→queued`;
+- only when `status=complete` does it look at `install_status`: `failed/gave_up/error→install_failed`, `installing/waiting/pending→installing`, everything else `→complete`;
+- everything else/missing → `unknown` (counted in the active group); `recent` only collects `complete` and `removed`, at most 20 by default.
+
+**Common symptoms**:
+
+| Symptom | Check |
+|---|---|
+| The tab keeps showing "Loading task center..." | Whether the RPC returns `{"status":"error","message":...}`; whether `get_tianyi_panel_state`'s `tasks` is normal; search the Decky log for `get_tianyi_task_center` |
+| Tasks exist but counts are 0 / the list is empty | Whether `state.json`'s `tasks` is empty; whether `_task_to_view` fields are complete; `build_task_center` skips non-Mapping elements |
+| Completed tasks are missing from "Recent Tasks" | Recent tasks are collapsed by default — click "Expand recent tasks"; only complete/removed enter recent, and it is truncated by `recent_limit` |
+| The phase differs from aria2's actual state | Look at `state.json`'s `status`/`install_status`; `status` has higher priority, so a download does not show an install failure because of a leftover `install_status=failed` |
+| Buttons do nothing | The frontend renders from the backend `actions` (pause only downloading/queued, resume only paused, retry only error/install_failed, remove for anything not removed); check whether the corresponding callable returns `status=success` |
+| Downloaded files are still there after removal | Expected: removal deletes only the task record, not downloaded/installed files |
+
+New Chinese copy (task/in progress/recent tasks, etc.) has been added to the `src/i18n.en.ts` dictionary; update the dictionary when changing UI copy.
+
+**Tests**: `python -m pytest tests/test_task_center.py tests/test_task_center_service.py -q`.
+
+### 6.18 Configurable Log Path Debugging (v0.37.0)
+
+**Effective path**: `config.LOG_FILE` is resolved once when `config` is imported (`resolve_log_file()`), so it is not re-evaluated while the plugin runs:
+
+```bash
+cd py_modules
+python3 -c "import config; print(config.LOG_FILE)"          # effective path for this process
+cd .. && bash scripts/doctor.sh | grep -A2 '日志'          # make doctor prints/checks the same path
+```
+
+**Override**: export `FREEDECKCY_LOG_FILE=/path/to/freedeckcy.log` in the Decky plugin loader environment (e.g. `Environment=` in its systemd unit) and restart the plugin loader; `~` is expanded, the path is normalized, the parent directory must already exist, and relative paths, NUL bytes and existing directories/symlinks/non-regular files are rejected. An invalid value silently falls back to the default — confirm with the two commands above rather than assuming the override took effect.
+
+**After switching**: `tail -f "${FREEDECKCY_LOG_FILE:-/tmp/freedeckcy.log}"`; existing log files are not migrated automatically, and rotation is still 5 MB × 3 with 0600 permissions; `make doctor` prints the effective path, where it came from (default/environment/fallback), the mode (expected 600) and warnings for invalid paths, missing parents and symlinks.
+
+**Diagnostics**: `get_diagnostics()` / `run_diagnostics()` / `export_diagnostics()` all read `config.LOG_FILE`; `diagnostics.json`'s `paths.log_file` and the bundle `README.txt` use the same redacted path.
+
+**Tests**: `python -m pytest tests/test_log_path.py tests/test_diagnostics.py -q`.
 
 ---
 
@@ -1161,7 +1218,7 @@ curl -s -X POST http://127.0.0.1:59271/api/tianyi/diagnostics/run | python3 -m j
 
 ## 10. Pre-Submit Checklist
 
-- [ ] `make test` (or `.venv/bin/pytest -q`) is all green (currently 2549 cases);
+- [ ] `make test` (or `.venv/bin/pytest -q`) is all green (currently 2708 cases);
 - [ ] After changing runtime/Steam/uninstall-related code, run `make doctor` once to confirm the environment self-check is normal;
 - [ ] After changing catalog data, run `make normalize-catalog` and `make validate-catalog` (CI runs `--strict`);
 - [ ] After changing Ludusavi-manifest-related code, confirm `defaults/ludusavi/manifest.json.gz` exists and ships with the package (release packages should bundle it), and run `tests/test_cloud_auto.py` locally;
