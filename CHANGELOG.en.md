@@ -16,6 +16,16 @@
 - New `docs/CLOUD_UPLOAD_PROTOCOL.md`, `tests/test_cloud_crypto.py`, `tests/test_cloud_upload_py.py`, `tests/test_share_resolver_py.py`, `tests/test_cloud_impl_switch.py`, `tests/test_packaging_runtime.py`.
 - 2951 → **3213 tests**; the next step is switching the default runtime/Release build to node-free.
 
+## v0.49.0
+
+### ROADMAP 9.3: optional auto-restart of Steam after install
+
+- New `auto_restart_steam` setting (default off): after a successful install writes the Steam shortcut, the existing `_restart_steam_best_effort()` runs after a 3-second delay so the new game is visible without a manual restart.
+- Default off with an explicit warning to avoid interrupting games/downloads; the background task is best-effort and never fails the install.
+- New toggle in QAM Settings → Install behavior; wired through HTTP, panel state and state.json.
+- New `tests/test_auto_restart.py` (5 cases).
+- 3221 → **3226 tests**.
+
 ## v0.48.0
 
 ### P1.4 complete: node-free Release by default (55.8 MB → ~10.9 MB)

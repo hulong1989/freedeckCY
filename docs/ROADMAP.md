@@ -193,7 +193,7 @@
 |---|---|---|---|---|---|
 | 9.1 | ~~Range 续传探测~~ ✅ | ~~P1~~ | ~~小~~ | `_remote_supports_resume()` | **v0.28.15 已落地**：恢复/换链前探测 Range；不支持则隔离半成品重下 |
 | 9.2 | ~~compatdata 卸载清理~~ ✅ | ~~P1~~ | ~~小~~ | `uninstall_installed_game(delete_compatdata=)` | **已在 v0.1.1 落地**：卸载可选回收 Proton 前缀 |
-| 9.3 | 自动重启 Steam | P1 | 小 | `main.py::restart_steam` | 写完快捷方式即可生效，不用手动重启 |
+| 9.3 | ~~自动重启 Steam~~ ✅ | ~~P1~~ | ~~小~~ | `main.py::restart_steam` | **v0.49.0 已落地**：可选开关（默认关闭），写入快捷方式后自动重启 Steam |
 | 9.4 | ~~`7z t` 全量归档校验~~ ✅ | ~~P1~~ | ~~中~~ | `archive_validator.test_archive` | **已在 v0.1.1 落地（best-effort）**：解压前发现坏包并自动重下 |
 | 9.5 | SQLite 任务库 | P2 | 大 | `archive_task_db.py` | 任务持久化/查询与崩溃恢复更可靠 |
 | 9.6 | ~~平台目录 + 封面索引~~ ✅ | ~~P2~~ | ~~大~~ | `gba_catalog.py` 等 + `generate_*_cover_urls.py` | **v0.3.0 完成**（7084 条/11 平台 + cover_index + 双筛选），**v0.3.1 数据清洗/体检**；封面生成流水线仍未做 |
@@ -223,7 +223,7 @@
 
 **仍未做**：`shadercache` / `compatdata` 以外的 per-appid 残留不做自动清理；默认不删的语义保持不变。
 
-### 9.3 自动重启 Steam（P1，工作量：小）
+### 9.3 ~~自动重启 Steam~~（✅ v0.49.0，默认关闭的可选开关）
 
 **v0.6 参考**：`main.py::_restart_steam_best_effort()`，通过用户会话 `systemctl --user restart steam-launcher.service`（必要时 `sudo -u <user>`）。
 
@@ -419,4 +419,4 @@
 - 架构与问题清单：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 与作者 v0.6 的能力对照：[ARCHITECTURE.md](ARCHITECTURE.md) §13
 - 本地开发、调试、故障排查：[DEVELOPMENT.md](DEVELOPMENT.md)
-- 当前测试基线：`make test` → 3221 tests（Linux CI；2026-12 v0.48.0）
+- 当前测试基线：`make test` → 3226 tests（Linux CI；2026-12 v0.48.0）

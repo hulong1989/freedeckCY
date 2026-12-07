@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **About this project**: freedeckCY is a derivative fork of [Freedeck](https://github.com/panyiwei-home/Freedeck);
-> its version numbers start at **0.1.0** and are currently at **0.48.0**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
+> its version numbers start at **0.1.0** and are currently at **0.49.0**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
 > Differences from upstream (already aligned / stronger here / not adopted) are documented in [docs/ARCHITECTURE.en.md](docs/ARCHITECTURE.en.md) §13.
 >
 > QQ group: **1136434612** (usage discussion / issue reports; please mention freedeckCY when joining)
@@ -30,9 +30,9 @@ A **Decky Loader plugin** for the Steam Deck: using resource catalogs from Tiany
 
 | | Description |
 |---|---|
-| Current version | **0.48.0** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
+| Current version | **0.49.0** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
 | Code baseline | Forked from upstream Freedeck's early version (0.2) dated 2026-02; upstream is no longer maintained |
-| Tests | **3221 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
+| Tests | **3226 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
 | CI | Python tests / UI build / frontend hooks scope check / x86_64 and aarch64 runtime smoke tests |
 | Data directory | `~/.local/share/freedeckCY/` (`state.json` permissions 0600, directory 0700) |
 | Resource catalog | `defaults/tianyi_catalog/freedeckcy_catalog.csv` (7084 entries) |
@@ -168,8 +168,8 @@ Releases provide installation packages with bundled runtime binaries:
 
 | Package | Applicable device |
 |---|---|
-| `freedeckCY-v0.48.0.zip` | Steam Deck / x86_64 Linux |
-| `freedeckCY-v0.48.0-arm64.zip` | DroidDeck / Android ARM64 |
+| `freedeckCY-v0.49.0.zip` | Steam Deck / x86_64 Linux |
+| `freedeckCY-v0.49.0-arm64.zip` | DroidDeck / Android ARM64 |
 
 After downloading, use **Decky → Developer → Install plugin from file**, select the corresponding zip, and restart Decky Loader.
 Checksums are available in the `.sha256` files attached to the Release.
@@ -180,7 +180,7 @@ Checksums are available in the `.sha256` files attached to the Release.
 git clone <this-repo> freedeckCY && cd freedeckCY
 make runtime              # download aria2c / 7zz / node to defaults/runtime/
 make runtime RUNTIME_ONLY=aria2,7z   # skip node (pure-Python cloud)
-make package              # produces dist-artifacts/freedeckCY-v0.48.0.zip
+make package              # produces dist-artifacts/freedeckCY-v0.49.0.zip
 ```
 
 ### Option C: DroidDeck / ARM64
@@ -222,7 +222,7 @@ pnpm check:ui       # hooks dependency scope check
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q          # or make test; currently 3221 cases
+.venv/bin/pytest -q          # or make test; currently 3226 cases
 make check-ui                # frontend hooks scope check
 make doctor                  # environment diagnostics (read-only)
 make package-droiddeck       # ARM64 package
@@ -318,7 +318,7 @@ submissions/                Repository game submission JSON / schema
 backend/*.js                Node fallback scripts (share resolver, cloud-save upload; Python is the default)
 scripts/                    Runtime fetching/packaging/diagnostics/catalog validation/submission merging
 docs/                       Architecture/development/roadmap/DroidDeck
-tests/                      pytest cases (3221)
+tests/                      pytest cases (3226)
 CHANGELOG.md                Version changes
 Makefile                    runtime / package / package-droiddeck / test / check-ui / doctor / ...
 ```
@@ -359,7 +359,7 @@ Submit share links only; do not upload game files. Field definitions and rules a
 
 - **Unstable cloud-drive APIs**: Tianyi's private signatures and Baidu's web APIs may both break as the official implementations change.
 - **Baidu login**: after the cookie expires, the QR code must be scanned again; transfers are affected by account space/API quotas/security verification; failure to delete temporary files does not affect already-downloaded files.
-- **Cloud saves**: since v0.48.0 upload/restore use pure-Python by default; Node is an optional fallback (not in the default Release). PS1/PS2 memory cards and Switch save directories may still not be splittable per game.
+- **Cloud saves**: since v0.49.0 upload/restore use pure-Python by default; Node is an optional fallback (not in the default Release). PS1/PS2 memory cards and Switch save directories may still not be splittable per game.
 - **Emulators**: first installation requires downloading official packages online; PS1/PS2 BIOS, PS3 firmware, 3DS system files and Switch keys must be provided by the user; 3DS/PS2/PS3 are x86_64 only.
 - **DroidDeck**: ARM64 support has not yet been fully verified on real devices.
 - **Updates**: requires Web 1.3.0+ to publish a signed manifest; falls back to GitHub only when the server is unavailable. Update packages are always written to `~/Downloads`.

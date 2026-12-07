@@ -15,6 +15,16 @@
 - 新增 `docs/CLOUD_UPLOAD_PROTOCOL.md`、`tests/test_cloud_crypto.py`、`tests/test_cloud_upload_py.py`、`tests/test_share_resolver_py.py`、`tests/test_cloud_impl_switch.py`、`tests/test_packaging_runtime.py`。
 - 2951 → **3213 tests**（Linux CI）；Node 移除的下一步是把默认 runtime/Release 切到无 node 构建。
 
+## v0.49.0
+
+### ROADMAP 9.3：安装完成后可选自动重启 Steam
+
+- 新增设置 `auto_restart_steam`（默认关闭）：安装成功且写入 Steam 快捷方式后，延迟 3 秒调用已有的 `_restart_steam_best_effort()` 重启 Steam，免去手动重启才能在库中看到新游戏。
+- 默认关闭并带明确说明，避免在游戏/下载进行中误重启；后台任务 best-effort，失败只记日志，不影响安装结果。
+- QAM 设置 → 安装行为新增开关；HTTP/Panel state/state.json 全链路同步。
+- 新增 `tests/test_auto_restart.py`（5 个用例）。
+- 3221 → **3226 tests**。
+
 ## v0.48.0
 
 ### P1.4 完成：Release 默认无 Node（包体 55.8MB → 约 10.9MB）

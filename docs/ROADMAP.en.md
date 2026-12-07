@@ -223,7 +223,7 @@ The author's v0.6 release (local read-only reference `0.6/freedeck-plugin`, not 
 
 **Still not done**: per-appid leftovers other than `shadercache` / `compatdata` are not cleaned automatically; the "not deleted by default" semantics remain unchanged.
 
-### 9.3 Automatic Steam restart (P1, effort: small)
+### 9.3 ~~Automatic Steam restart~~ (✅ v0.49.0, opt-in default off)
 
 **v0.6 reference**: `main.py::_restart_steam_best_effort()`, which restarts via the user session `systemctl --user restart steam-launcher.service` (with `sudo -u <user>` if necessary).
 
@@ -419,4 +419,4 @@ The author's v0.6 release (local read-only reference `0.6/freedeck-plugin`, not 
 - Architecture and issue list: [ARCHITECTURE.en.md](ARCHITECTURE.en.md)
 - Capability comparison with the author's v0.6: [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §13
 - Local development, debugging, troubleshooting: [DEVELOPMENT.en.md](DEVELOPMENT.en.md)
-- Current test baseline: `make test` → 3221 tests (Linux CI; 2026-12 v0.48.0)
+- Current test baseline: `make test` → 3226 tests (Linux CI; 2026-12 v0.48.0)

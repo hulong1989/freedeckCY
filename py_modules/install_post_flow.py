@@ -451,6 +451,34 @@ class InstallPostFlowMixin:
             total += size
         return total
 
+    def _schedule_auto_steam_restart(self, game_id: str, game_title: str) -> None:
+        """Auto-restart Steam after an install when the user opted in (ROADMAP 9.3)."""
+        if not bool(getattr(self.store.settings, "auto_restart_steam", False)):
+            return
+        existing = getattr(self, "_auto_steam_restart_task", None)
+        if existing is not None and not existing.done():
+            return
+        plugin = getattr(self, "plugin", None)
+        restart = getattr(plugin, "_restart_steam_best_effort", None)
+        if not callable(restart):
+            return
+
+        async def _run() -> None:
+            # Let install completion/state save settle before Steam goes down.
+            await asyncio.sleep(3)
+            try:
+                result = await asyncio.to_thread(restart)
+                config.logger.info(
+                    "auto restart Steam after install game_id=%s title=%s result=%s",
+                    game_id,
+                    game_title,
+                    result,
+                )
+            except Exception as exc:  # noqa: BLE001 - best effort, never fail install
+                config.logger.warning("auto restart Steam after install failed: %s", exc)
+
+        self._auto_steam_restart_task = asyncio.create_task(_run())
+
     async def _finalize_group_install(
         self,
         *,
@@ -532,6 +560,7 @@ class InstallPostFlowMixin:
                     "app_id": app_id,
                     "updated_at": _now_wall_ts(),
                 }
+                self._schedule_auto_steam_restart(game_id, game_title)
                 message_parts.append(
                     f"已写入 Steam 快捷方式（AppID {app_id}）；"
                     "Steam 运行中不会立即刷新，请重启 Steam 后在库中查看"
