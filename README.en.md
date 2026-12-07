@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **About this project**: freedeckCY is a derivative fork of [Freedeck](https://github.com/panyiwei-home/Freedeck);
-> its version numbers start at **0.1.0** and are currently at **0.39.0**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
+> its version numbers start at **0.1.0** and are currently at **0.40.0**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
 > Differences from upstream (already aligned / stronger here / not adopted) are documented in [docs/ARCHITECTURE.en.md](docs/ARCHITECTURE.en.md) §13.
 >
 > QQ group: **1136434612** (usage discussion / issue reports; please mention freedeckCY when joining)
@@ -30,9 +30,9 @@ A **Decky Loader plugin** for the Steam Deck: using resource catalogs from Tiany
 
 | | Description |
 |---|---|
-| Current version | **0.39.0** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
+| Current version | **0.40.0** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
 | Code baseline | Forked from upstream Freedeck's early version (0.2) dated 2026-02; upstream is no longer maintained |
-| Tests | **2853 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
+| Tests | **2859 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
 | CI | Python tests / UI build / frontend hooks scope check / x86_64 and aarch64 runtime smoke tests |
 | Data directory | `~/.local/share/freedeckCY/` (`state.json` permissions 0600, directory 0700) |
 | Resource catalog | `defaults/tianyi_catalog/freedeckcy_catalog.csv` (7084 entries) |
@@ -137,7 +137,9 @@ A **Decky Loader plugin** for the Steam Deck: using resource catalogs from Tiany
 - **Frontend hooks scope check**: `scripts/check-ui-scope.mjs` checks for undefined identifiers in `useMemo/useCallback/useEffect` dependency arrays; run in CI and by `make check-ui` to prevent settings-page `ReferenceError`s from shipping again.
 - **Update flow extracted**: `UpdateFlowMixin` in `py_modules/update_flow.py` handles server/GitHub update checks and downloads, while `TianyiService` only orchestrates.
 - **P0 refactor, phase 1B (v0.38.0)**: the 91-method / 2,732-line Mods domain moved into three mixins — `mods_flow.py` / `mod_install_flow.py` / `mod_profile_flow.py` — plus `service_common.py`; the main file drops from 17,130 to 14,340 lines with the public RPC/HTTP contract unchanged. Diagnostics/storage, install, cloud-save, login, panel and covers will follow in later phases.
-- **P0 refactor, phase 1 (v0.39.0)**: the 20-method / 442-line Community domain moved into `CommunityFlowMixin` in `community_flow.py`, and `COMMUNITY_BANNED_MESSAGE` moved with it and is re-exported by the main module; the main file drops from 14,340 to 13,866 lines with the public RPC/HTTP contract unchanged. Phase 1 has now completed Mods (1B) + Community (1D); 1C (diagnostics/storage) and install/cloud-save/login/panel/covers remain.
+- **P0 refactor, phase 1D (v0.39.0)**: the 20-method / 442-line Community domain moved into `CommunityFlowMixin` in `community_flow.py`, and `COMMUNITY_BANNED_MESSAGE` moved with it and is re-exported by the main module; the main file drops from 14,340 to 13,866 lines with the public RPC/HTTP contract unchanged.
+- **P0 refactor, phase 1C (v0.40.0)**: the 16-method / 617-line Diagnostics + Storage domain moved into `DiagnosticsFlowMixin` in `diagnostics_flow.py`; five helpers (`_redact_text` / `_tail_text` / `_task_to_view`, etc.) moved to `service_common.py`; the main file drops from 13,866 to 13,226 lines.
+- Phase 1 has completed 1B (Mods) + 1D (Community) + 1C (Diagnostics/Storage); install/cloud-save/login/panel/covers remain in phases 2/3/4.
 - **Local HTTP service**: listens only on `127.0.0.1:59271`, validates Host/Origin, and caps the request body size.
 - **Cookie/token redaction**: logs, diagnostic bundles and error messages redact BDUSS/STOKEN/cookies.
 - **Bundled CA**: `py_modules/cacert.pem` takes precedence over system CAs, avoiding certificate errors caused by an incomplete Decky Python CA bundle.
@@ -159,8 +161,8 @@ Releases provide installation packages with bundled runtime binaries:
 
 | Package | Applicable device |
 |---|---|
-| `freedeckCY-v0.39.0.zip` | Steam Deck / x86_64 Linux |
-| `freedeckCY-v0.39.0-arm64.zip` | DroidDeck / Android ARM64 |
+| `freedeckCY-v0.40.0.zip` | Steam Deck / x86_64 Linux |
+| `freedeckCY-v0.40.0-arm64.zip` | DroidDeck / Android ARM64 |
 
 After downloading, use **Decky → Developer → Install plugin from file**, select the corresponding zip, and restart Decky Loader.
 Checksums are available in the `.sha256` files attached to the Release.
@@ -170,7 +172,7 @@ Checksums are available in the `.sha256` files attached to the Release.
 ```bash
 git clone <this-repo> freedeckCY && cd freedeckCY
 make runtime              # download aria2c / 7zz / node to defaults/runtime/
-make package              # produces dist-artifacts/freedeckCY-v0.39.0.zip
+make package              # produces dist-artifacts/freedeckCY-v0.40.0.zip
 ```
 
 ### Option C: DroidDeck / ARM64
@@ -212,7 +214,7 @@ pnpm check:ui       # hooks dependency scope check
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q          # or make test; currently 2853 cases
+.venv/bin/pytest -q          # or make test; currently 2859 cases
 make check-ui                # frontend hooks scope check
 make doctor                  # environment diagnostics (read-only)
 make package-droiddeck       # ARM64 package
@@ -307,7 +309,7 @@ submissions/                Repository game submission JSON / schema
 backend/*.js                Node helper scripts (share-parsing fallback, cloud-save upload)
 scripts/                    Runtime fetching/packaging/diagnostics/catalog validation/submission merging
 docs/                       Architecture/development/roadmap/DroidDeck
-tests/                      pytest cases (2853)
+tests/                      pytest cases (2859)
 CHANGELOG.md                Version changes
 Makefile                    runtime / package / package-droiddeck / test / check-ui / doctor / ...
 ```

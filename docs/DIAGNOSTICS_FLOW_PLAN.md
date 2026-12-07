@@ -1,6 +1,6 @@
 # `diagnostics_flow.py` 拆分执行计划（阶段 1C：Diagnostics + Storage）
 
-> 状态：**规划中，未执行**｜基线：`v0.38.0`（commit `9bd61a4`，HEAD）｜本文件只描述拆分，不改任何代码。
+> 状态：**已完成（v0.40.0）**：16 个方法迁到 `diagnostics_flow.py`（660 行），5 个 helper 下沉 `service_common.py`，主文件 13,866 → 13,226 行。以下保留原始执行计划作为历史参考。
 > 上位方案：[REFACTOR_PLAN.md §5.3](REFACTOR_PLAN.md)（原文：16 方法 / 617 行）；通用规则见 [REFACTOR_PLAN.md §3](REFACTOR_PLAN.md)。
 > 目标：把 [`py_modules/tianyi_service.py`](../py_modules/tianyi_service.py) 中诊断 / 存储清理+选项 / 下载队列只读统计 / 模拟器健康 / `_plugin_version` 共 **16 个方法、617 行物理块**搬到新模块 `py_modules/diagnostics_flow.py`（本计划要创建的文件）的 `DiagnosticsFlowMixin`，**不改变任何 RPC / HTTP / 测试契约**。
 
@@ -12,7 +12,7 @@
 | --- | --- |
 | 目标文件 | `py_modules/diagnostics_flow.py`，类 `DiagnosticsFlowMixin`（新文件） |
 | 搬运量 | 16 方法 / 593 行方法体；含方法间空行与 2 个分节注释为 **617 行物理块** |
-| 主文件变化 | HEAD `14,340` 行 → **`13,724` 行**（删 617 行 + 加 1 行 import，净 **-616**） |
+| 主文件变化 | v0.39.0 `13,866` 行 → **`13,226` 行**（删 617 行 + 加 1 行 import，净 **-616**） |
 | 新文件体量 | 预估 **≈660 行**（617 - 4 个块尾空行 + 文件头/import/类声明），硬约束 `<1500` |
 | 状态/`__init__` | **零改动**（只读 `self.store` / `self.plugin` / `self.catalog`，§3.3） |
 | 跨域出边 | **1 个方法 2 次**：`_read_download_queue_snapshot` → localimport 域的 `_download_queue_state_path()` / `_feature_bool()`（`self.` 合法，阶段 4 前仍在主类） |

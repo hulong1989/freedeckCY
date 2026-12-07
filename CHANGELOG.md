@@ -2,6 +2,16 @@
 
 本项目从 v0.1.0 起使用独立版本号（fork 自 Freedeck，与上游 0.2–0.3 不连续）。
 
+## v0.40.0
+
+### P0 拆分阶段 1C：Diagnostics + Storage 域迁出
+
+- 新增 `diagnostics_flow.py`（`DiagnosticsFlowMixin`，16 方法 / 660 行）：诊断信息/自检/诊断包导出、存储清理扫描与执行、存储位置选项、下载队列只读统计、模拟器健康检查与修复计划、`_plugin_version`。
+- `tianyi_service.py` 从 13,866 行降到 13,226 行（净减 640 行）；基类追加 `DiagnosticsFlowMixin`，`main.py` / `tianyi_http.py` 的 RPC/HTTP 契约不变。
+- `_redact_text` / `_runtime_arch_name` / `_tail_text` / `_task_to_view` / `_write_private_file` 下沉到 `service_common.py`，`tianyi_service` 保持 re-export；`tests/test_diagnostics.py` 的 2 处模块级 patch 目标迁到 `diagnostics_flow`。
+- 新增 `tests/test_diagnostics_flow_mixin.py`（6 个契约测试：MRO、方法可达、helper 归属、patch 目标、主文件无重复、无反向 import/行数预算）。
+- 2853 → 2859 tests（Linux CI）。
+
 ## v0.39.0
 
 ### P0 拆分阶段 1D：Community 域迁出

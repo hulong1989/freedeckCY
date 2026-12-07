@@ -3,6 +3,16 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.40.0
+
+### P0 refactor, phase 1C: extract Diagnostics + Storage
+
+- New `diagnostics_flow.py` (`DiagnosticsFlowMixin`, 16 methods / 660 lines): diagnostics collection/self-check/bundle export, storage cleanup scan+run, storage location options, read-only download-queue stats, emulator health/repair plan, and `_plugin_version`.
+- `tianyi_service.py` drops from 13,866 to 13,226 lines (−640); the base list gains `DiagnosticsFlowMixin` while the `main.py` / `tianyi_http.py` RPC/HTTP contract stays unchanged.
+- `_redact_text` / `_runtime_arch_name` / `_tail_text` / `_task_to_view` / `_write_private_file` moved to `service_common.py` with re-exports left in `tianyi_service`; the two module-level patch targets in `tests/test_diagnostics.py` moved to `diagnostics_flow`.
+- New `tests/test_diagnostics_flow_mixin.py` (6 contract tests: MRO, method reachability, helper ownership, patch targets, no duplicate methods, no reverse import/line budget).
+- 2853 → 2859 tests (Linux CI).
+
 ## v0.39.0
 
 ### P0 refactor, phase 1: extract the Community domain

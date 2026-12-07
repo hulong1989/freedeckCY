@@ -24,8 +24,8 @@ def test_run_diagnostics_returns_checks_without_network(tmp_path, monkeypatch):
         cover_index_total=0,
     )
     service._invalidate_panel_cache = lambda **kwargs: None
-    monkeypatch.setattr("tianyi_service._find_steam_root", lambda: "")
-    monkeypatch.setattr("tianyi_service._tail_text", lambda path, limit=200: "")
+    monkeypatch.setattr("diagnostics_flow._find_steam_root", lambda: "")
+    monkeypatch.setattr("diagnostics_flow._tail_text", lambda path, limit=200: "")
     result = asyncio.run(service.run_diagnostics(include_network=False))
     ids = {item["id"] for item in result["checks"]}
     assert {"plugin", "state_dir", "download_dir", "install_dir", "catalog", "steam", "baidu_qr", "tasks", "log"} <= ids
