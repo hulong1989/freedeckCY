@@ -1,8 +1,8 @@
-> English | [中文](ARCHITECTURE.md)
+﻿> English | [中文](ARCHITECTURE.md)
 
 # freedeckCY Architecture
 
-This document is aimed at secondary developers and maintainers. It describes the implementation structure of **this repository (the `main` branch)** of freedeckCY, and its content is synchronized with the freedeckCY **v0.37.0** (2026-12) code. Code references use repository-relative paths; `file:line` points to the current workspace and may drift after refactoring, while function names serve as stable anchors.
+This document is aimed at secondary developers and maintainers. It describes the implementation structure of **this repository (the `main` branch)** of freedeckCY, and its content is synchronized with the freedeckCY **v0.37.1** (2026-12) code. Code references use repository-relative paths; `file:line` points to the current workspace and may drift after refactoring, while function names serve as stable anchors.
 
 ---
 
@@ -24,7 +24,7 @@ This is the easiest trap when reading this repository: **the finished releases o
 
 | Location | Content | Notes |
 |---|---|---|
-| This repo, `main` | `package.json` version `0.37.0`, Tianyi Cloud Drive + Baidu Netdisk + multi-platform catalog, adapted to Steam Deck / DroidDeck | Forked from the early 2026-02 upstream Freedeck version (0.2), with version numbers restarting from 0.1.0; v0.1.1 completed the "four-piece set"; v0.2.0 completed catalog platformization / cover index / category filtering; v0.3.0 completed the full catalog and platform filtering UI; v0.3.1 did category cleanup and catalog data health checks; v0.4.0 did DroidDeck (Android/ARM64) adaptation; v0.5.0 completed first-tier browsing/paging/sorting/installed tab plus diagnostics export/update check; v0.6.0~v0.6.2 did the GBA emulator closed loop and remote JSON catalog; v0.7.0 built the generic emulator registry and integrated PSP/NDS; v0.8.0 did Ludusavi + gamewatch automatic cloud saves; v0.9.0 expanded the emulator registry to PS1/FC/MD (6 platforms); v0.10.0 switched all emulators to online download (no emulator bundled in the plugin); v0.11.0 completed 10 platforms + architecture capability matrix; v0.12.0 did emulator BIOS/firmware deployment + portable config; v0.13.0 did repository game submission (Issue/PR → catalog); v0.14.0 integrated the Baidu Netdisk official OpenAPI; v0.14.1 fixed 3DS (Azahar) compatibility on SteamOS 3.9.5 (prefer official Flatpak); v0.15.0 brought emulator saves into cloud save upload; v0.16.0 did emulator save restore + per-game splitting + PS1 multi-disc m3u; v0.17.0 changed Baidu Netdisk to QR-code login (BDUSS/Cookie main path, OpenAPI optional fallback); v0.18.0 did installed game scanning + Baidu QR error diagnostics; v0.19.0 made download/install directories support SD card selection; v0.20.0 did the Decky native game library (no longer depending on the web page); v0.21.0 moved "scan installed" to settings and auto-added Steam shortcuts; v0.22.0 did diagnostics self-check + one-click diagnostics bundle; v0.23.0 did native library fallback + Baidu QR timeout/click feedback; v0.24.0 fixed native library back/close; v0.25.0 stopped showing the plugin playtime block for existing Steam games; v0.26.x did architecture splitting and stability fixes; v0.27.0–v0.27.20 did the game library visual refactor, detail page/search/filter/update button alignment, and Steam Deck controller/trackpad adaptation; v0.28.14 added Chinese/English bilingual UI, first-run language selection, and install-reliability improvements (installed-game check/repair, health check, failure diagnostics/source fallback, pre-install environment preflight); v0.28.15 added Range resume probing (quarantine partial data and restart when recovery does not support resuming); v0.28.16 added batch retry of failed tasks; v0.28.17 added one-click plugin update, storage cleanup center, and reinstall from health/verify; v0.28.18 added detail-page reviews/likes/dislikes (local storage); v0.28.19 added favorites/recent/hidden, batch install and shared-review server integration; v0.36.0 added community moderation, review likes/reports/sorting, nicknames and an offline queue; v0.37.0 added the native task center (Tasks tab, phase grouping, polling and task actions) and a configurable log file path (`FREEDECKCY_LOG_FILE`) |
+| This repo, `main` | `package.json` version `0.37.1`, Tianyi Cloud Drive + Baidu Netdisk + multi-platform catalog, adapted to Steam Deck / DroidDeck | Forked from the early 2026-02 upstream Freedeck version (0.2), with version numbers restarting from 0.1.0; v0.1.1 completed the "four-piece set"; v0.2.0 completed catalog platformization / cover index / category filtering; v0.3.0 completed the full catalog and platform filtering UI; v0.3.1 did category cleanup and catalog data health checks; v0.4.0 did DroidDeck (Android/ARM64) adaptation; v0.5.0 completed first-tier browsing/paging/sorting/installed tab plus diagnostics export/update check; v0.6.0~v0.6.2 did the GBA emulator closed loop and remote JSON catalog; v0.7.0 built the generic emulator registry and integrated PSP/NDS; v0.8.0 did Ludusavi + gamewatch automatic cloud saves; v0.9.0 expanded the emulator registry to PS1/FC/MD (6 platforms); v0.10.0 switched all emulators to online download (no emulator bundled in the plugin); v0.11.0 completed 10 platforms + architecture capability matrix; v0.12.0 did emulator BIOS/firmware deployment + portable config; v0.13.0 did repository game submission (Issue/PR → catalog); v0.14.0 integrated the Baidu Netdisk official OpenAPI; v0.14.1 fixed 3DS (Azahar) compatibility on SteamOS 3.9.5 (prefer official Flatpak); v0.15.0 brought emulator saves into cloud save upload; v0.16.0 did emulator save restore + per-game splitting + PS1 multi-disc m3u; v0.17.0 changed Baidu Netdisk to QR-code login (BDUSS/Cookie main path, OpenAPI optional fallback); v0.18.0 did installed game scanning + Baidu QR error diagnostics; v0.19.0 made download/install directories support SD card selection; v0.20.0 did the Decky native game library (no longer depending on the web page); v0.21.0 moved "scan installed" to settings and auto-added Steam shortcuts; v0.22.0 did diagnostics self-check + one-click diagnostics bundle; v0.23.0 did native library fallback + Baidu QR timeout/click feedback; v0.24.0 fixed native library back/close; v0.25.0 stopped showing the plugin playtime block for existing Steam games; v0.26.x did architecture splitting and stability fixes; v0.27.0–v0.27.20 did the game library visual refactor, detail page/search/filter/update button alignment, and Steam Deck controller/trackpad adaptation; v0.28.14 added Chinese/English bilingual UI, first-run language selection, and install-reliability improvements (installed-game check/repair, health check, failure diagnostics/source fallback, pre-install environment preflight); v0.28.15 added Range resume probing (quarantine partial data and restart when recovery does not support resuming); v0.28.16 added batch retry of failed tasks; v0.28.17 added one-click plugin update, storage cleanup center, and reinstall from health/verify; v0.28.18 added detail-page reviews/likes/dislikes (local storage); v0.28.19 added favorites/recent/hidden, batch install and shared-review server integration; v0.36.0 added community moderation, review likes/reports/sorting, nicknames and an offline queue; v0.37.0 added the native task center (Tasks tab, phase grouping, polling and task actions) and a configurable log file path (`FREEDECKCY_LOG_FILE`) |
 | Releases v0.2.3 → v0.6 | Release packages about 50 MB | Add **Baidu Netdisk** support, **emulator integration**, **resource pool (user uploads)**, CRT filter, likes, and more |
 | Releases NewFreedeck v0.1 → v0.3 | 2026-08 ~ 09 refactored versions | Emulators playable, "play later" tab, multi-volume download fix |
 
@@ -86,7 +86,7 @@ This leads to several direct conclusions:
 | Automatic cloud saves (v0.8.0; v0.15.0 emulator saves; v0.16.0 restore/split) | **Ludusavi manifest** + **gamewatch** process detection; after a game exits, only that game is uploaded, with fingerprint dedupe; since v0.15.0 non-PC platforms use `emulator_saves.py` to discover emulator saves (per-game/shared directories), and the `cloud_save_include_emulators` setting can disable them; v0.16.0 supports restore (whitelist targets/backup/conflict confirmation) and per-game splitting for PSP/PS3/3DS | `py_modules/save_manifest.py`, `py_modules/gamewatch.py`, `py_modules/emulator_saves.py`, `defaults/ludusavi/` |
 | Baidu Netdisk (v0.17.0, QR/Cookie main path) | Passport QR login (`getqrcode` → `unicast` → `qrbdusslogin`) exchanging for `BDUSS/STOKEN/PTOKEN`, Cookie stored in `state.json`'s `baidu_login`; share parsing/downloading use the Cookie, and aria2 carries the Baidu Cookie/Referer/UA; **OpenAPI is only an optional fallback** (self-built app OAuth, v0.14.0); no CDP/web reverse engineering | `py_modules/baidu_qr.py`, `py_modules/baidu_client.py`, `py_modules/baidu_openapi_client.py`, `tianyi_store.BaiduLoginState` |
 | Repository game submission (v0.13.0) | GitHub Issue form / `submissions/*.json` PR → `submission.py` validation → `merge_submissions.py` writes to the catalog CSV → `submissions/merged/` archive; pure standard-library CLI, no runtime dependencies | `py_modules/submission.py`, `submissions/`, `.github/ISSUE_TEMPLATE/submit-game.yml`, `scripts/{validate,merge}_submissions.py` |
-| Native task center (v0.37.0) | Pure-standard-library, side-effect-free phase normalization and grouping (`normalize_phase` / `build_task_view` / `build_task_center`); the service layer reuses the panel-state task cache and the RPC clamps `recent_limit` to 1–100 | `py_modules/task_center.py`, `py_modules/tianyi_service.py` (`get_task_center`), `main.py` (`get_tianyi_task_center`), `src/index.tsx` (`TaskCenterPanel`) |
+| Native task center (v0.37.0/v0.37.1) | Pure-standard-library, side-effect-free phase normalization and grouping (`normalize_phase` / `build_task_view` / `build_task_center`); the service layer reuses the panel-state task cache and the RPC clamps `recent_limit` to 1–100 | `py_modules/task_center.py`, `py_modules/tianyi_service.py` (`get_task_center`), `main.py` (`get_tianyi_task_center`), `src/index.tsx` (`TaskCenterPanel`) |
 | Emulator runtimes (since v0.6.0, v0.7.0 registry, v0.9.0 six platforms, v0.10.0 all downloaded online, v0.11.0 ten platforms, v0.12.0 BIOS/firmware deployment) | **GBA=mGBA / PSP=PPSSPP / NDS=melonDS / PS1=DuckStation / FC,MD=Mesen2 / 3DS=Azahar / PS2=PCSX2 / PS3=RPCS3 / Switch=Eden**; **the plugin package does not bundle emulators** — the first install downloads and unpacks the official release on demand; after installation `emulator_setup.setup_emulator()` deploys BIOS/firmware/keys and writes portable config; 3DS/PS2/PS3 official packages are x86_64 only and hidden on aarch64 | `py_modules/emulator_manager.py` (registry/download), `py_modules/emulator_setup.py` (deployment/portable config), `~/.local/share/freedeckCY/{emulators,bios}/<...>/` |
 
 At runtime the plugin spawns **4 kinds of processes** in total: Decky's Python process, `aria2c`, `7zz`, and occasionally `node`.
@@ -115,7 +115,7 @@ At runtime the plugin spawns **4 kinds of processes** in total: Decky's Python p
 repo/
 ├── main.py                     # 插件入口：Plugin 类，24 个可调用 RPC，大部分薄转发给 TianyiService / server_manager
 ├── plugin.json                 # Decky 元信息（api_version=1, flags=[]，publish 描述已更新）
-├── package.json                # 版本 0.37.0；build=rollup；前端依赖
+├── package.json                # 版本 0.37.1；build=rollup；前端依赖
 ├── decky.pyi                   # Decky Python API 类型存根
 ├── Makefile                    # runtime / package / test / doctor / validate-catalog / validate-submissions / clean / help 目标（见 DEVELOPMENT.md）
 ├── requirements-dev.txt        # 开发与 CI 依赖（pytest 等，运行期依赖由 Decky 自带）
@@ -124,7 +124,7 @@ repo/
 ├── clear_freedeckcy_tasks.sh     # 运维脚本：清空 state.json 里的 tasks（支持 $HOME / FREEDECKCY_STATE_FILE）
 ├── dist/index.js(.map)         # 已提交的构建产物（约 100 KB / 1.6 MB sourcemap）
 ├── src/
-│   ├── index.tsx               # 全部 React 代码：Content(QAM) / SettingsPage / 原生游戏库（含 v0.37.0 任务中心页签）/ 库页面注入补丁
+│   ├── index.tsx               # 全部 React 代码：Content(QAM) / SettingsPage / 原生游戏库（含 v0.37.0/v0.37.1 任务中心页签）/ 库页面注入补丁
 │   └── types.d.ts
 ├── defaults/                   # 随插件分发的静态资源（打包时复制到插件根目录）
 │   ├── tianyi_catalog/freedeckcy_catalog.csv    # 全量目录（7084 条有效 / 11 平台，16 列，分类已清洗，主用）
@@ -136,7 +136,7 @@ repo/
 │   └── defaults.txt            # Decky 模板说明文件（原样保留）
 ├── py_modules/
 │   ├── tianyi_service.py       # ★ 业务内核：下载/安装（分卷、校验、自愈、重试）/卸载/云存档/登录/时长/封面缓存与解析
-│   ├── task_center.py          # 原生任务中心聚合（v0.37.0，纯标准库/无副作用/JSON-safe：阶段归一、active/failed/recent 分组、counts、动作可用性）
+│   ├── task_center.py          # 原生任务中心聚合（v0.37.0/v0.37.1，纯标准库/无副作用/JSON-safe：阶段归一、active/failed/recent 分组、counts、动作可用性）
 │   ├── tianyi_client.py        # ★ 天翼云盘协议：分享解析、直链、token、上传（调 Node）
 │   ├── tianyi_http.py          # 本地 HTTP 路由与 handler（41 条路由）
 │   ├── tianyi_store.py         # 数据类 + state.json 读写（目录 0700 / 文件 0600）
@@ -173,7 +173,7 @@ repo/
 │   ├── merge_v06_catalog.py    # 从上游 v0.6 目录合并生成 freedeckcy_catalog.csv + cover_index.csv（可复现）
 │   ├── normalize_catalog_categories.py  # 原地清洗分类（去平台名/去重/模拟器兜底，--check 只检查）
 │   └── validate_catalog.py     # 目录数据体检（--strict 用于 CI：重复/非法链接/分类混平台名/封面覆盖率…）
-├── tests/                      # pytest 单测（2708 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
+├── tests/                      # pytest 单测（2714 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
 ├── docs/                       # 项目文档（ARCHITECTURE / DEVELOPMENT / ROADMAP / DROIDDECK / UPSTREAM_SERVER）
 ├── .github/workflows/ci.yml    # CI：pytest + 目录数据体检（validate_catalog --strict）+ pnpm build
 ├── gl/                         # 作者手工囤的数据：按日期 dump 的 CSV、模拟器分享链接 emu.csv
@@ -202,7 +202,7 @@ Steam Deck (Game Mode)
 │        ├── SevenZipManager     ──▶ 7zz 子进程（解压/打包；解压前 `7z t` 校验）
 │        ├── SteamShortcuts      ──▶ ~/.steam/.../shortcuts.vdf、config.vdf、userdata/*/grid/
 │        ├── EmulatorManager     ──▶ 10 平台注册表（首次在线下载，AppImage/zip 解包后原生运行）
-│        ├── TaskCenter          ──▶ 原生任务中心聚合（v0.37.0，纯函数：阶段归一/分组/counts/动作）
+│        ├── TaskCenter          ──▶ 原生任务中心聚合（v0.37.0/v0.37.1，纯函数：阶段归一/分组/counts/动作）
 │        ├── TianyiClient        ──▶ cloud.189.cn / api.cloud.189.cn（Cookie + MD5/AES/RSA 签名）
 │        └── 封面缓存             ──▶ ~/.local/share/freedeckCY/tianyi/cover_cache.json（TTL 7 天）
 │
@@ -246,7 +246,7 @@ The QAM main panel consists of `PanelSection`s such as the login/action entry, d
 | RPC | Purpose |
 |---|---|
 | `get_tianyi_panel_state` | Overall panel state (login/tasks/installed/settings), polled frequently |
-| `get_tianyi_task_center` | Native task center aggregate (v0.37.0): counts, active/failed/recent groups, per-task phase/percent/actions; `recent_limit` 1–100 (default 20); polled every 1.5 s only while the Tasks tab is open |
+| `get_tianyi_task_center` | Native task center aggregate (v0.37.0, enhanced v0.37.1): counts, active/failed/recent groups, per-task phase/percent/actions; `recent_limit` 1–100 (default 20); polled every 1.5 s only while the Tasks tab is open |
 | `get_tianyi_cloud_save_upload_status` / `..._restore_status` | Cloud save progress, 1.2 s while running |
 | `get_tianyi_library_game_time_stats` | Library page playtime (mine/main story/total), every 2 min or retried after 3 s |
 | `get_tianyi_library_url` / `get_tianyi_login_url` | Get local page URLs |
@@ -669,7 +669,7 @@ Cards show the cover, install size, and playtime (showing `-` when missing); cli
 - **Cards**: portrait cover, source badge (Tianyi Cloud Drive / Baidu Netdisk), installed badge, title and size/source; both grid and shelf layouts.
 - **Detail modal**: `GameDetailModal` is opened via `showModal`; poster + title + tags, download source selection, a fixed bottom "Install/Exit"; the top is pushed down 40px to avoid the Steam status bar, `max-height: calc(100vh - 150px)`.
 - **Installed**: launch/directory/uninstall cards; the scan entry is still in QAM settings → Install.
-- **Tasks**: the native task center tab added in v0.37.0 (in-progress / failed / recently completed groups, progress bars, per-task and bulk actions, 1.5 s polling only while the tab is open; see 5.33).
+- **Tasks**: the native task center tab added in v0.37.0 and enhanced in v0.37.1 (in-progress / failed / recently completed groups, progress bars, per-task and bulk actions, 1.5 s polling only while the tab is open; see 5.33).
 - **Paging**: 30 items per page with "Load more" at the bottom; shown when `catalog.items.length < catalog.total`.
 
 **Steam Deck input model (v0.27)**:
@@ -881,14 +881,14 @@ There are two UI entry points: a new "Environment" Tab in settings (`InstallPref
 - Four callables; UI export confirmation/result card and import inspect/plan/confirm/apply.
 - Boundaries: version mismatches are not auto-applied; only matching available mods are applied; no mod files/source archives are included.
 
-### 5.33 Native task center (v0.37.0)
+### 5.33 Native task center (v0.37.0, enhanced in v0.37.1)
 
 **Goal**: the native game library gets a fourth **Tasks** tab that aggregates download/install tasks into "In Progress / Failed / Recently Completed" groups with counts, progress and actions. The QAM home task area is unchanged; both read the same `TianyiService` task state.
 
 **Pure-function aggregation** `py_modules/task_center.py` (standard library only, no Decky/plugin imports, no import-time side effects, JSON-safe, no Chinese UI copy):
 
 - `normalize_phase(task)`: maps the task's `status` + `install_status` to one of 9 phase constants — `downloading / queued / paused / installing / complete / install_failed / error / removed / unknown`. `status` takes priority over `install_status` (a task still downloading with a stale install failure still shows `downloading`); `complete` plus `failed/gave_up/error` → `install_failed`, `complete` plus `installing/waiting/pending` → `installing`; historical aliases are accepted (`active`→`downloading`, `waiting/queued/pending`→`queued`).
-- `build_task_view(task)`: keeps the original fields (shallow copy, input untouched) and appends `phase`, `title` (`game_title → file_name → game_id → "task"`), `percent` (0–100, 1 decimal, clamped), `is_active / is_failed / is_finished` (exactly one true) and `actions {pause, resume, retry, remove}` — pause only for `downloading/queued`, resume only for `paused`, retry for `error/install_failed`, remove for anything not already `removed`.
+- `build_task_view(task)`: keeps the original fields (shallow copy, input untouched) and appends `phase`, `title` (`game_title → file_name → game_id → "task"`), `percent` (0–100, 1 decimal, clamped), `size_bytes` (total size), `downloaded_bytes` (estimated from percent; equals total when complete), `eta_seconds` (only downloading/queued with speed > 0, rounded up), `group_total/group_id`, `is_active / is_failed / is_finished` (exactly one true) and `actions {pause, resume, retry, fallback_retry, diagnose, remove}` — pause only for `downloading/queued`, resume only for `paused`, retry/fallback_retry/diagnose for `error/install_failed`, remove for anything not already `removed`. `_task_to_view()` also exposes `file_size/created_at/group_id/group_total/provider` since v0.37.1.
 - `build_task_center(tasks, now=None, recent_limit=20)`: groups tasks into `active / failed / recent` (non-overlapping, covering all tasks; `unknown` goes to active), returns `generated_at`, `counts {total, active, failed, downloading, queued, paused, installing, error, complete}`, `active / failed / recent` view lists and a concatenated `tasks` list. `active` sorts by `updated_at` descending then `task_id` ascending; `failed / recent` sort by `updated_at` descending (stable); `recent` is truncated to `recent_limit` (clamped to 1–100).
 - Fault tolerance: missing fields, malformed types, negative/overflowing/NaN `progress` or `updated_at`, duplicate `task_id` and non-`Mapping` elements never raise — invalid elements are skipped, invalid numbers are treated as 0, and the input order stays stable.
 
@@ -899,9 +899,9 @@ There are two UI entry points: a new "Environment" Tab in settings (`InstallPref
 **Frontend `TaskCenterPanel`** (`src/index.tsx`):
 
 - Summary chips "In Progress / Failed / Completed" plus total count and `generated_at`, and bulk "Pause All / Resume All / Retry All" buttons (disabled when no matching task; retry reports attempted/succeeded/failed counts); a load-error box with a retry button, loading and empty states.
-- Active rows: title, phase badge, status + percent, colored progress bar (paused yellow, failed red, finished green), speed, file name, update time and install message, with pause/resume/retry/remove actions; failed rows: error reason with retry/remove; the recent section is collapsed by default and expands/collapses on demand.
-- Single-task actions reuse `pause_tianyi_task / resume_tianyi_task / retry_tianyi_task / remove_tianyi_task` through `withTimeout` (20 s, 30 s for retry) and a shared busy lock, then reload silently; bulk actions reuse `pause_all_tianyi_tasks / resume_all_tianyi_tasks / retry_all_tianyi_tasks`. Removal opens a confirmation modal and **only removes the task record, never the downloaded files**.
-- Polling and entry: `loadTasks` requests `recent_limit: 20` with a 20 s timeout; the tab itself polls with `setInterval` every 1.5 s **only while the Tasks tab is active** and clears the timer on tab switch/unmount; a silent fetch when the library opens fills the Tasks tab count badge, and the top subtitle shows "N in progress · M failed" from `counts.active` / `counts.failed` (falling back to list lengths when absent). New English strings are added to `src/i18n.en.ts` plus two dynamic-count regexes in `src/i18n.ts`.
+- Active rows: title, volume badge, phase badge, status + percent, colored progress bar (paused yellow, failed red, finished green), speed, downloaded/total size, ETA, file name, update time and install message, with pause/resume/retry/remove actions; failed rows: error reason with retry/fallback-retry/diagnose/remove; the recent section is collapsed by default, expands/collapses on demand and now has a remove action.
+- Single-task actions reuse `pause_tianyi_task / resume_tianyi_task / retry_tianyi_task / retry_tianyi_task_with_fallback / diagnose_tianyi_task / remove_tianyi_task` through `withTimeout` (20 s, 90 s for retry/fallback) and a shared busy lock, then reload silently; diagnostics render stage/reason/suggestions in a ConfirmModal; bulk actions reuse `pause_all_tianyi_tasks / resume_all_tianyi_tasks / retry_all_tianyi_tasks` (pause disabled unless something is downloading/queued, resume unless something is paused). Removal opens a confirmation modal and **only removes the task record, never the downloaded files**.
+- Polling and entry: `loadTasks` requests `recent_limit: 20` with a 20 s timeout; the tab itself polls with `setInterval` every 1.5 s **only while the Tasks tab is active**, skips the tick while `document.hidden`, and clears the timer on tab switch/unmount; a silent fetch when the library opens fills the Tasks tab count badge, and the top subtitle shows "N in progress · M failed" from `counts.active` / `counts.failed` (falling back to list lengths when absent). New English strings are added to `src/i18n.en.ts` plus dynamic-count/size/time regexes in `src/i18n.ts`.
 
 **Tests**: `tests/test_task_center.py` covers phase mapping, grouping/sorting, action availability and fault tolerance; `tests/test_task_center_service.py` covers the `TianyiService.get_task_center` + `get_tianyi_task_center` callable contract.
 
@@ -1341,7 +1341,7 @@ Note: **the cookie is never sent back through the browser** — the login bridge
 
 ### P2: Engineering quality
 
-21. `tianyi_service.py` is about 10700 lines with a single class of 100+ methods; `src/index.tsx` is an about 3705-line single file. `tests/` (2708 test cases) and GitHub Actions CI have been added, but there is **still no Python type checking** (mypy/ruff not wired in, see ROADMAP).
+21. `tianyi_service.py` is about 10700 lines with a single class of 100+ methods; `src/index.tsx` is an about 3705-line single file. `tests/` (2714 test cases) and GitHub Actions CI have been added, but there is **still no Python type checking** (mypy/ruff not wired in, see ROADMAP).
 22. Everything is hardcoded Chinese, **no i18n**; many `unknown` / `as` assertions bypass TS types. (Known issue)
 23. ~~`clear_freedeckcy_tasks.sh` hardcodes `/home/deck`~~: **fixed in this completion** — uses `$HOME` and supports `FREEDECKCY_STATE_FILE` overrides.
 24. ~~The log path still hardcodes `/tmp/freedeckcy.log` and is not configurable (rotation is in place, so it no longer grows without bound)~~: **fixed in v0.37.0** — `config.resolve_log_file()` reads `FREEDECKCY_LOG_FILE` (absolute path, `~` expansion, existing parent directory required; existing directories/symlinks/non-regular files rejected; invalid values fall back to the default), `scripts/doctor.sh` follows the same variable, and the diagnostics self-check/bundle log reading now uses `config.LOG_FILE` too (see 5.34).

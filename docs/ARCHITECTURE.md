@@ -1,8 +1,8 @@
-# freedeckCY 架构说明
+﻿# freedeckCY 架构说明
 
 > [English](ARCHITECTURE.en.md) | 中文
 
-本文面向二次开发者与维护者，说明 freedeckCY **本仓库（`main` 分支）**的实现结构，内容已同步到 freedeckCY **v0.37.0**（2026-12）的代码。文中代码引用均使用仓库内相对路径；`文件:行号` 指向当前工作区，重构后可能偏移，函数名可作稳定锚点。
+本文面向二次开发者与维护者，说明 freedeckCY **本仓库（`main` 分支）**的实现结构，内容已同步到 freedeckCY **v0.37.1**（2026-12）的代码。文中代码引用均使用仓库内相对路径；`文件:行号` 指向当前工作区，重构后可能偏移，函数名可作稳定锚点。
 
 ---
 
@@ -24,7 +24,7 @@ freedeckCY 是一个运行在 **Steam Deck / SteamOS** 上的 **Decky Loader 插
 
 | 位置 | 内容 | 说明 |
 |---|---|---|
-| 本仓库 `main` | `package.json` 版本 `0.37.0`，天翼云盘 + 百度网盘 + 多平台目录，适配 Steam Deck / DroidDeck | 从上游 Freedeck 2026-02 的早期版本（0.2）fork 而来，版本号重新从 0.1.0 起步；v0.1.1 完成"四件套"，v0.2.0 完成目录平台化/封面索引/分类筛选，v0.3.0 补齐全量目录与平台筛选 UI，v0.3.1 做分类清洗与目录数据体检，v0.4.0 做 DroidDeck（Android/ARM64）适配，v0.5.0 完成第一梯队浏览/分页/排序/已安装页签与诊断导出/更新检查，v0.6.0~v0.6.2 做 GBA 模拟器闭环与远程 JSON 目录，v0.7.0 做通用模拟器注册表并接入 PSP/NDS，v0.8.0 做 Ludusavi + gamewatch 自动云存档，v0.9.0 把模拟器注册表扩到 PS1/FC/MD（6 平台），v0.10.0 改为全部模拟器在线下载（插件包不集成），v0.11.0 补齐 10 平台 + 架构能力矩阵，v0.12.0 做模拟器 BIOS/固件部署 + portable 配置，v0.13.0 做仓库游戏提交（Issue/PR → 目录），v0.14.0 接入百度网盘官方 OpenAPI，v0.14.1 修复 3DS（Azahar）在 SteamOS 3.9.5 的兼容问题（优先官方 Flatpak），v0.15.0 把模拟器存档纳入云存档上传，v0.16.0 做模拟器存档恢复 + 按游戏拆分 + PS1 多碟 m3u，v0.17.0 百度网盘改为扫码登录（BDUSS/Cookie 主链路，OpenAPI 可选回退），v0.18.0 做扫描已安装游戏 + 百度扫码错误诊断，v0.19.0 下载/安装目录支持 SD 卡选择，v0.20.0 做 Decky 原生游戏库（不再依赖网页），v0.21.0 扫描已安装移到设置并自动补 Steam 快捷方式，v0.22.0 做诊断自检 + 一键诊断包，v0.23.0 原生库兜底 + 百度扫码超时/点击反馈，v0.24.0 修复原生库返回/关闭，v0.25.0 让 Steam 原有游戏不再显示插件时长块；v0.26.x 做架构拆分与稳定性修复；v0.27.0–v0.27.20 做游戏库视觉重构、详情页/搜索/筛选/更新按钮对齐、Steam Deck 手柄与触控板适配；v0.28.14 增加中英双语/首次语言选择与安装可靠性增强（已安装校验/修复、体检、失败诊断/换源、安装前环境自检）；v0.28.15 增加 Range 续传探测（恢复路径不支持续传时隔离半成品重下）；v0.28.16 增加失败任务批量重试；v0.28.17 增加插件内一键更新、存储清理中心、体检/校验直接重装；v0.28.18 增加详情页评论/点赞/点踩（本机存储）；v0.28.19 增加收藏/最近/隐藏、批量安装与共享评论服务端接入；v0.36.0 增加社区治理、评论点赞/举报/排序、昵称与离线队列 |
+| 本仓库 `main` | `package.json` 版本 `0.37.1`，天翼云盘 + 百度网盘 + 多平台目录，适配 Steam Deck / DroidDeck | 从上游 Freedeck 2026-02 的早期版本（0.2）fork 而来，版本号重新从 0.1.0 起步；v0.1.1 完成"四件套"，v0.2.0 完成目录平台化/封面索引/分类筛选，v0.3.0 补齐全量目录与平台筛选 UI，v0.3.1 做分类清洗与目录数据体检，v0.4.0 做 DroidDeck（Android/ARM64）适配，v0.5.0 完成第一梯队浏览/分页/排序/已安装页签与诊断导出/更新检查，v0.6.0~v0.6.2 做 GBA 模拟器闭环与远程 JSON 目录，v0.7.0 做通用模拟器注册表并接入 PSP/NDS，v0.8.0 做 Ludusavi + gamewatch 自动云存档，v0.9.0 把模拟器注册表扩到 PS1/FC/MD（6 平台），v0.10.0 改为全部模拟器在线下载（插件包不集成），v0.11.0 补齐 10 平台 + 架构能力矩阵，v0.12.0 做模拟器 BIOS/固件部署 + portable 配置，v0.13.0 做仓库游戏提交（Issue/PR → 目录），v0.14.0 接入百度网盘官方 OpenAPI，v0.14.1 修复 3DS（Azahar）在 SteamOS 3.9.5 的兼容问题（优先官方 Flatpak），v0.15.0 把模拟器存档纳入云存档上传，v0.16.0 做模拟器存档恢复 + 按游戏拆分 + PS1 多碟 m3u，v0.17.0 百度网盘改为扫码登录（BDUSS/Cookie 主链路，OpenAPI 可选回退），v0.18.0 做扫描已安装游戏 + 百度扫码错误诊断，v0.19.0 下载/安装目录支持 SD 卡选择，v0.20.0 做 Decky 原生游戏库（不再依赖网页），v0.21.0 扫描已安装移到设置并自动补 Steam 快捷方式，v0.22.0 做诊断自检 + 一键诊断包，v0.23.0 原生库兜底 + 百度扫码超时/点击反馈，v0.24.0 修复原生库返回/关闭，v0.25.0 让 Steam 原有游戏不再显示插件时长块；v0.26.x 做架构拆分与稳定性修复；v0.27.0–v0.27.20 做游戏库视觉重构、详情页/搜索/筛选/更新按钮对齐、Steam Deck 手柄与触控板适配；v0.28.14 增加中英双语/首次语言选择与安装可靠性增强（已安装校验/修复、体检、失败诊断/换源、安装前环境自检）；v0.28.15 增加 Range 续传探测（恢复路径不支持续传时隔离半成品重下）；v0.28.16 增加失败任务批量重试；v0.28.17 增加插件内一键更新、存储清理中心、体检/校验直接重装；v0.28.18 增加详情页评论/点赞/点踩（本机存储）；v0.28.19 增加收藏/最近/隐藏、批量安装与共享评论服务端接入；v0.36.0 增加社区治理、评论点赞/举报/排序、昵称与离线队列 |
 | Releases v0.2.3 → v0.6 | 发布包约 50 MB | 增加**百度网盘**支持、**模拟器整合**、**资源池（用户上传）**、CRT 滤镜、点赞等 |
 | Releases NewFreedeck v0.1 → v0.3 | 2026-08 ~ 09 重构版 | 模拟器可玩、稍后再玩 tab、分卷下载修复 |
 
@@ -135,7 +135,7 @@ repo/
 │   └── defaults.txt            # Decky 模板说明文件（原样保留）
 ├── py_modules/
 │   ├── tianyi_service.py       # ★ 业务内核：下载/安装（分卷、校验、自愈、重试）/卸载/云存档/登录/时长/封面缓存与解析
-│   ├── task_center.py          # ★ 原生任务中心纯函数（v0.37.0）：status/install_status → phase、视图扩展、active/failed/recent 分组与 counts（仅标准库、无副作用、JSON-safe）
+│   ├── task_center.py          # ★ 原生任务中心纯函数（v0.37.0/v0.37.1）：status/install_status → phase、视图扩展、active/failed/recent 分组与 counts（仅标准库、无副作用、JSON-safe）
 │   ├── tianyi_client.py        # ★ 天翼云盘协议：分享解析、直链、token、上传（调 Node）
 │   ├── tianyi_http.py          # 本地 HTTP 路由与 handler（41 条路由）
 │   ├── tianyi_store.py         # 数据类 + state.json 读写（目录 0700 / 文件 0600）
@@ -172,7 +172,7 @@ repo/
 │   ├── merge_v06_catalog.py    # 从上游 v0.6 目录合并生成 freedeckcy_catalog.csv + cover_index.csv（可复现）
 │   ├── normalize_catalog_categories.py  # 原地清洗分类（去平台名/去重/模拟器兜底，--check 只检查）
 │   └── validate_catalog.py     # 目录数据体检（--strict 用于 CI：重复/非法链接/分类混平台名/封面覆盖率…）
-├── tests/                      # pytest 单测（2708 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
+├── tests/                      # pytest 单测（2714 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
 ├── docs/                       # 项目文档（ARCHITECTURE / DEVELOPMENT / ROADMAP / DROIDDECK / UPSTREAM_SERVER）
 ├── .github/workflows/ci.yml    # CI：pytest + 目录数据体检（validate_catalog --strict）+ pnpm build
 ├── gl/                         # 作者手工囤的数据：按日期 dump 的 CSV、模拟器分享链接 emu.csv
@@ -244,7 +244,7 @@ QAM 主面板由登录/操作入口、下载列表、已安装游戏预览等 `P
 | RPC | 用途 |
 |---|---|
 | `get_tianyi_panel_state` | 面板总状态（登录/任务/已装/设置），高频轮询 |
-| `get_tianyi_task_center` | 原生任务中心聚合（active/failed/recent 三组 + counts + 按钮可用性），任务页签 1.5 s 轮询（v0.37.0） |
+| `get_tianyi_task_center` | 原生任务中心聚合（active/failed/recent 三组 + counts + 按钮可用性），任务页签 1.5 s 轮询（v0.37.0/v0.37.1） |
 | `get_tianyi_cloud_save_upload_status` / `..._restore_status` | 云存档进度，运行中 1.2 s |
 | `get_tianyi_library_game_time_stats` | 库页时长（本人/主线/总时长），2 min 或 3 s 重试 |
 | `get_tianyi_library_url` / `get_tianyi_login_url` | 拿本地页面 URL |
@@ -878,16 +878,16 @@ UI 有两处入口：设置页新增「环境」Tab（`InstallPreflightSection`�
 - 4 个 callables；UI 导出确认/结果卡、导入检查/计划/确认/应用。
 - 边界：版本不匹配不自动应用；只应用同名可用 Mod；不携带 Mod 文件/来源文件。
 
-### 5.33 原生任务中心（v0.37.0）
+### 5.33 原生任务中心（v0.37.0，v0.37.1 增强）
 
 - **新模块** [task_center.py](../py_modules/task_center.py)：纯函数聚合，只依赖标准库，不 import decky / 其它插件模块；导入时无副作用，输出只含 str/int/float/bool/list/dict，可直接 `json.dumps`，输出不含中文 UI 文案。
 - **阶段归一** `normalize_phase(task)`：把任务 `status` + `install_status` 映射成 9 个常量 `downloading/queued/paused/installing/complete/install_failed/error/removed/unknown`。`status` 优先于 `install_status`（例：下载中残留上次安装失败仍显示 `downloading`）；`complete` 时再按 `install_status` 细分——`failed/gave_up/error` → `install_failed`，`installing/waiting/pending` → `installing`；另兼容历史别名 `downloading`（同 active）/`queued`/`pending`。
-- **数据流**：`src/index.tsx` 任务页签 1.5 s 轮询 callable `get_tianyi_task_center` → [main.py](../main.py) `Plugin.get_tianyi_task_center(payload=None, recent_limit=20)`（payload 可覆盖，非法值回退 20）→ [tianyi_service.py](../py_modules/tianyi_service.py) `TianyiService.get_task_center(recent_limit=)`（`int` 后收敛 1..100）→ `get_panel_state(request_context={"poll_mode": "active", "visible": True, "has_focus": True})` 复用面板任务缓存/刷新窗口，取 `_task_to_view()` 结构的 `tasks`（不是 list 时回退 `store.tasks`）→ `task_center.build_task_center()`。
-- **视图字段** `build_task_view()`：在 `_task_to_view()` 原始字段（`task_id/game_id/game_title/file_name/status/progress/speed/error_reason/install_status/install_message/installed_path/post_processed/platform/updated_at`）之上追加 `phase`、`title`（game_title → file_name → game_id → `task`）、`percent`（0..100，1 位小数）、`is_active/is_failed/is_finished` 与 `actions={pause,resume,retry,remove}`。
+- **数据流**：`src/index.tsx` 任务页签 1.5 s 轮询 callable `get_tianyi_task_center` → [main.py](../main.py) `Plugin.get_tianyi_task_center(payload=None, recent_limit=20)`（payload 可覆盖，非法值回退 20）→ [tianyi_service.py](../py_modules/tianyi_service.py) `TianyiService.get_task_center(recent_limit=)`（`int` 后收敛 1..100）→ `get_panel_state(request_context={"poll_mode": "active", "visible": True, "has_focus": True})` 复用面板任务缓存/刷新窗口，取 `_task_to_view()` 结构的 `tasks`（不是 list 时回退 `store.tasks`）→ `task_center.build_task_center()`。v0.37.1 起 `_task_to_view()` 额外带 `file_size/created_at/group_id/group_total/provider`；页面 `document.hidden` 时跳过轮询。
+- **视图字段** `build_task_view()`：在 `_task_to_view()` 原始字段（`task_id/game_id/game_title/file_name/status/progress/speed/error_reason/install_status/install_message/installed_path/post_processed/platform/file_size/created_at/group_id/group_total/provider/updated_at`）之上追加 `phase`、`title`（game_title → file_name → game_id → `task`）、`percent`（0..100，1 位小数）、`size_bytes`（总大小）、`downloaded_bytes`（按 percent 估算，complete 时等于总大小）、`eta_seconds`（仅 downloading/queued 且 speed>0 时向上取整）、`group_total/group_id`、`is_active/is_failed/is_finished` 与 `actions={pause,resume,retry,fallback_retry,diagnose,remove}`。
 - **三组与统计** `build_task_center()`：`active`（非终态 downloading/queued/paused/installing/unknown，按 `updated_at` 降序、再 `task_id` 升序）、`failed`（error/install_failed，按 `updated_at` 降序）、`recent`（complete/removed，按 `updated_at` 降序，截断 1..100，默认 20）；三组互不重叠且覆盖全部任务，`tasks` = active + failed + recent；`counts={total,active,failed,downloading,queued,paused,installing,error,complete}` 统计全量、不受 `recent_limit` 截断；`generated_at` 为聚合时间戳。
-- **动作可用性**：`pause` 仅 downloading/queued；`resume` 仅 paused；`retry` 仅 error/install_failed（含下载完成但安装失败）；`remove` 除 removed 外都可。任务中心本身只读，动作仍转发既有 callable `pause_tianyi_task` / `resume_tianyi_task` / `retry_tianyi_task` / `remove_tianyi_task` 与批量 `pause_all_tianyi_tasks` / `resume_all_tianyi_tasks` / `retry_all_tianyi_tasks`。
+- **动作可用性**：`pause` 仅 downloading/queued；`resume` 仅 paused；`retry/fallback_retry/diagnose` 仅 error/install_failed（含下载完成但安装失败）；`remove` 除 removed 外都可。任务中心本身只读，动作仍转发既有 callable `pause_tianyi_task` / `resume_tianyi_task` / `retry_tianyi_task` / `retry_tianyi_task_with_fallback` / `diagnose_tianyi_task` / `remove_tianyi_task` 与批量 `pause_all_tianyi_tasks` / `resume_all_tianyi_tasks` / `retry_all_tianyi_tasks`。
 - **容错**：非 Mapping 元素跳过、`progress` 负值/超界/NaN 收敛、`updated_at` 缺失/非法按 0、`task_id` 重复保留；测试见 `tests/test_task_center.py`（纯函数）与 `tests/test_task_center_service.py`（服务层/callable 契约）。
-- **UI 入口**：原生游戏库 `LibraryPage` 新增第 4 个页签「任务」（顶栏：游戏库 / 已安装 / 我的 / 任务；L1/R1 依次循环），页签角标显示进行中数量，副标题显示「n 个进行中 · m 个失败」（取 `counts.active` / `counts.failed`，缺失时回退列表长度）；打开游戏库时静默拉取一次，仅任务页签挂 1.5 s `setInterval` 轮询（silent 不显示刷新态，切页清理定时器），顶栏「刷新」在任务页签调用 `loadTasks(false)`。`TaskCenterPanel` 显示统计 chips、批量暂停/继续/重试、进行中/失败/最近任务三段（最近任务默认折叠，可展开），行内暂停/继续/重试/移除（移除需确认，只删任务记录、保留已下载文件）；单个动作超时 20 s（重试 30 s），成功后 toast + 静默刷新；新增中文文案同步在 `src/i18n.en.ts`。
+- **UI 入口**：原生游戏库 `LibraryPage` 新增第 4 个页签「任务」（顶栏：游戏库 / 已安装 / 我的 / 任务；L1/R1 依次循环），页签角标显示进行中数量，副标题显示「n 个进行中 · m 个失败」（取 `counts.active` / `counts.failed`，缺失时回退列表长度）；打开游戏库时静默拉取一次，仅任务页签挂 1.5 s `setInterval` 轮询（silent 不显示刷新态，`document.hidden` 时跳过，切页清理定时器），顶栏「刷新」在任务页签调用 `loadTasks(false)`。`TaskCenterPanel` 显示统计 chips、批量暂停/继续/重试、进行中/失败/最近任务三段（最近任务默认折叠，可展开），进行中行显示速度/已下载/总大小/剩余时间/分卷数，行内暂停/继续/重试/换源重试/诊断/移除，最近任务行也支持移除（移除需确认，只删任务记录、保留已下载文件）；单个动作超时 20 s（重试/换源 90 s），诊断结果用 ConfirmModal 展示阶段/原因/建议；新增中文文案同步在 `src/i18n.en.ts`。
 
 ### 5.34 可配置日志路径（v0.37.0）
 
@@ -1315,7 +1315,7 @@ apply          → 校验 plan_id + confirm → 覆盖前把同名文件/目录�
 
 ### P2：工程性
 
-21. `tianyi_service.py` 约 10700 行、单类 100+ 方法；`src/index.tsx` 约 3705 行单文件。已补 `tests/`（2708 个用例）与 GitHub Actions CI，但**仍无 Python 类型检查**（mypy/ruff 未接入，见 ROADMAP）。
+21. `tianyi_service.py` 约 10700 行、单类 100+ 方法；`src/index.tsx` 约 3705 行单文件。已补 `tests/`（2714 个用例）与 GitHub Actions CI，但**仍无 Python 类型检查**（mypy/ruff 未接入，见 ROADMAP）。
 22. 全硬编码中文，**无 i18n**；大量 `unknown` / `as` 断言绕过 TS 类型。（已知问题）
 23. ~~`clear_freedeckcy_tasks.sh` 写死 `/home/deck`~~：**本次补全已修复**——改用 `$HOME` 并支持 `FREEDECKCY_STATE_FILE` 覆盖。
 24. ~~日志路径仍写死 `/tmp/freedeckcy.log`，不可配置（已轮转，不再是无限增长）~~：**v0.37.0 已修复**——`FREEDECKCY_LOG_FILE` 可覆盖（绝对路径 / `~` / 父目录须已存在，拒绝目录/符号链接/非普通文件），默认仍为 `/tmp/freedeckcy.log`；诊断自检与诊断包里的 `log-tail.txt` 已统一读取 `config.LOG_FILE`（见 5.34）。
@@ -1339,7 +1339,7 @@ apply          → 校验 plan_id + confirm → 覆盖前把同名文件/目录�
 42. **模拟器存档恢复/多碟的边界（v0.16.0）**：恢复目标受已知存档根白名单限制（`restore_roots`），跨设备 3DS 可能退化到根目录；PS1/PS2/Switch 共享卡/目录覆盖不能只挑单个游戏，冲突需确认后整文件覆盖（有 `*.freedeckcy-bak-<时间戳>` 备份）；PS1 多碟只在多张 `.cue/.chd` 时自动生成 `freedeckcy-multidisc.m3u`，单碟/已有 m3u 不生成；m3u 按文件名自然排序，碟号命名不规范时顺序可能不符合预期。（已知限制）
 43. **扫描已安装的边界（v0.18.0；v0.21.0 补快捷方式）**：只扫安装目录一层、最多 500 项；目录名需与目录标题归一化匹配（改名可能 `catalog_no_match`）；补已安装记录/回填 appid/找 ROM；v0.18 不创建 Steam 快捷方式，**v0.21.0 起自动补建**（见 46，模拟器未装不下载）；模拟器 ROM 找不到时记录仍建但 `rom_path` 为空；扫描不会删除/修正已有记录。（已知限制）
 44. **存储位置选择的边界（v0.19.0）**：只显示已挂载且可写的 `/run/media`、`/media`、`/mnt`、`/storage`、`/sdcard` 子挂载；挂载根（如 `/mnt` 本身）跳过；只读/权限不足/未挂载不会出现；容量为快照；不会自动创建/挂载/格式化，也不检测 Steam 库是否同盘；建议子目录固定 `freedeckCY/{downloads,installed}`。（已知限制）
-45. **Decky 原生游戏库的边界（v0.20.0；v0.27.20 视觉/输入重构，v0.37.0 任务页签）**：v0.37.0 起原生库第 4 个页签「任务」提供任务统计/分组/暂停继续重试移除（见 5.33），任务进度不再只能在 QAM 主页看；原生库使用封面网格/Hero/分类货架/详情弹窗，每页 30 条+加载更多；扫描仍只认 `settings.install_dir` 一层；卸载固定删文件（不含 compatdata 回收选项）；旧网页库仅桌面调试/回退，不是主入口。（已知限制）
+45. **Decky 原生游戏库的边界（v0.20.0；v0.27.20 视觉/输入重构，v0.37.0/v0.37.1 任务页签）**：v0.37.0 起原生库第 4 个页签「任务」提供任务统计/分组/暂停继续重试移除（v0.37.1 增加大小/剩余时间/分卷、换源重试、诊断与最近任务移除，见 5.33），任务进度不再只能在 QAM 主页看；原生库使用封面网格/Hero/分类货架/详情弹窗，每页 30 条+加载更多；扫描仍只认 `settings.install_dir` 一层；卸载固定删文件（不含 compatdata 回收选项）；旧网页库仅桌面调试/回退，不是主入口。（已知限制）
 46. **扫描补 Steam 快捷方式的边界（v0.21.0）**：只对扫描到/已存在但 `steam_app_id=0` 的 PC 记录补建；模拟器快捷方式要求模拟器已安装（`allow_download=False`，不会自动下载），否则记 `shortcut_error=emulator_not_ready`；PC 找不到 exe/ROM 时跳过并记 `exe_not_found`/`rom_not_found`；只写 `shortcuts.vdf`，**Steam 需重启/切用户/重开库页才可见**；不覆盖已有同名同 exe 快捷方式。（已知限制）
 47. **诊断自检的边界（v0.22.0）**：自检是一次性快照（版本/目录/运行时/Steam/存储/网络/百度 QR/任务/日志），网络项受连通性影响；「运行自检」不自动修复，只给 detail/fix；`baidu_qr` 只输出 sign 长度（不输出 sign/cookie）；导出诊断包会写 0600 zip 到下载目录并包含 300 行日志（已脱敏），仍建议提交前自行过目；不支持在线查看日志或上传诊断包。（已知限制）
 48. **原生库入口/扫码超时的边界（v0.23.0 起；v0.26.51 已移除版本标识）**：`showModal(<LibraryPage />)` 失败才走全屏路由，两者都失败才 toast；前端是否更新以 Decky 插件列表版本/`package.json` 为准；百度扫码前后端超时依赖网络/TLS，超时只提示不自动重试；`Baidu QR` 日志只记 sign 长度，不记 sign/cookie。（已知限制）

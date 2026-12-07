@@ -55,7 +55,8 @@ status / install_status              phase
 视图与聚合
 ==========
 - :func:`build_task_view`：在任务原始字段之上追加 ``phase`` / ``title`` / ``percent`` /
-  ``is_active`` / ``is_failed`` / ``is_finished`` / ``actions``；
+  ``is_active`` / ``is_failed`` / ``is_finished`` / ``size_bytes`` /
+  ``downloaded_bytes`` / ``eta_seconds`` / ``group_total`` / ``actions``；
 - :func:`build_task_center`：按阶段把任务分成 active / failed / recent 三组并统计。
 
 三组互不重叠且覆盖全部任务（``unknown`` 归入 active，因为状态未知时不应当作
@@ -76,12 +77,23 @@ status / install_status              phase
 ========
 ::
 
-    {"pause": bool, "resume": bool, "retry": bool, "remove": bool}
+    {"pause": bool, "resume": bool, "retry": bool,
+     "fallback_retry": bool, "diagnose": bool, "remove": bool}
 
 - ``pause``：仅 downloading / queued（安装中、暂停中不可再暂停）；
 - ``resume``：仅 paused；
 - ``retry``：error / install_failed（含下载完成后安装失败的 complete）；
+- ``fallback_retry`` / ``diagnose``：仅失败任务（error / install_failed）；
 - ``remove``：只要不是 removed 都可移除。
+
+进度估算
+========
+``build_task_view`` 在原始 ``file_size`` / ``progress`` / ``speed`` 上追加：
+
+- ``size_bytes``：文件总大小（非负整数，缺失/非法按 0）；
+- ``downloaded_bytes``：按 percent 估算的已下载量，complete 时等于总大小；
+- ``eta_seconds``：仅 downloading/queued 且 speed>0 时按剩余量/速度向上取整，否则 None；
+- ``group_total`` / ``group_id``：分卷组信息（缺失按 0/空串）。
 
 容错约定
 ========
@@ -190,6 +202,17 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
         return default
 
 
+def _safe_int_value(value: Any, default: int = 0) -> int:
+    """宽松转非负 int；失败/负数回退默认值。"""
+    number = _safe_float(value, float(default))
+    if not math.isfinite(number):
+        return default
+    try:
+        return max(0, int(number))
+    except (OverflowError, ValueError):  # pragma: no cover - isfinite 后不会触发
+        return default
+
+
 def _safe_timestamp(value: Any) -> int:
     """宽松转时间戳（UTC epoch 秒）；NaN/inf/非法值按 0，负数原样保留。"""
     number = _safe_float(value, 0.0)
@@ -220,11 +243,14 @@ def _pick_title(task: Mapping[str, Any]) -> str:
 
 
 def _build_actions(phase: str) -> Dict[str, bool]:
-    """按阶段给出四个操作按钮是否可用。"""
+    """按阶段给出操作按钮是否可用。"""
+    failed = phase in _FAILED_PHASES
     return {
         "pause": phase in (PHASE_DOWNLOADING, PHASE_QUEUED),
         "resume": phase == PHASE_PAUSED,
-        "retry": phase in _FAILED_PHASES,
+        "retry": failed,
+        "fallback_retry": failed,
+        "diagnose": failed,
         "remove": phase != PHASE_REMOVED,
     }
 
@@ -233,9 +259,26 @@ def _build_view(task: Mapping[str, Any], now: int | None = None) -> Dict[str, An
     """内部版本：构造任务展示结构（``now`` 预留，当前不影响输出）。"""
     view: Dict[str, Any] = dict(task)
     phase = normalize_phase(task)
+    percent = _percent_value(task.get("progress"))
+    size_bytes = _safe_int_value(task.get("file_size"))
+    speed = _safe_int_value(task.get("speed"))
+    if phase == PHASE_COMPLETE:
+        downloaded_bytes = size_bytes
+    elif size_bytes > 0:
+        downloaded_bytes = min(size_bytes, int(round(size_bytes * percent / 100.0)))
+    else:
+        downloaded_bytes = 0
+    eta_seconds: int | None = None
+    if speed > 0 and size_bytes > downloaded_bytes and phase in (PHASE_DOWNLOADING, PHASE_QUEUED):
+        eta_seconds = int(math.ceil((size_bytes - downloaded_bytes) / speed))
     view["phase"] = phase
     view["title"] = _pick_title(task)
-    view["percent"] = _percent_value(task.get("progress"))
+    view["percent"] = percent
+    view["size_bytes"] = size_bytes
+    view["downloaded_bytes"] = downloaded_bytes
+    view["eta_seconds"] = eta_seconds
+    view["group_total"] = _safe_int_value(task.get("group_total"))
+    view["group_id"] = _clean_text(task.get("group_id"))
     view["is_active"] = phase in _ACTIVE_PHASES
     view["is_failed"] = phase in _FAILED_PHASES
     view["is_finished"] = phase in _FINISHED_PHASES
@@ -337,11 +380,13 @@ def build_task_view(task: Mapping[str, Any], *, now: int | None = None) -> Dict[
     ----
     dict:
         ``原始字段`` +
-        ``phase`` / ``title`` / ``percent`` /
+        ``phase`` / ``title`` / ``percent`` / ``size_bytes`` / ``downloaded_bytes`` /
+        ``eta_seconds`` / ``group_total`` / ``group_id`` /
         ``is_active`` / ``is_failed`` / ``is_finished`` /
         ``actions``::
 
-            {"pause": bool, "resume": bool, "retry": bool, "remove": bool}
+            {"pause": bool, "resume": bool, "retry": bool,
+             "fallback_retry": bool, "diagnose": bool, "remove": bool}
     """
     if not isinstance(task, Mapping):
         raise TypeError("task must be a Mapping")

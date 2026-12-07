@@ -475,6 +475,11 @@ def _task_to_view(task: TianyiTaskRecord) -> Dict[str, Any]:
         "installed_path": task.installed_path,
         "post_processed": bool(task.post_processed),
         "platform": str(getattr(task, "platform", "pc") or "pc"),
+        "file_size": int(getattr(task, "file_size", 0) or 0),
+        "created_at": int(getattr(task, "created_at", 0) or 0),
+        "group_id": str(getattr(task, "group_id", "") or ""),
+        "group_total": int(getattr(task, "group_total", 0) or 0),
+        "provider": str(getattr(task, "provider", "tianyi") or "tianyi"),
         "updated_at": task.updated_at,
     }
 

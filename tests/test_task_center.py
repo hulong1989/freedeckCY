@@ -221,6 +221,11 @@ def test_build_task_view_preserves_all_original_fields() -> None:
         "phase",
         "title",
         "percent",
+        "size_bytes",
+        "downloaded_bytes",
+        "eta_seconds",
+        "group_total",
+        "group_id",
         "is_active",
         "is_failed",
         "is_finished",
@@ -233,6 +238,36 @@ def test_build_task_view_accepts_now_keyword() -> None:
     view = build_task_view(_task("n1"), now=1234567890)
     assert view["task_id"] == "n1"
     assert view["percent"] == 12.5
+
+
+def test_build_task_view_size_downloaded_and_eta() -> None:
+    """按 file_size/progress/speed 计算已下载量与剩余秒数；完成态不再估算。"""
+    active = build_task_view(
+        _task("s1", status="downloading", progress=25, file_size=1000, speed=100)
+    )
+    assert active["size_bytes"] == 1000
+    assert active["downloaded_bytes"] == 250
+    assert active["eta_seconds"] == 8
+
+    waiting = build_task_view(
+        _task("s2", status="waiting", progress=0, file_size=500, speed=0)
+    )
+    assert waiting["downloaded_bytes"] == 0
+    assert waiting["eta_seconds"] is None
+
+    done = build_task_view(
+        _task("s3", status="complete", install_status="installed", progress=100, file_size=1000)
+    )
+    assert done["downloaded_bytes"] == 1000
+    assert done["eta_seconds"] is None
+
+
+def test_build_task_view_group_metadata() -> None:
+    """分卷任务保留 group_id/group_total，并规范化为非负整数。"""
+    view = build_task_view(_task("g1", group_id="grp-1", group_total="3"))
+    assert view["group_id"] == "grp-1"
+    assert view["group_total"] == 3
+    assert build_task_view(_task("g2", group_total=-1))["group_total"] == 0
 
 
 @pytest.mark.parametrize(
@@ -321,7 +356,12 @@ def test_build_task_view_percent_clamped_and_rounded(progress, expected: float) 
     ],
 )
 def test_build_task_view_action_flags(overrides: dict, expected: dict) -> None:
-    """四个操作按钮严格按阶段给出。"""
+    """操作按钮严格按阶段给出；失败任务额外开放换源重试与诊断。"""
+    expected = {
+        **expected,
+        "fallback_retry": expected["retry"],
+        "diagnose": expected["retry"],
+    }
     assert build_task_view(_task(**overrides))["actions"] == expected
 
 
@@ -361,17 +401,29 @@ def test_build_task_view_missing_fields_defaults() -> None:
         "pause": False,
         "resume": False,
         "retry": False,
+        "fallback_retry": False,
+        "diagnose": False,
         "remove": True,
     }
     assert set(view) == {
         "phase",
         "title",
         "percent",
+        "size_bytes",
+        "downloaded_bytes",
+        "eta_seconds",
+        "group_total",
+        "group_id",
         "is_active",
         "is_failed",
         "is_finished",
         "actions",
     }
+    assert view["size_bytes"] == 0
+    assert view["downloaded_bytes"] == 0
+    assert view["eta_seconds"] is None
+    assert view["group_total"] == 0
+    assert view["group_id"] == ""
 
 
 # ---------------------------------------------------------------------------

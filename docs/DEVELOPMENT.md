@@ -1,4 +1,4 @@
-# freedeckCY 开发指南
+﻿# freedeckCY 开发指南
 
 > [English](DEVELOPMENT.en.md) | 中文
 
@@ -50,7 +50,7 @@
 | `scripts/doctor.sh` | 环境诊断（只读，`make doctor` 调用）：系统/Python/运行时/Steam/state/日志/端口/网络 |
 | `scripts/normalize_catalog_categories.py` | 原地清洗目录 `categories`（去平台名/去重/模拟器兜底；`--check` 只报告差异） |
 | `scripts/validate_catalog.py` | 目录数据体检（重复/非法链接/空标题/分类混平台名/封面覆盖率/平台分布/总大小；`--strict` 用于 CI） |
-| `tests/` | pytest 单测（2708 个用例；原生库为前端构建验证）：**gamewatch 状态机 / Ludusavi 匹配解析 / 自动上传触发与指纹 / 模拟器存档发现（单游戏 vs 共享、开关）/ 恢复计划 / PSP-PS3-3DS 拆分 / PS1 多碟 m3u**、目录解析/平台筛选/排序、已安装列表/诊断导出/更新检查、**10 平台计划/ROM 查找/wrapper/注册表/BIOS/架构白名单/BIOS 部署与 portable 配置、提交校验/合并、百度扫码/Cookie + OpenAPI 回退（来源识别/二维码/计划/header/授权码交换）**、分类清洗、DroidDeck 检测/Proton 解析/双 Steam 根、VDF、状态存储、云存档版本、安装链路、分组语义、重启恢复、多分卷识别、aria2 运行时、多库识别、卸载/compatdata、**安装可靠性（环境自检/校验/修复/体检/诊断/换源）**、安全边界等离线逻辑 |
+| `tests/` | pytest 单测（2714 个用例；原生库为前端构建验证）：**gamewatch 状态机 / Ludusavi 匹配解析 / 自动上传触发与指纹 / 模拟器存档发现（单游戏 vs 共享、开关）/ 恢复计划 / PSP-PS3-3DS 拆分 / PS1 多碟 m3u**、目录解析/平台筛选/排序、已安装列表/诊断导出/更新检查、**10 平台计划/ROM 查找/wrapper/注册表/BIOS/架构白名单/BIOS 部署与 portable 配置、提交校验/合并、百度扫码/Cookie + OpenAPI 回退（来源识别/二维码/计划/header/授权码交换）**、分类清洗、DroidDeck 检测/Proton 解析/双 Steam 根、VDF、状态存储、云存档版本、安装链路、分组语义、重启恢复、多分卷识别、aria2 运行时、多库识别、卸载/compatdata、**安装可靠性（环境自检/校验/修复/体检/诊断/换源）**、安全边界等离线逻辑 |
 | `clear_freedeckcy_tasks.sh` | 运维脚本：清空 `state.json` 的 `tasks`（用 `$HOME`，可用 `FREEDECKCY_STATE_FILE` 覆盖路径） |
 | `docs/DROIDDECK.md` | DroidDeck（Android/ARM64）安装、构建、功能支持与排障指南（v0.4.0） |
 | `gl/` | 作者手工囤的数据（历史 CSV、模拟器分享链接），**代码不读**，可忽略 |
@@ -342,7 +342,7 @@ make test
 
 - `requirements-dev.txt` 在仓库根目录，只需 `pytest` / `pytest-asyncio` / `aiohttp` 等开发依赖；**运行期依赖以 Decky 自带 Python 为准**，不要装进插件环境。
 - 系统 Python 太老（如 3.9）时请用 `python3.12 -m venv .venv`（CI 使用 3.12）。`package.json` 里的 `test` 脚本也是 `python3 -m pytest -q`。
-- 当前共 **2708 个用例**（`make test` 实测 `2708 passed`）。`tests/test_droiddeck.py` 覆盖 DroidDeck 检测、ARM Proton 解析、双 Steam 根排序与设置项读写；`tests/test_install_reliability.py` 覆盖安装前自检、已安装校验/修复、体检、失败诊断/换源与失败任务批量重试；`tests/test_resume_probe.py` 覆盖 Range 续传探测与恢复重下分支；`tests/test_storage_cleanup.py` / `test_update_install.py` / `test_reinstall.py` 覆盖存储清理、更新准备与批量重装；`tests/test_game_community.py` 覆盖评论/点赞存储、长度限制与权限；`tests/test_community_governance.py` 覆盖昵称、评论点赞/举报、封禁与离线队列 flush；`tests/test_game_profiles.py` 覆盖启动配置存储/校验、PC 快捷方式应用、模拟器 wrapper、安装时自动应用与重置；`tests/test_shared_profiles.py` 覆盖分享客户端、危险 env 过滤、默认不分享 env、列表/详情/下载/举报与共享配置应用校验；`tests/test_feature_integration.py` 覆盖本地导入/Save Vault/备份/环境健康/统计/评分的 callable 与 service 接线；`tests/test_mod_manager.py` / `tests/test_mod_manager_integration.py` 覆盖 Mod 文件部署/冲突/回滚/Profile 与 callable 接线；`tests/test_mod_archive.py`、`test_mod_loader.py`、`test_mod_metadata.py`、`test_mod_game_state.py`、`test_mod_advanced_integration.py` 覆盖压缩包/加载器/元数据依赖/游戏更新与完整接线；`tests/test_loader_lifecycle_integration.py` 覆盖加载器备份/恢复/卸载/原生 Mod 启停接线；`tests/test_mod_source.py` / `test_mod_source_integration.py` 覆盖 URL 解析/下载/来源记录/安装接线；`tests/test_mod_profile_io.py` / `test_mod_profile_io_integration.py` 覆盖 Profile 导出/检查/导入匹配与接线；`tests/test_local_import.py`、`test_save_vault.py`、`test_backup_migrate.py`、`test_download_queue.py`、`test_emulator_health.py`、`test_playtime_stats.py` 覆盖对应纯后端模块；`tests/test_library_prefs.py` / `test_batch_install.py` / `test_community_client.py` 覆盖收藏/最近/隐藏、批量安装与共享社区客户端；`tests/test_task_center.py` 覆盖任务中心的阶段映射/分组/排序/动作/容错，`tests/test_task_center_service.py` 覆盖服务层与 callable 契约（面板载荷缺失回退、`recent_limit` 收敛、异常兜底），`tests/test_log_path.py` 覆盖 `FREEDECKCY_LOG_FILE` 解析/回退/setup_logger 接线；`tests/test_utils.py` 的端口相关用例依赖真实 socket 与计时，在机器高负载时可能偶发超时失败，重跑即可。
+- 当前共 **2714 个用例**（`make test` 实测 `2714 passed`）。`tests/test_droiddeck.py` 覆盖 DroidDeck 检测、ARM Proton 解析、双 Steam 根排序与设置项读写；`tests/test_install_reliability.py` 覆盖安装前自检、已安装校验/修复、体检、失败诊断/换源与失败任务批量重试；`tests/test_resume_probe.py` 覆盖 Range 续传探测与恢复重下分支；`tests/test_storage_cleanup.py` / `test_update_install.py` / `test_reinstall.py` 覆盖存储清理、更新准备与批量重装；`tests/test_game_community.py` 覆盖评论/点赞存储、长度限制与权限；`tests/test_community_governance.py` 覆盖昵称、评论点赞/举报、封禁与离线队列 flush；`tests/test_game_profiles.py` 覆盖启动配置存储/校验、PC 快捷方式应用、模拟器 wrapper、安装时自动应用与重置；`tests/test_shared_profiles.py` 覆盖分享客户端、危险 env 过滤、默认不分享 env、列表/详情/下载/举报与共享配置应用校验；`tests/test_feature_integration.py` 覆盖本地导入/Save Vault/备份/环境健康/统计/评分的 callable 与 service 接线；`tests/test_mod_manager.py` / `tests/test_mod_manager_integration.py` 覆盖 Mod 文件部署/冲突/回滚/Profile 与 callable 接线；`tests/test_mod_archive.py`、`test_mod_loader.py`、`test_mod_metadata.py`、`test_mod_game_state.py`、`test_mod_advanced_integration.py` 覆盖压缩包/加载器/元数据依赖/游戏更新与完整接线；`tests/test_loader_lifecycle_integration.py` 覆盖加载器备份/恢复/卸载/原生 Mod 启停接线；`tests/test_mod_source.py` / `test_mod_source_integration.py` 覆盖 URL 解析/下载/来源记录/安装接线；`tests/test_mod_profile_io.py` / `test_mod_profile_io_integration.py` 覆盖 Profile 导出/检查/导入匹配与接线；`tests/test_local_import.py`、`test_save_vault.py`、`test_backup_migrate.py`、`test_download_queue.py`、`test_emulator_health.py`、`test_playtime_stats.py` 覆盖对应纯后端模块；`tests/test_library_prefs.py` / `test_batch_install.py` / `test_community_client.py` 覆盖收藏/最近/隐藏、批量安装与共享社区客户端；`tests/test_task_center.py` 覆盖任务中心的阶段映射/分组/排序/动作/容错，`tests/test_task_center_service.py` 覆盖服务层与 callable 契约（面板载荷缺失回退、`recent_limit` 收敛、异常兜底），`tests/test_log_path.py` 覆盖 `FREEDECKCY_LOG_FILE` 解析/回退/setup_logger 接线；`tests/test_utils.py` 的端口相关用例依赖真实 socket 与计时，在机器高负载时可能偶发超时失败，重跑即可。
 - CI 在 `.github/workflows/ci.yml` 中运行两个 job：`python`（3.12，pytest）与 `ui`（Node 20 + pnpm，`pnpm build` 并校验 `dist/index.js` 存在），触发条件为 push / pull_request。
 - 新增改动建议：改 `tianyi_service.py` 的恢复/分组逻辑时，优先复用 `tests/test_install_pipeline.py` 里已有的假 aria2 脚手架。
 - **定向回归命令（v0.37.0 起）**：任务中心纯函数 `python -m pytest tests/test_task_center.py -q`、服务层/callable 契约 `python -m pytest tests/test_task_center_service.py -q`、日志路径 `python -m pytest tests/test_log_path.py -q`；一起跑 `python -m pytest tests/test_task_center.py tests/test_task_center_service.py tests/test_log_path.py -q`。这几个模块不联网、不写状态目录，适合改任务阶段/动作或 `config.py` 日志逻辑后先跑。
@@ -993,9 +993,9 @@ curl -s -X POST http://127.0.0.1:59271/api/tianyi/diagnostics/run | python3 -m j
 
 ### 6.17 原生任务中心调试（v0.37.0）
 
-**入口与链路**：原生游戏库顶栏第 4 个页签「任务」→ callable `get_tianyi_task_center` → `main.py` 的 `Plugin.get_tianyi_task_center(payload=None, recent_limit=20)` → `TianyiService.get_task_center()` → `get_panel_state(poll_mode="active")` 的 `tasks` → `py_modules/task_center.py` 的 `build_task_center()`。返回 `{"status":"success","data":{generated_at,counts,active,failed,recent,tasks}}`；`recent_limit` 收敛 1..100（默认 20），`counts` 统计全部任务、不会被 recent 截断。
+**入口与链路**：原生游戏库顶栏第 4 个页签「任务」→ callable `get_tianyi_task_center` → `main.py` 的 `Plugin.get_tianyi_task_center(payload=None, recent_limit=20)` → `TianyiService.get_task_center()` → `get_panel_state(poll_mode="active")` 的 `tasks` → `py_modules/task_center.py` 的 `build_task_center()`。返回 `{"status":"success","data":{generated_at,counts,active,failed,recent,tasks}}`；`recent_limit` 收敛 1..100（默认 20），`counts` 统计全部任务、不会被 recent 截断。v0.37.1 起 `_task_to_view()` 额外带 `file_size/created_at/group_id/group_total/provider`，每个视图带 `size_bytes/downloaded_bytes/eta_seconds/group_total`，`actions` 增加 `fallback_retry` 与 `diagnose`。
 
-**页签行为**：进入任务页签立即拉一次，之后每 1.5 s 静默轮询（`silent` 不显示刷新态）；打开游戏库时也会静默预拉一次，用于页签角标和「N 个进行中 · M 个失败」副标题；切走页签会清掉定时器。顶部「刷新」在任务页签走非静默加载。轮询失败不会清空已有数据，只在面板顶部显示错误框 +「重试」。
+**页签行为**：进入任务页签立即拉一次，之后每 1.5 s 静默轮询（`silent` 不显示刷新态，`document.hidden` 时跳过）；打开游戏库时也会静默预拉一次，用于页签角标和「N 个进行中 · M 个失败」副标题；切走页签会清掉定时器。顶部「刷新」在任务页签走非静默加载。轮询失败不会清空已有数据，只在面板顶部显示错误框 +「重试」。
 
 **纯函数直调**（不启动插件，验证阶段/分组是否符合预期）：
 
@@ -1020,7 +1020,9 @@ python3 -c "from task_center import build_task_center; import json; print(json.d
 | 有任务但统计为 0 / 列表为空 | `state.json` 的 `tasks` 是否为空；`_task_to_view` 字段是否齐全；`build_task_center` 会跳过非 Mapping 元素 |
 | 已完成任务不在「最近任务」 | 最近任务默认折叠，先点「展开最近任务」；只有 complete/removed 进入 recent，且受 `recent_limit` 截断 |
 | 阶段显示与 aria2 实际不符 | 看 `state.json` 的 `status`/`install_status`；`status` 优先级更高，下载中不会因残留 `install_status=failed` 显示安装失败 |
-| 按钮点了没反应 | 前端按后端 `actions` 渲染（pause 仅 downloading/queued、resume 仅 paused、retry 仅 error/install_failed、remove 除 removed 外都可）；检查对应 callable 是否返回 `status=success` |
+| 按钮点了没反应 | 前端按后端 `actions` 渲染（pause 仅 downloading/queued、resume 仅 paused、retry/fallback_retry/diagnose 仅 error/install_failed、remove 除 removed 外都可）；检查对应 callable 是否返回 `status=success` |
+| 大小/剩余时间/分卷不对 | `size_bytes` 来自 `state.json` 的 `file_size`，`eta_seconds` 只在 downloading/queued 且 speed>0 时估算；`group_total>1` 才会显示分卷角标；缺字段按 0/不显示 |
+| 诊断/换源报错 | 诊断走 `diagnose_tianyi_task`（阶段/原因/建议），换源走 `retry_tianyi_task_with_fallback`；先看任务是否仍处于失败态，以及任务是否只有一个可用来源 |
 | 移除后文件还在 | 预期行为：移除只删任务记录，不删已下载/已安装文件 |
 
 新增中文文案（任务/进行中/最近任务等）已补进 `src/i18n.en.ts` 词表，改 UI 文案时同步补词表。
@@ -1217,7 +1219,7 @@ cd .. && bash scripts/doctor.sh | grep -A3 '日志'            # make doctor 打
 
 ## 10. 提交前检查清单
 
-- [ ] `make test`（或 `.venv/bin/pytest -q`）全绿（当前 2708 用例）；
+- [ ] `make test`（或 `.venv/bin/pytest -q`）全绿（当前 2714 用例）；
 - [ ] 改动运行期/Steam/卸载相关代码后，跑一次 `make doctor` 确认环境自检正常；
 - [ ] 改了目录数据后跑 `make normalize-catalog` 与 `make validate-catalog`（CI 会跑 `--strict`）；
 - [ ] 改 Ludusavi 清单相关代码后确认 `defaults/ludusavi/manifest.json.gz` 存在且随包（发布包应内置），本地跑 `tests/test_cloud_auto.py`；

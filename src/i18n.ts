@@ -74,6 +74,7 @@ function translatePatterns(value: string): string {
         [/（账号）/g, " (Account)"],
         [/（进行中）/g, " (In Progress)"],
         [/(\d+)\s*分钟/g, "$1 min"],
+        [/(\d+(?:\.\d+)?)\s*小时/g, "$1 h"],
         [/(\d+)\s*秒/g, "$1 s"],
         [/(\d+)\s*个文件/g, "$1 files"],
         [/(\d+)\s*个任务/g, "$1 tasks"],
