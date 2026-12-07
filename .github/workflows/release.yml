@@ -1,0 +1,298 @@
+# freedeckCY Release
+#
+# tag 驱动发布：推送 v* tag（例如 v0.37.1）后自动执行：
+#   test     Python 3.12 全量测试 + 目录/提交校验 + 打包冒烟
+#   ui       pnpm 9 + Node 24 构建 dist/index.js（含 sourcemap）并上传
+#   package  x86_64 / aarch64 分别下载运行时、校验完整性、打 zip 并复核结构
+#   release  汇总两个架构的 zip 与 .sha256，创建 GitHub Release
+#
+# 发布前本地预检（可选但推荐）：
+#   python3 scripts/check_release.py
+#   python3 scripts/check_release.py --zip dist-artifacts/freedeckCY-v<version>.zip
+#
+# 注意：tag 必须打在包含本文件的提交上，push tag 才会触发本 workflow；
+# 同时 tag 名（vX.Y.Z）必须与 package.json 的 version 一致，release job 会校验。
+name: Release
+
+"on":
+  push:
+    tags:
+      - "v*"
+
+# 创建 Release 需要写权限（workflow 级；test/ui/package 只读取代码与运行产物）。
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Test (Python 3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Python compile check
+        run: python -m compileall -q main.py py_modules tests
+
+      - name: Shell syntax check
+        run: |
+          for script in scripts/*.sh; do
+            bash -n "$script"
+          done
+
+      - name: Release precheck (version / CHANGELOG / README / dist)
+        # defaults/runtime 不在 git 仓库（由 package job 下载），预检跳过运行时；
+        # package.json 版本与 CHANGELOG/README 不同步会在这里失败，避免 tag 与产物/文档不一致。
+        run: python scripts/check_release.py --skip-runtime
+
+      - name: Lint (ruff + mypy)
+        # 与 ci.yml 一致：ruff 高置信度规则 + mypy 只查 task_center.py。
+        run: |
+          ruff check .
+          python -m mypy py_modules/task_center.py
+
+      - name: Run pytest
+        # 覆盖 tests/test_check_release.py 等全部离线用例（conftest 注入假 decky）
+        run: python -m pytest -q
+
+      - name: Validate catalog data
+        # 重复 game_id / 非法链接 / 分类混入平台名 会直接失败
+        run: |
+          python scripts/validate_catalog.py defaults/tianyi_catalog/freedeckcy_catalog.csv \
+            --cover-index defaults/tianyi_catalog/cover_index.csv --strict
+
+      - name: Validate game submissions
+        run: python scripts/validate_submissions.py --catalog defaults/tianyi_catalog/freedeckcy_catalog.csv
+
+      - name: Package smoke
+        # 不下载运行时也要能出结构正确的 zip（发布包的结构检查在 package job）
+        run: |
+          bash scripts/package.sh --out-dir /tmp/freedeckcy-package
+          zip_file="$(find /tmp/freedeckcy-package -maxdepth 1 -name 'freedeckCY-v*.zip' -print -quit)"
+          test -n "$zip_file"
+          test -f "${zip_file}.sha256"
+          unzip -Z1 "$zip_file" | grep -qx 'freedeckCY/plugin.json'
+
+  ui:
+    name: UI build (pnpm)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # pnpm-lock.yaml 是 lockfileVersion '9.0'，用 pnpm 9 才能通过 --frozen-lockfile。
+      - name: Set up pnpm 9
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      # 与 scripts/fetch_runtime.sh 内置 Node 24.22.3 的主版本保持一致。
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install UI dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check UI hook dependency scope
+        run: pnpm check:ui
+
+      - name: Build UI bundle
+        run: pnpm build
+
+      - name: Verify build output
+        run: |
+          test -f dist/index.js
+          test -f dist/index.js.map
+
+      - name: Upload UI bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-dist
+          # 只上传前端产物，package job 会原样下载到 dist/ 再打进插件 zip。
+          path: |
+            dist/index.js
+            dist/index.js.map
+          if-no-files-found: error
+
+  package:
+    name: Package (${{ matrix.arch }})
+    needs: [test, ui]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - x86_64
+          - aarch64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install zip/unzip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zip unzip
+
+      - name: Install QEMU for aarch64 smoke test
+        # aarch64 二进制要在 x86_64 runner 上实际执行（与 ci.yml 的 runtime-arm64 一致）。
+        if: matrix.arch == 'aarch64'
+        run: |
+          sudo apt-get install -y qemu-user gcc-aarch64-linux-gnu libstdc++6-arm64-cross libgcc-s1-arm64-cross
+
+      - name: Download UI bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ui-dist
+          path: .ui-dist
+
+      - name: Place UI bundle into dist/
+        # 不依赖 upload/download-artifact 对目录前缀的处理：按文件名找到产物再复制，
+        # 避免 artifact 根目录带 dist/ 时出现 dist/dist/index.js。
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          js_file="$(find .ui-dist -type f -name 'index.js' | head -n 1)"
+          map_file="$(find .ui-dist -type f -name 'index.js.map' | head -n 1)"
+          test -n "$js_file"
+          test -n "$map_file"
+          cp "$js_file" dist/index.js
+          cp "$map_file" dist/index.js.map
+          ls -l dist/index.js dist/index.js.map
+
+      - name: Verify UI bundle in place
+        # 提前报错避免打出无前端包。
+        run: |
+          test -f dist/index.js
+          test -f dist/index.js.map
+          ls -l dist/index.js dist/index.js.map
+
+      - name: Fetch bundled runtime
+        env:
+          # 传入 GITHUB_TOKEN，避免未认证 api.github.com 限流导致随机失败
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/fetch_runtime.sh --arch "${{ matrix.arch }}"
+
+      - name: Verify runtime integrity (SHA256 + manifest)
+        run: bash scripts/fetch_runtime.sh --verify-only --arch "${{ matrix.arch }}"
+
+      - name: Execute runtime smoke test
+        run: |
+          if [ "${{ matrix.arch }}" = "aarch64" ]; then
+            bash scripts/verify_runtime.sh --dir defaults/runtime --arch aarch64 \
+              --runner qemu-aarch64 --sysroot /usr/aarch64-linux-gnu
+          else
+            bash scripts/verify_runtime.sh --dir defaults/runtime --arch "${{ matrix.arch }}"
+          fi
+
+      - name: Build plugin zip
+        env:
+          PACKAGE_ARCH: ${{ matrix.arch }}
+        run: bash scripts/package.sh --out-dir dist-artifacts
+
+      - name: Verify plugin zip structure
+        # 与 scripts/check_release.py --zip 的检查项一致：顶层目录/必需文件/排除目录
+        run: |
+          set -euo pipefail
+          zip_file="$(find dist-artifacts -maxdepth 1 -name 'freedeckCY-v*.zip' -print -quit)"
+          test -n "$zip_file"
+          sha_file="${zip_file}.sha256"
+          test -f "$sha_file"
+          ( cd dist-artifacts && sha256sum -c "$(basename "$sha_file")" )
+
+          entries="$(unzip -Z1 "$zip_file")"
+          required_entries=(
+            "freedeckCY/plugin.json"
+            "freedeckCY/dist/index.js"
+            "freedeckCY/defaults/runtime/aria2/${{ matrix.arch }}/aria2c"
+            "freedeckCY/defaults/runtime/7z/${{ matrix.arch }}/7zz"
+            "freedeckCY/defaults/runtime/node/${{ matrix.arch }}/bin/node"
+          )
+          for entry in "${required_entries[@]}"; do
+            if ! grep -qx "$entry" <<<"$entries"; then
+              echo "::error::zip 缺少必需条目: ${entry}"
+              exit 1
+            fi
+            echo "required: ${entry}"
+          done
+
+          for prefix in "freedeckCY/tests/" "freedeckCY/docs/" "freedeckCY/scripts/"; do
+            if grep -q "^${prefix}" <<<"$entries"; then
+              echo "::error::zip 不应包含: ${prefix}"
+              exit 1
+            fi
+          done
+          echo "zip 结构校验通过: ${zip_file} (${{ matrix.arch }})"
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.arch }}
+          path: |
+            dist-artifacts/*.zip
+            dist-artifacts/*.sha256
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets
+
+      - name: Verify tag matches package version
+        # 产物名由 package.json version 决定；tag 名不一致说明包不是给这个 tag 打的。
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          echo "tag: ${tag}"
+          test -f "release-assets/freedeckCY-${tag}.zip"
+          test -f "release-assets/freedeckCY-${tag}-arm64.zip"
+          test -f "release-assets/freedeckCY-${tag}.zip.sha256"
+          test -f "release-assets/freedeckCY-${tag}-arm64.zip.sha256"
+
+      - name: Verify sha256 checksums
+        working-directory: release-assets
+        run: sha256sum -c ./*.sha256
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: freedeckCY ${{ github.ref_name }}
+          files: |
+            release-assets/*.zip
+            release-assets/*.sha256
+          generate_release_notes: true
+          fail_on_unmatched_files: true

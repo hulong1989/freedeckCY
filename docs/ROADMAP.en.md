@@ -44,7 +44,7 @@
 
 - Split out at least 4 modules (suggested: `install_flow.py`, `cloud_save_flow.py`, `login_flow.py`, `playtime.py`), with `TianyiService` only orchestrating and holding state;
 - The call surface of `main.py` / `tianyi_http.py` stays unchanged (RPC and HTTP contracts unchanged);
-- `make test` (currently 2714 test cases) stays fully green, with new cases covering the moved modules (the native library counts as front-end build verification);
+- `make test` (currently 2738 test cases) stays fully green, with new cases covering the moved modules (the native library counts as front-end build verification);
 - A single Python file < 1,500 lines; references and the module diagram in `docs/ARCHITECTURE.md` are updated in sync.
 
 **Files involved**: `py_modules/tianyi_service.py`, `py_modules/tianyi_http.py`, `docs/ARCHITECTURE.md`.
@@ -419,4 +419,4 @@ The author's v0.6 release (local read-only reference `0.6/freedeck-plugin`, not 
 - Architecture and issue list: [ARCHITECTURE.en.md](ARCHITECTURE.en.md)
 - Capability comparison with the author's v0.6: [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §13
 - Local development, debugging, troubleshooting: [DEVELOPMENT.en.md](DEVELOPMENT.en.md)
-- Current test baseline: `make test` → 2714 tests (Linux CI; 2026-12 v0.37.1)
+- Current test baseline: `make test` → 2738 tests (Linux CI; 2026-12 v0.37.1)

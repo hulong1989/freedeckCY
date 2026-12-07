@@ -50,7 +50,7 @@
 | `scripts/doctor.sh` | 环境诊断（只读，`make doctor` 调用）：系统/Python/运行时/Steam/state/日志/端口/网络 |
 | `scripts/normalize_catalog_categories.py` | 原地清洗目录 `categories`（去平台名/去重/模拟器兜底；`--check` 只报告差异） |
 | `scripts/validate_catalog.py` | 目录数据体检（重复/非法链接/空标题/分类混平台名/封面覆盖率/平台分布/总大小；`--strict` 用于 CI） |
-| `tests/` | pytest 单测（2714 个用例；原生库为前端构建验证）：**gamewatch 状态机 / Ludusavi 匹配解析 / 自动上传触发与指纹 / 模拟器存档发现（单游戏 vs 共享、开关）/ 恢复计划 / PSP-PS3-3DS 拆分 / PS1 多碟 m3u**、目录解析/平台筛选/排序、已安装列表/诊断导出/更新检查、**10 平台计划/ROM 查找/wrapper/注册表/BIOS/架构白名单/BIOS 部署与 portable 配置、提交校验/合并、百度扫码/Cookie + OpenAPI 回退（来源识别/二维码/计划/header/授权码交换）**、分类清洗、DroidDeck 检测/Proton 解析/双 Steam 根、VDF、状态存储、云存档版本、安装链路、分组语义、重启恢复、多分卷识别、aria2 运行时、多库识别、卸载/compatdata、**安装可靠性（环境自检/校验/修复/体检/诊断/换源）**、安全边界等离线逻辑 |
+| `tests/` | pytest 单测（2738 个用例；原生库为前端构建验证）：**gamewatch 状态机 / Ludusavi 匹配解析 / 自动上传触发与指纹 / 模拟器存档发现（单游戏 vs 共享、开关）/ 恢复计划 / PSP-PS3-3DS 拆分 / PS1 多碟 m3u**、目录解析/平台筛选/排序、已安装列表/诊断导出/更新检查、**10 平台计划/ROM 查找/wrapper/注册表/BIOS/架构白名单/BIOS 部署与 portable 配置、提交校验/合并、百度扫码/Cookie + OpenAPI 回退（来源识别/二维码/计划/header/授权码交换）**、分类清洗、DroidDeck 检测/Proton 解析/双 Steam 根、VDF、状态存储、云存档版本、安装链路、分组语义、重启恢复、多分卷识别、aria2 运行时、多库识别、卸载/compatdata、**安装可靠性（环境自检/校验/修复/体检/诊断/换源）**、安全边界等离线逻辑 |
 | `clear_freedeckcy_tasks.sh` | 运维脚本：清空 `state.json` 的 `tasks`（用 `$HOME`，可用 `FREEDECKCY_STATE_FILE` 覆盖路径） |
 | `docs/DROIDDECK.md` | DroidDeck（Android/ARM64）安装、构建、功能支持与排障指南（v0.4.0） |
 | `gl/` | 作者手工囤的数据（历史 CSV、模拟器分享链接），**代码不读**，可忽略 |
@@ -292,7 +292,7 @@ make package PACKAGE_ARGS="--out-dir /tmp/freedeckcy-build"
 bash scripts/package.sh --help          # 查看全部参数
 ```
 
-- 版本号取自 `package.json` 的 `version` 字段（当前为 `0.36.0`）；
+- 版本号取自 `package.json` 的 `version` 字段（当前为 `0.37.1`）；
 - zip **顶层目录必须是插件目录 `freedeckCY/`**（Decky 本地安装会查找 `顶层目录/plugin.json`，根目录直接放文件会被静默忽略）；其下是 `main.py`、`plugin.json`、`package.json`、`LICENSE`、`README.md`，以及 `dist/`、`py_modules/`、`backend/`、`defaults/`；
 - 打包脚本会排除 `__pycache__`、`*.pyc`、`.DS_Store`、`node_modules`、`.git`、`tests`、`scripts`、`.github`、`docs`、`gl`、`dist-artifacts`（白名单之外的一律不打包）；
 - 默认复用已提交的 `dist/index.js`，不会强制跑 `pnpm build`；需要重新构建前端时用 `bash scripts/package.sh --build-ui`（要求 PATH 里有 pnpm）；
@@ -321,7 +321,14 @@ PACKAGE_ARCH=all     bash scripts/package.sh   # → ...-universal.zip（x86_64 
 - 打包前可先用 `bash scripts/fetch_runtime.sh --only 7z --arch aarch64 --force` 单独补一个组件；
 - 部署：把 `...-arm64.zip` 传到 DroidDeck，用 Decky 的 **Import plugin zip** 安装；首次使用、双 Steam 根与 ARM Proton 排障见 [DROIDDECK.md](DROIDDECK.md)。
 
-`make` 还提供 `test`（跑 pytest）、`clean`（清理构建产物与 `__pycache__`）、`help`（列出全部目标）。
+### 4.2 发布自动化（v0.37.1）
+
+- **tag 驱动**：[`.github/workflows/release.yml`](../.github/workflows/release.yml) 在推送 `v*` tag 时自动执行：Python 全量测试 + 发布预检 + ruff/mypy → pnpm 构建前端并上传 `dist/` → x86_64/aarch64 分别下载运行时、校验 SHA256、打包并检查 zip 结构 → 创建 GitHub Release 并上传两个 zip 与 `.sha256`；
+- **本地预检**：`python3 scripts/check_release.py` 检查 `package.json` 版本、CHANGELOG/README、`dist/`、两种架构运行时；`--skip-runtime` 跳过运行时（CI tag 预检用），`--zip dist-artifacts/freedeckCY-v<version>.zip` 额外检查发布包顶层目录/必需文件/排除目录；
+- **无 zip 环境**：`scripts/package.sh` 检测不到 `zip` 时自动回退到 `scripts/zip_dir.py`（Python 标准库 zipfile），可用 `PYTHON_BIN=/path/to/python3` 指定解释器；Linux/CI 仍优先使用系统 `zip`，产物结构不变；
+- **发版顺序**：`check_release.py` 通过 → `git tag v<version>` → push `main` 与 tag → 等 Release workflow 全绿 → 下载 Release 资产做一次真机安装冒烟（任务页签、安装、日志路径）。
+
+`make` 还提供 `test`（跑 pytest）、`lint`（ruff + mypy 静态检查）、`clean`（清理构建产物与 `__pycache__`）、`help`（列出全部目标）。
 
 ---
 
@@ -342,10 +349,28 @@ make test
 
 - `requirements-dev.txt` 在仓库根目录，只需 `pytest` / `pytest-asyncio` / `aiohttp` 等开发依赖；**运行期依赖以 Decky 自带 Python 为准**，不要装进插件环境。
 - 系统 Python 太老（如 3.9）时请用 `python3.12 -m venv .venv`（CI 使用 3.12）。`package.json` 里的 `test` 脚本也是 `python3 -m pytest -q`。
-- 当前共 **2714 个用例**（`make test` 实测 `2714 passed`）。`tests/test_droiddeck.py` 覆盖 DroidDeck 检测、ARM Proton 解析、双 Steam 根排序与设置项读写；`tests/test_install_reliability.py` 覆盖安装前自检、已安装校验/修复、体检、失败诊断/换源与失败任务批量重试；`tests/test_resume_probe.py` 覆盖 Range 续传探测与恢复重下分支；`tests/test_storage_cleanup.py` / `test_update_install.py` / `test_reinstall.py` 覆盖存储清理、更新准备与批量重装；`tests/test_game_community.py` 覆盖评论/点赞存储、长度限制与权限；`tests/test_community_governance.py` 覆盖昵称、评论点赞/举报、封禁与离线队列 flush；`tests/test_game_profiles.py` 覆盖启动配置存储/校验、PC 快捷方式应用、模拟器 wrapper、安装时自动应用与重置；`tests/test_shared_profiles.py` 覆盖分享客户端、危险 env 过滤、默认不分享 env、列表/详情/下载/举报与共享配置应用校验；`tests/test_feature_integration.py` 覆盖本地导入/Save Vault/备份/环境健康/统计/评分的 callable 与 service 接线；`tests/test_mod_manager.py` / `tests/test_mod_manager_integration.py` 覆盖 Mod 文件部署/冲突/回滚/Profile 与 callable 接线；`tests/test_mod_archive.py`、`test_mod_loader.py`、`test_mod_metadata.py`、`test_mod_game_state.py`、`test_mod_advanced_integration.py` 覆盖压缩包/加载器/元数据依赖/游戏更新与完整接线；`tests/test_loader_lifecycle_integration.py` 覆盖加载器备份/恢复/卸载/原生 Mod 启停接线；`tests/test_mod_source.py` / `test_mod_source_integration.py` 覆盖 URL 解析/下载/来源记录/安装接线；`tests/test_mod_profile_io.py` / `test_mod_profile_io_integration.py` 覆盖 Profile 导出/检查/导入匹配与接线；`tests/test_local_import.py`、`test_save_vault.py`、`test_backup_migrate.py`、`test_download_queue.py`、`test_emulator_health.py`、`test_playtime_stats.py` 覆盖对应纯后端模块；`tests/test_library_prefs.py` / `test_batch_install.py` / `test_community_client.py` 覆盖收藏/最近/隐藏、批量安装与共享社区客户端；`tests/test_task_center.py` 覆盖任务中心的阶段映射/分组/排序/动作/容错，`tests/test_task_center_service.py` 覆盖服务层与 callable 契约（面板载荷缺失回退、`recent_limit` 收敛、异常兜底），`tests/test_log_path.py` 覆盖 `FREEDECKCY_LOG_FILE` 解析/回退/setup_logger 接线；`tests/test_utils.py` 的端口相关用例依赖真实 socket 与计时，在机器高负载时可能偶发超时失败，重跑即可。
+- 当前共 **2738 个用例**（`make test` 实测 `2738 passed`）。`tests/test_droiddeck.py` 覆盖 DroidDeck 检测、ARM Proton 解析、双 Steam 根排序与设置项读写；`tests/test_install_reliability.py` 覆盖安装前自检、已安装校验/修复、体检、失败诊断/换源与失败任务批量重试；`tests/test_resume_probe.py` 覆盖 Range 续传探测与恢复重下分支；`tests/test_storage_cleanup.py` / `test_update_install.py` / `test_reinstall.py` 覆盖存储清理、更新准备与批量重装；`tests/test_game_community.py` 覆盖评论/点赞存储、长度限制与权限；`tests/test_community_governance.py` 覆盖昵称、评论点赞/举报、封禁与离线队列 flush；`tests/test_game_profiles.py` 覆盖启动配置存储/校验、PC 快捷方式应用、模拟器 wrapper、安装时自动应用与重置；`tests/test_shared_profiles.py` 覆盖分享客户端、危险 env 过滤、默认不分享 env、列表/详情/下载/举报与共享配置应用校验；`tests/test_feature_integration.py` 覆盖本地导入/Save Vault/备份/环境健康/统计/评分的 callable 与 service 接线；`tests/test_mod_manager.py` / `tests/test_mod_manager_integration.py` 覆盖 Mod 文件部署/冲突/回滚/Profile 与 callable 接线；`tests/test_mod_archive.py`、`test_mod_loader.py`、`test_mod_metadata.py`、`test_mod_game_state.py`、`test_mod_advanced_integration.py` 覆盖压缩包/加载器/元数据依赖/游戏更新与完整接线；`tests/test_loader_lifecycle_integration.py` 覆盖加载器备份/恢复/卸载/原生 Mod 启停接线；`tests/test_mod_source.py` / `test_mod_source_integration.py` 覆盖 URL 解析/下载/来源记录/安装接线；`tests/test_mod_profile_io.py` / `test_mod_profile_io_integration.py` 覆盖 Profile 导出/检查/导入匹配与接线；`tests/test_local_import.py`、`test_save_vault.py`、`test_backup_migrate.py`、`test_download_queue.py`、`test_emulator_health.py`、`test_playtime_stats.py` 覆盖对应纯后端模块；`tests/test_library_prefs.py` / `test_batch_install.py` / `test_community_client.py` 覆盖收藏/最近/隐藏、批量安装与共享社区客户端；`tests/test_task_center.py` 覆盖任务中心的阶段映射/分组/排序/动作/容错，`tests/test_task_center_service.py` 覆盖服务层与 callable 契约（面板载荷缺失回退、`recent_limit` 收敛、异常兜底），`tests/test_log_path.py` 覆盖 `FREEDECKCY_LOG_FILE` 解析/回退/setup_logger 接线；`tests/test_utils.py` 的端口相关用例依赖真实 socket 与计时，在机器高负载时可能偶发超时失败，重跑即可。
 - CI 在 `.github/workflows/ci.yml` 中运行两个 job：`python`（3.12，pytest）与 `ui`（Node 20 + pnpm，`pnpm build` 并校验 `dist/index.js` 存在），触发条件为 push / pull_request。
 - 新增改动建议：改 `tianyi_service.py` 的恢复/分组逻辑时，优先复用 `tests/test_install_pipeline.py` 里已有的假 aria2 脚手架。
 - **定向回归命令（v0.37.0 起）**：任务中心纯函数 `python -m pytest tests/test_task_center.py -q`、服务层/callable 契约 `python -m pytest tests/test_task_center_service.py -q`、日志路径 `python -m pytest tests/test_log_path.py -q`；一起跑 `python -m pytest tests/test_task_center.py tests/test_task_center_service.py tests/test_log_path.py -q`。这几个模块不联网、不写状态目录，适合改任务阶段/动作或 `config.py` 日志逻辑后先跑。
+
+### 5.1 静态检查（Lint / CI）
+
+仓库用 ruff（高置信度规则）+ mypy（只查 `py_modules/task_center.py`）建立一条最小静态检查基线，配置集中在仓库根 `pyproject.toml`：
+
+```bash
+# 安装 dev 依赖（含 ruff / mypy）
+.venv/bin/pip install -r requirements-dev.txt
+
+# 直接运行
+.venv/bin/ruff check .                             # 语法/未定义名等高置信度规则（E9 / F63 / F7 / F82）
+.venv/bin/python -m mypy py_modules/task_center.py # 纯函数任务中心模块
+
+# 或者（激活 venv 后用 PATH 里的 ruff/mypy）
+source .venv/bin/activate && make lint
+```
+
+**范围说明**：当前只启用高置信度 ruff 规则（`E9` / `F63` / `F7` / `F82`），且 mypy 只检查 `py_modules/task_center.py`——**不启用 `F401`（未使用 import）等会产生大量历史噪音的规则，也不对全仓库做类型标注**；扩大规则集/类型覆盖面属于后续工作。CI 的 `python` job 在装完 dev 依赖后会执行同样的 `ruff check .` 与 `python -m mypy py_modules/task_center.py`，所以本地过不了的 lint 在 CI 也会红。
 
 ---
 
@@ -1219,7 +1244,7 @@ cd .. && bash scripts/doctor.sh | grep -A3 '日志'            # make doctor 打
 
 ## 10. 提交前检查清单
 
-- [ ] `make test`（或 `.venv/bin/pytest -q`）全绿（当前 2714 用例）；
+- [ ] `make test`（或 `.venv/bin/pytest -q`）全绿（当前 2738 用例）；
 - [ ] 改动运行期/Steam/卸载相关代码后，跑一次 `make doctor` 确认环境自检正常；
 - [ ] 改了目录数据后跑 `make normalize-catalog` 与 `make validate-catalog`（CI 会跑 `--strict`）；
 - [ ] 改 Ludusavi 清单相关代码后确认 `defaults/ludusavi/manifest.json.gz` 存在且随包（发布包应内置），本地跑 `tests/test_cloud_auto.py`；

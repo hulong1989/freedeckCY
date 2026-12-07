@@ -10,7 +10,7 @@
 - **Task views**: `_task_to_view()` now also exposes `file_size/created_at/group_id/group_total/provider`; `task_center.build_task_view()` adds `size_bytes/downloaded_bytes/eta_seconds/group_total/group_id`, and `actions` gains `fallback_retry` and `diagnose`.
 - **Tasks tab**: active rows show downloaded/total size, ETA and a volume badge; failed rows support "Retry Another Source" and "Diagnose" (stage/reason/suggestions modal); recent rows can be removed; bulk pause is disabled unless something is actually pausable; the 1.5 s poll is skipped while the document is hidden.
 - Reuses the existing `retry_tianyi_task_with_fallback` / `diagnose_tianyi_task` callables (no new RPC); removal still deletes only the task record and keeps downloaded files.
-- 6 new tests; 2714 plugin tests (Linux CI).
+- 30 new tests (6 task-center + 24 release-precheck); 2738 plugin tests (Linux CI).
 
 ## v0.37.0
 

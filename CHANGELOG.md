@@ -9,7 +9,7 @@
 - **任务视图**：`_task_to_view()` 补充 `file_size/created_at/group_id/group_total/provider`；`task_center.build_task_view()` 新增 `size_bytes/downloaded_bytes/eta_seconds/group_total/group_id`，`actions` 增加 `fallback_retry` 与 `diagnose`。
 - **任务页签**：进行中行显示已下载/总大小、剩余时间与分卷角标；失败行支持「换源重试」「诊断」（阶段/原因/建议弹窗）；最近任务行支持移除；批量暂停按实际可暂停任务数禁用；页面隐藏时跳过 1.5s 轮询。
 - 复用既有 `retry_tianyi_task_with_fallback` / `diagnose_tianyi_task`，不新增 callable；移除仍只删任务记录、保留已下载文件。
-- 新增 6 个测试；插件 2714 tests（Linux CI）。
+- 新增 30 个测试（6 个任务中心 + 24 个发布预检）；插件 2738 tests（Linux CI）。
 
 ## v0.37.0
 

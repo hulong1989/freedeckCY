@@ -6,6 +6,7 @@
 #   make package                 # 生成 dist-artifacts/freedeckCY-v<version>.zip
 #   make package PACKAGE_ARGS=--build-ui
 #   make test                    # 使用 .venv/bin/pytest 运行测试
+#   make lint                    # 静态检查：ruff check . + mypy py_modules/task_center.py
 #   make doctor                  # 环境诊断（只读）
 #   make clean                   # 清理 dist-artifacts 与 Python 缓存
 #
@@ -24,7 +25,7 @@ PYTEST := $(ROOT)/.venv/bin/pytest
 REQUIREMENTS_DEV := requirements-dev.txt
 
 .DEFAULT_GOAL := help
-.PHONY: runtime catalog-json ludusavi-manifest package package-droiddeck test doctor validate-catalog validate-submissions normalize-catalog clean help
+.PHONY: runtime catalog-json ludusavi-manifest package package-droiddeck test lint doctor validate-catalog validate-submissions normalize-catalog clean help
 
 help:
 	@echo "freedeckCY 构建入口"
@@ -39,6 +40,7 @@ help:
 	@echo "  package    组装 Decky 插件 zip 到 dist-artifacts/freedeckCY-v<version>.zip"
 	@echo "  package-droiddeck  组装 aarch64 包（DroidDeck/ARM 设备）到 ...-arm64.zip"
 	@echo "  test       使用 .venv/bin/pytest 运行测试（未安装则提示安装 dev 依赖）"
+	@echo "  lint       静态检查：ruff check . + mypy py_modules/task_center.py（需先装 dev 依赖）"
 	@echo "  doctor     环境诊断：运行时/Steam/state/日志/端口/网络（只读）"
 	@echo "  validate-catalog  目录 CSV 体检（重复/非法链接/分类混平台名等）"
 	@echo "  normalize-catalog 清洗目录 categories 字段"
@@ -57,6 +59,7 @@ help:
 	@echo "  make package"
 	@echo "  make package PACKAGE_ARGS=--build-ui"
 	@echo "  make test"
+	@echo "  make lint"
 	@echo "  make clean CLEAN_RUNTIME=1"
 
 runtime:
@@ -94,6 +97,21 @@ test:
 		"$(PYTEST)" -q; \
 	else \
 		echo "未找到 $(PYTEST)"; \
+		echo "请先安装开发依赖："; \
+		echo "  python3 -m venv .venv"; \
+		echo "  .venv/bin/python -m pip install -r $(REQUIREMENTS_DEV)"; \
+		exit 1; \
+	fi
+
+lint:
+	@cd "$(ROOT)" || exit 1; \
+	if [ -x "$(ROOT)/.venv/bin/ruff" ]; then \
+		echo ">>> .venv/bin/ruff check .（高置信度规则，配置见 pyproject.toml）"; \
+		"$(ROOT)/.venv/bin/ruff" check .; \
+		echo ">>> .venv/bin/python -m mypy py_modules/task_center.py（仅该纯函数模块）"; \
+		"$(ROOT)/.venv/bin/python" -m mypy py_modules/task_center.py; \
+	else \
+		echo "未找到 $(ROOT)/.venv/bin/ruff"; \
 		echo "请先安装开发依赖："; \
 		echo "  python3 -m venv .venv"; \
 		echo "  .venv/bin/python -m pip install -r $(REQUIREMENTS_DEV)"; \

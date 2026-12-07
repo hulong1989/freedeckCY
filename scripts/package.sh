@@ -8,6 +8,8 @@
 # 排除：__pycache__、*.pyc、.DS_Store、node_modules、.git、tests、scripts、
 #       .github、docs、gl、dist-artifacts（以及打包白名单之外的一切）。
 # 默认复用已提交的 dist/index.js；只有传入 --build-ui 才执行 pnpm build。
+# 没有 zip 命令的环境（如 Windows/Git Bash）自动回退到 Python 标准库 zipfile
+# （scripts/zip_dir.py，解释器取 PYTHON_BIN 或 python3/python）；有 zip 时行为不变。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
@@ -48,6 +50,8 @@ usage() {
 环境变量:
   PACKAGE_ARCH       目标架构：x86_64（默认）| aarch64 | all
                      aarch64 产物名带 -arm64 后缀；all 产物名带 -universal 后缀
+  PYTHON_BIN         回退打包用的 Python 解释器路径；默认自动探测 python3/python
+                     （只在系统没有 zip 命令时使用，有 zip 时行为不变）
 
 选项:
   --build-ui         打包前执行 `pnpm build` 重新构建前端（需要 pnpm；默认不构建）
@@ -61,6 +65,8 @@ usage() {
 
 说明:
   打包过程在 mktemp 临时目录组装，zip 使用 `cd 临时目录 && zip -qr` 保证根结构；
+  没有 zip 命令时（如 Windows/Git Bash）改用 PYTHON_BIN/python3/python 执行
+  scripts/zip_dir.py 以标准库 zipfile 生成 zip，顶层目录与排除规则保持一致；
   退出时自动清理临时目录。
   产物旁会生成 <zip>.sha256（供发布/校验使用）；若 defaults/runtime 存在但缺少
   runtime-manifest.txt，会提示重跑 make runtime（verify_runtime.sh 依赖它校验版本）。
@@ -118,8 +124,47 @@ if [[ -n "$OUT_DIR_INPUT" ]]; then
 fi
 [[ -n "$OUT_DIR" ]] || die "--out-dir 不能为空"
 
-command -v zip >/dev/null 2>&1 || die "缺少 zip 命令，无法生成插件包（Debian/Ubuntu: apt install zip；Arch: pacman -S zip）"
+# ---- 打包工具选择 -----------------------------------------------------------
+# zip：Linux/CI 优先使用系统 zip；Windows/Git Bash 等没有 zip 的环境回退到
+# Python 标准库 zipfile（scripts/zip_dir.py，解释器取 PYTHON_BIN 或 python3/python）。
+resolve_python_bin() {
+    local candidate="${PYTHON_BIN:-}" name
+    if [[ -n "$candidate" ]]; then
+        if [[ -x "$candidate" ]] || command -v "$candidate" >/dev/null 2>&1; then
+            printf '%s' "$candidate"
+            return 0
+        fi
+        warn "PYTHON_BIN 不可用（不存在或不可执行）: ${candidate}"
+    fi
+    for name in python3 python; do
+        if have_cmd "$name"; then
+            command -v "$name"
+            return 0
+        fi
+    done
+    return 1
+}
+
+HAVE_ZIP=0
+if have_cmd zip; then
+    HAVE_ZIP=1
+fi
+PYTHON_BIN="$(resolve_python_bin || true)"
+if [[ "$HAVE_ZIP" -eq 0 ]]; then
+    [[ -n "$PYTHON_BIN" ]] || die "缺少 zip 命令，且未找到可用的 python3/python 作为回退。
+  建议：安装 zip（Debian/Ubuntu: apt install zip；Arch: pacman -S zip），
+  或用 PYTHON_BIN=/path/to/python3 bash scripts/package.sh 指定 Python 解释器。"
+    [[ -f "$SCRIPT_DIR/zip_dir.py" ]] || die "缺少 zip 回退脚本: ${SCRIPT_DIR}/zip_dir.py"
+fi
 command -v tar >/dev/null 2>&1 || die "缺少 tar 命令，无法组装插件包"
+
+# 用 Python 标准库 zipfile 打包目录（zip 缺失时的回退）。zip 内保持 source_dir
+# 下的相对路径，因此顶层目录仍是 freedeckCY/。
+zip_dir() { # source_dir archive_path
+    local src="$1" out="$2"
+    [[ -n "${PYTHON_BIN:-}" ]] || die "内部错误：Python 打包回退缺少 PYTHON_BIN"
+    "$PYTHON_BIN" -X utf8 "$SCRIPT_DIR/zip_dir.py" "$src" "$out"
+}
 
 # ---- 前置检查 ---------------------------------------------------------------
 cd "$REPO_ROOT"
@@ -145,16 +190,17 @@ fi
 [[ -f "$REPO_ROOT/dist/index.js" ]] ||
     die "dist/index.js 不存在：请先构建前端（pnpm build 或 bash scripts/package.sh --build-ui），或恢复已提交的 dist/"
 
-# 版本号：优先 python3 解析 JSON，回退 sed；只允许安全字符。
+# 版本号：优先 Python 解析 JSON（PYTHON_BIN/自动探测），回退 sed；只允许安全字符。
 read_version() {
     local pkg="$1" version=""
-    if have_cmd python3; then
-        version="$(python3 - "$pkg" <<'PY'
+    if [[ -n "${PYTHON_BIN:-}" ]]; then
+        version="$("$PYTHON_BIN" -X utf8 - "$pkg" <<'PY'
 import json
 import sys
 
 try:
-    with open(sys.argv[1], encoding="utf-8") as fh:
+    # package.json 可能带 UTF-8 BOM，用 utf-8-sig 兼容（否则会误报解析失败）。
+    with open(sys.argv[1], encoding="utf-8-sig") as fh:
         data = json.load(fh)
 except Exception as exc:
     print("PARSE_ERROR:%s" % exc, file=sys.stderr)
@@ -333,24 +379,49 @@ if [[ -f "$OUT_ZIP" ]]; then
     rm -f -- "$OUT_ZIP"
 fi
 
+# Python 回退前从 staging 清理与 `zip -x` 等价的兜底排除项，保证两种后端产物
+# 内容一致（staging 已由 copy_tree 白名单过滤，通常只剩 dist/*.map 这类安全网条目）。
+prune_stage_exclusions() {
+    local before after
+    before="$(find "$PLUGIN_ROOT" | wc -l | tr -d '[:space:]')"
+    find "$PLUGIN_ROOT" -mindepth 1 \
+        \( -name '__pycache__' -o -name 'node_modules' -o -name '.git' \
+        -o -name '.github' -o -name 'tests' -o -name 'scripts' \
+        -o -name 'docs' -o -name 'gl' -o -name 'dist-artifacts' \
+        -o -name '.DS_Store' -o -name '*.pyc' -o -name '*.pyo' \) \
+        -prune -exec rm -rf -- {} + 2>/dev/null || true
+    # 与 zip -x '*/dist/*.map' 对齐：只删 dist/ 目录下的直接子文件。
+    find "$PLUGIN_ROOT" -type f -path '*/dist/*.map' ! -path '*/dist/*/*' -delete 2>/dev/null || true
+    after="$(find "$PLUGIN_ROOT" | wc -l | tr -d '[:space:]')"
+    if [[ "$before" -ne "$after" ]]; then
+        warn "Python 打包回退：已从 staging 清理 $((before - after)) 个兜底排除条目"
+    fi
+}
+
 log "生成 ${OUT_ZIP}"
-(
-    cd "$STAGE"
-    # Decky 手动安装要求 zip 内有且仅有一个顶层插件目录（如 freedeckCY/plugin.json）。
-    zip -qr "$OUT_ZIP" "$PLUGIN_NAME" \
-        -x '*/__pycache__/*' '__pycache__/*' '*__pycache__*' \
-        '*.pyc' '*.pyo' \
-        '*/.DS_Store' '.DS_Store' \
-        '*/node_modules/*' 'node_modules/*' '*node_modules*' \
-        '*/.git/*' '.git/*' \
-        '*/tests/*' 'tests/*' \
-        '*/scripts/*' 'scripts/*' \
-        '*/.github/*' '.github/*' \
-        '*/docs/*' 'docs/*' \
-        '*/gl/*' 'gl/*' \
-        '*/dist/*.map' 'dist/*.map' \
-        '*/dist-artifacts/*' 'dist-artifacts/*'
-)
+if [[ "$HAVE_ZIP" -eq 1 ]]; then
+    (
+        cd "$STAGE"
+        # Decky 手动安装要求 zip 内有且仅有一个顶层插件目录（如 freedeckCY/plugin.json）。
+        zip -qr "$OUT_ZIP" "$PLUGIN_NAME" \
+            -x '*/__pycache__/*' '__pycache__/*' '*__pycache__*' \
+            '*.pyc' '*.pyo' \
+            '*/.DS_Store' '.DS_Store' \
+            '*/node_modules/*' 'node_modules/*' '*node_modules*' \
+            '*/.git/*' '.git/*' \
+            '*/tests/*' 'tests/*' \
+            '*/scripts/*' 'scripts/*' \
+            '*/.github/*' '.github/*' \
+            '*/docs/*' 'docs/*' \
+            '*/gl/*' 'gl/*' \
+            '*/dist/*.map' 'dist/*.map' \
+            '*/dist-artifacts/*' 'dist-artifacts/*'
+    )
+else
+    log "未找到 zip 命令，改用 Python 标准库打包: ${PYTHON_BIN}"
+    prune_stage_exclusions
+    zip_dir "$STAGE" "$OUT_ZIP"
+fi
 [[ -f "$OUT_ZIP" ]] || die "zip 生成失败: ${OUT_ZIP}"
 
 # ---- 产物校验与清单 ---------------------------------------------------------

@@ -1,0 +1,41 @@
+# freedeckCY 静态检查配置（ruff / mypy）
+#
+# 仅供本地与 CI 使用，不参与 Decky 运行时，也不改变插件行为。
+# 目标：先建立一条可绿的高置信度基线，不做全局格式化/大范围重构。
+# - ruff：只启用语法级、几乎不可能误报的规则；F401（未使用 import）等历史噪音规则
+#         留到后续单独清理后再启用；
+# - mypy：先只检查纯函数模块 py_modules/task_center.py（仅标准库、无副作用、无 I/O），
+#         更大范围的类型标注属于后续工作。
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+exclude = [
+    ".git",
+    ".venv",
+    ".dev",
+    ".pydeps",
+    ".tmp",
+    "node_modules",
+    "dist",
+    "dist-artifacts",
+    "defaults/runtime",
+]
+
+[tool.ruff.lint]
+# E9：语法/解析错误（E901 / E902 / E999）
+# F63：assert 元组、is 字面量、print/if 元组误用（F631-F634）
+# F7：break/continue/return/yield 位置错误（F701-F707）
+# F82：未定义名称（F821-F823）
+select = ["E9", "F63", "F7", "F82"]
+
+[tool.ruff.lint.per-file-ignores]
+# 内置第三方 VDF 库（py_modules/vdf/）自带上游的 Python 2 兼容分支：
+# basestring / long / xrange 只出现在 `sys.version_info[0] < 3` 的死分支里，py3 下不会执行。
+# 该目录是 vendored 代码，不做改写，因此仅在规则层豁免。
+"py_modules/vdf/**" = ["F821"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+files = ["py_modules/task_center.py"]

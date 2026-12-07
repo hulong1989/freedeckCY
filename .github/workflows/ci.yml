@@ -39,6 +39,14 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
 
+      - name: Lint (ruff + mypy)
+        # 高置信度静态检查基线，配置见 pyproject.toml：
+        # ruff 只开 E9/F63/F7/F82（语法/未定义名等），mypy 只查纯函数模块 task_center.py；
+        # 更大的类型覆盖范围属于后续工作，不在本次 CI 门禁内。
+        run: |
+          ruff check .
+          python -m mypy py_modules/task_center.py
+
       - name: Python compile check
         run: python -m compileall -q main.py py_modules tests
 
