@@ -15,6 +15,16 @@
 - 新增 `docs/CLOUD_UPLOAD_PROTOCOL.md`、`tests/test_cloud_crypto.py`、`tests/test_cloud_upload_py.py`、`tests/test_share_resolver_py.py`、`tests/test_cloud_impl_switch.py`、`tests/test_packaging_runtime.py`。
 - 2951 → **3213 tests**（Linux CI）；Node 移除的下一步是把默认 runtime/Release 切到无 node 构建。
 
+## v0.48.0
+
+### P1.4 完成：Release 默认无 Node（包体 55.8MB → 约 10.9MB）
+
+- GitHub Release 打包默认使用 `RUNTIME_ONLY=aria2,7z`：zip 不再包含约 90MB 的 Node 运行时，默认包从 ~55.8MB 降到约 **10.9MB**。
+- 云上传/列版本/下载/分享解析默认走纯 Python；`FREEDECKCY_CLOUD_IMPL=auto|python|node` 仍可切换，本地构建/回退包可继续用 Node。
+- release workflow 校验 zip 必需 aria2c/7zz 且**显式拒绝 node 目录**，防止回退时误把 node 带回默认包。
+- `make runtime` 本地默认行为不变（aria2+7z+node），便于开发和对比；CI 主流程仍保留 node runtime 冒烟。
+- 测试 3213 → **3214**（新增 release workflow 无 node 契约测试）。
+
 ## v0.46.0
 
 ### P0 拆分阶段 4D/4E/4F：本地导入、共享配置、Save Vault 域迁出

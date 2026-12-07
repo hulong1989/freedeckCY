@@ -138,6 +138,9 @@ jobs:
 
   package:
     name: Package (${{ matrix.arch }})
+    env:
+      # v0.48.0: Release 默认不含 Node；纯 Python 云实现为默认路径。
+      RUNTIME_ONLY: aria2,7z
     needs: [test, ui]
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -193,18 +196,18 @@ jobs:
         env:
           # 传入 GITHUB_TOKEN，避免未认证 api.github.com 限流导致随机失败
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/fetch_runtime.sh --arch "${{ matrix.arch }}"
+        run: bash scripts/fetch_runtime.sh --arch "${{ matrix.arch }}" --only aria2,7z
 
       - name: Verify runtime integrity (SHA256 + manifest)
-        run: bash scripts/fetch_runtime.sh --verify-only --arch "${{ matrix.arch }}"
+        run: bash scripts/fetch_runtime.sh --verify-only --arch "${{ matrix.arch }}" --only aria2,7z
 
       - name: Execute runtime smoke test
         run: |
           if [ "${{ matrix.arch }}" = "aarch64" ]; then
             bash scripts/verify_runtime.sh --dir defaults/runtime --arch aarch64 \
-              --runner qemu-aarch64 --sysroot /usr/aarch64-linux-gnu
+              --runner qemu-aarch64 --sysroot /usr/aarch64-linux-gnu --only aria2,7z
           else
-            bash scripts/verify_runtime.sh --dir defaults/runtime --arch "${{ matrix.arch }}"
+            bash scripts/verify_runtime.sh --dir defaults/runtime --arch "${{ matrix.arch }}" --only aria2,7z
           fi
 
       - name: Build plugin zip
@@ -228,7 +231,6 @@ jobs:
             "freedeckCY/dist/index.js"
             "freedeckCY/defaults/runtime/aria2/${{ matrix.arch }}/aria2c"
             "freedeckCY/defaults/runtime/7z/${{ matrix.arch }}/7zz"
-            "freedeckCY/defaults/runtime/node/${{ matrix.arch }}/bin/node"
           )
           for entry in "${required_entries[@]}"; do
             if ! grep -qx "$entry" <<<"$entries"; then
@@ -237,6 +239,12 @@ jobs:
             fi
             echo "required: ${entry}"
           done
+
+          # v0.48.0 Release 默认无 Node；防止回退/误打包把 node 带回来。
+          if grep -q "^freedeckCY/defaults/runtime/node/" <<<"$entries"; then
+            echo "::error::v0.48.0 Release 不应包含 node 运行时"
+            exit 1
+          fi
 
           for prefix in "freedeckCY/tests/" "freedeckCY/docs/" "freedeckCY/scripts/"; do
             if grep -q "^${prefix}" <<<"$entries"; then

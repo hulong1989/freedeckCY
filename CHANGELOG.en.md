@@ -16,6 +16,16 @@
 - New `docs/CLOUD_UPLOAD_PROTOCOL.md`, `tests/test_cloud_crypto.py`, `tests/test_cloud_upload_py.py`, `tests/test_share_resolver_py.py`, `tests/test_cloud_impl_switch.py`, `tests/test_packaging_runtime.py`.
 - 2951 → **3213 tests**; the next step is switching the default runtime/Release build to node-free.
 
+## v0.48.0
+
+### P1.4 complete: node-free Release by default (55.8 MB → ~10.9 MB)
+
+- GitHub Release packaging now defaults to `RUNTIME_ONLY=aria2,7z`: the zip no longer bundles the ~90 MB Node runtime, shrinking the default package from ~55.8 MB to about **10.9 MB**.
+- Cloud upload/list/download/share resolution use pure Python by default; `FREEDECKCY_CLOUD_IMPL=auto|python|node` still allows switching, and local/fallback builds can keep Node.
+- The release workflow requires aria2c/7zz and explicitly rejects a node directory, preventing accidental re-bundling.
+- `make runtime` keeps its local default (aria2+7z+node) for development and comparison; the main CI still smoke-tests the Node runtime.
+- 3213 → **3214 tests** (new release-workflow node-free contract test).
+
 ## v0.46.0
 
 ### P0 refactor, phases 4D/4E/4F: local import, profiles, Save Vault

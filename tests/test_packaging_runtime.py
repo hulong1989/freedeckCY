@@ -405,3 +405,14 @@ def test_package_default_still_includes_node(tmp_path: Path) -> None:
         ).decode("utf-8")
     assert "freedeckCY/defaults/runtime/node/x86_64/bin/node" in names
     assert "node=24.22.3" in manifest
+
+
+def test_release_workflow_defaults_to_node_free_package() -> None:
+    """v0.48.0 Release 默认打无 node 包；本地 make runtime 默认行为保持不变。"""
+    repo = Path(__file__).resolve().parent.parent
+    workflow = (repo / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "RUNTIME_ONLY: aria2,7z" in workflow
+    assert "--only aria2,7z" in workflow
+    assert "v0.48.0 Release 不应包含 node 运行时" in workflow
+    # 不再把 node 列为必需 zip 条目
+    assert "freedeckCY/defaults/runtime/node/${{ matrix.arch }}/bin/node" not in workflow
