@@ -70,8 +70,9 @@ def test_main_no_longer_defines_diagnostics_methods() -> None:
     main_methods = _defined_methods(PY_MODULES / "tianyi_service.py", "TianyiService")
     assert not (main_methods & METHODS)
     # 阶段 4 才搬的 localimport helper 必须仍留在主类。
-    assert "_download_queue_state_path" in main_methods
-    assert "_feature_bool" in main_methods
+    assert "_download_queue_state_path" not in main_methods
+    assert hasattr(TianyiService, "_download_queue_state_path")
+    assert hasattr(TianyiService, "_feature_bool")
 
 
 def test_no_reverse_import_and_line_budget() -> None:

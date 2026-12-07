@@ -104,4 +104,5 @@ def test_methods_are_not_duplicated_in_main_file() -> None:
     )
     assert len(moved) == 91
     assert not (main_methods & moved)
-    assert "rate_shared_game_profile" in main_methods
+    assert "rate_shared_game_profile" not in main_methods
+    assert hasattr(TianyiService, "rate_shared_game_profile")
