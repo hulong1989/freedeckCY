@@ -3,6 +3,16 @@
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).
 > [中文](CHANGELOG.md) | English
 
+## v0.43.0
+
+### P0 refactor, phase 3A: extract login capture
+
+- New `login_capture_flow.py` (`LoginCaptureFlowMixin`, 29 methods / 1,177 lines): QR login state-machine primitives, Cookie capture (CDP / Cookie DB), capture loop, local-web probing.
+- `tianyi_service.py` drops from 8,347 to 7,232 lines (−1,115); the base list gains `LoginCaptureFlowMixin` while the `main.py` / `tianyi_http.py` RPC/HTTP contract stays unchanged.
+- `LocalWebNotReadyError` moved to `service_common.py` with a main-module re-export; 9 capture constants moved to the new module.
+- New `tests/test_login_capture_flow_mixin.py` (5 contract tests).
+- 2886 → 2894 tests (Linux CI).
+
 ## v0.42.0
 
 ### P0 refactor, phase 2B: extract cloud saves

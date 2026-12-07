@@ -2,6 +2,16 @@
 
 本项目从 v0.1.0 起使用独立版本号（fork 自 Freedeck，与上游 0.2–0.3 不连续）。
 
+## v0.43.0
+
+### P0 拆分阶段 3A：登录采集域迁出
+
+- 新增 `login_capture_flow.py`（`LoginCaptureFlowMixin`，29 方法 / 1,177 行）：天翼扫码状态机底层、Cookie 采集（CDP / Cookie DB）、采集循环、本地 Web 探活。
+- `tianyi_service.py` 从 8,347 行降到 7,232 行（净减 1,115 行）；基类追加 `LoginCaptureFlowMixin`，`main.py` / `tianyi_http.py` 的 RPC/HTTP 契约不变。
+- `LocalWebNotReadyError` 下沉到 `service_common.py`，主文件保持 re-export；9 个采集常量随迁到新模块。
+- 新增 `tests/test_login_capture_flow_mixin.py`（5 个契约测试）。
+- 2886 → 2894 tests（Linux CI）。
+
 ## v0.42.0
 
 ### P0 拆分阶段 2B：云存档域迁出

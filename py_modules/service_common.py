@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import time
 from urllib.parse import urlparse
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from tianyi_store import TianyiTaskRecord
 
@@ -240,3 +240,12 @@ def _disk_free_bytes(path: str) -> int:
 def _is_terminal(status: str) -> bool:
     """判断任务是否终态。"""
     return status in {"complete", "error", "removed"}
+
+
+class LocalWebNotReadyError(RuntimeError):
+    """本地网页未就绪异常，附带结构化诊断信息。"""
+
+    def __init__(self, message: str, *, reason: str, diagnostics: Optional[Dict[str, Any]] = None):
+        super().__init__(message)
+        self.reason = str(reason or "local_web_not_ready")
+        self.diagnostics = diagnostics or {}

@@ -28,6 +28,7 @@ from cloud_path_flow import CloudPathFlowMixin
 from cloud_save_flow import CloudSaveFlowMixin
 from cloud_save_restore_flow import CloudSaveRestoreFlowMixin
 from install_flow import InstallFlowMixin
+from login_capture_flow import LoginCaptureFlowMixin
 from install_post_flow import InstallPostFlowMixin
 from mod_install_flow import ModInstallFlowMixin
 from mod_profile_flow import ModProfileFlowMixin
@@ -45,6 +46,7 @@ FLOW_MODULES: dict[str, str | None] = {
     "mod_install_flow.py": "ModInstallFlowMixin",
     "mod_profile_flow.py": "ModProfileFlowMixin",
     "install_flow.py": "InstallFlowMixin",
+    "login_capture_flow.py": "LoginCaptureFlowMixin",
     "install_post_flow.py": "InstallPostFlowMixin",
     "cloud_save_flow.py": "CloudSaveFlowMixin",
     "cloud_save_restore_flow.py": "CloudSaveRestoreFlowMixin",
@@ -56,7 +58,7 @@ FLOW_MODULES: dict[str, str | None] = {
 COMMUNITY_MODULE_FILE = "community_flow.py"
 COMMUNITY_MIXIN = "CommunityFlowMixin"
 
-CORE_MIXINS = (UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, InstallFlowMixin, InstallPostFlowMixin, CloudSaveFlowMixin, CloudSaveRestoreFlowMixin, CloudPathFlowMixin)
+CORE_MIXINS = (UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, InstallFlowMixin, InstallPostFlowMixin, CloudSaveFlowMixin, CloudSaveRestoreFlowMixin, CloudPathFlowMixin, LoginCaptureFlowMixin)
 
 # 各业务域的关键方法快照（只取入口级方法，不覆盖全部实现）。
 SERVICE_METHOD_GROUPS: dict[str, tuple[str, ...]] = {
