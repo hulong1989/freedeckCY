@@ -386,3 +386,29 @@ def test_repo_flag_ignores_current_working_directory(tmp_path, capsys, monkeypat
     assert code == 0
     assert "发布检查通过" in out
     assert str(repo) in out
+
+def _node_free_zip_entries(*, top: str = "freedeckCY") -> dict[str, bytes]:
+    entries = _zip_entries(top=top)
+    return {
+        name: data
+        for name, data in entries.items()
+        if "/defaults/runtime/node/" not in name
+    }
+
+
+def test_zip_allow_no_node_accepts_node_free_package(tmp_path, capsys):
+    module = _load_module()
+    repo = _make_repo(tmp_path / "repo")
+    zip_path = _write_zip(tmp_path / "no-node.zip", _node_free_zip_entries())
+    code, out = _run(module, capsys, "--repo", str(repo), "--zip", str(zip_path), "--skip-runtime", "--allow-no-node")
+    assert code == 0, out
+    assert "zip/required" in out
+
+
+def test_zip_without_allow_no_node_rejects_node_free_package(tmp_path, capsys):
+    module = _load_module()
+    repo = _make_repo(tmp_path / "repo")
+    zip_path = _write_zip(tmp_path / "no-node.zip", _node_free_zip_entries())
+    code, out = _run(module, capsys, "--repo", str(repo), "--zip", str(zip_path), "--skip-runtime")
+    assert code == 1
+    assert "缺少必需条目" in out

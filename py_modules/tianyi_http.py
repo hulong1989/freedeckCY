@@ -325,14 +325,23 @@ async def handle_catalog(request: web.Request, plugin: Any) -> web.Response:
 
 async def handle_catalog_rollback(request: web.Request, plugin: Any) -> web.Response:
     """回滚到最近一次目录备份（P2-6）。"""
+    if not _catalog_http_import_enabled():
+        return _json_error("目录回滚 HTTP 默认关闭；请在插件设置中使用（或显式设置 FREEDECKCY_ALLOW_CATALOG_HTTP=1）", 403)
     try:
         data = await _service(plugin).rollback_catalog()
         return _json_ok({"data": data})
     except Exception as exc:
         return _json_error_from_exception(exc)
 
+def _catalog_http_import_enabled() -> bool:
+    """HTTP catalog import/rollback is opt-in; native QAM uses RPC instead."""
+    return str(os.environ.get("FREEDECKCY_ALLOW_CATALOG_HTTP", "") or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 async def handle_catalog_import(request: web.Request, plugin: Any) -> web.Response:
     """手动导入本地目录 CSV（P2-6）：校验、备份旧清单、原子替换。"""
+    if not _catalog_http_import_enabled():
+        return _json_error("目录导入 HTTP 默认关闭；请在插件设置中使用（或显式设置 FREEDECKCY_ALLOW_CATALOG_HTTP=1）", 403)
     try:
         body = await request.json()
         if not isinstance(body, dict):

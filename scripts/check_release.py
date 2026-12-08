@@ -170,7 +170,7 @@ def check_dist_freshness(repo: Path) -> CheckResult:
     return CheckResult(check, STATUS_PASS, "dist/index.js 不早于 src/index.tsx")
 
 
-def check_runtime(repo: Path) -> list[CheckResult]:
+def check_runtime(repo: Path, *, allow_no_node: bool = False) -> list[CheckResult]:
     """检查两种架构的内置运行时二进制是否齐全。"""
     runtime = repo / "defaults" / "runtime"
     results = []
@@ -187,17 +187,20 @@ def check_runtime(repo: Path) -> list[CheckResult]:
             continue
         missing = []
         for template in RUNTIME_REQUIRED:
+            if allow_no_node and template.startswith("node/"):
+                continue
             rel = template.format(arch=arch)
             if not (runtime / rel).is_file():
                 missing.append(rel)
         if missing:
             results.append(CheckResult(check, STATUS_FAIL, "缺少运行时文件: " + "、".join(missing)))
         else:
-            results.append(CheckResult(check, STATUS_PASS, "aria2/aria2c、7z/7zz、node/bin/node 齐全"))
+            detail = "aria2/aria2c、7z/7zz 齐全" + ("" if allow_no_node else "、node/bin/node 齐全")
+            results.append(CheckResult(check, STATUS_PASS, detail))
     return results
 
 
-def check_zip(zip_path: Path) -> list[CheckResult]:
+def check_zip(zip_path: Path, *, allow_no_node: bool = False) -> list[CheckResult]:
     """检查发布 zip 的顶层目录、必需文件与排除目录。"""
     if not zip_path.is_file():
         return [CheckResult("zip", STATUS_FAIL, f"未找到发布包: {zip_path}")]
@@ -229,16 +232,20 @@ def check_zip(zip_path: Path) -> list[CheckResult]:
     # 2) 必需文件：插件根文件 + 至少一种架构的完整运行时；发现多架构则每套都要齐全。
     archived = set(names)
     required: list[str] = [f"{prefixes}{rel}" for rel in ZIP_REQUIRED_FILES]
+    active_templates = tuple(
+        template for template in RUNTIME_REQUIRED
+        if not (allow_no_node and template.startswith("node/"))
+    )
     detected_arches = []
     for arch in ARCHES:
-        if any(f"{prefixes}defaults/runtime/{template.format(arch=arch)}" in archived for template in RUNTIME_REQUIRED):
+        if any(f"{prefixes}defaults/runtime/{template.format(arch=arch)}" in archived for template in active_templates):
             detected_arches.append(arch)
     for arch in detected_arches:
-        for template in RUNTIME_REQUIRED:
+        for template in active_templates:
             required.append(f"{prefixes}defaults/runtime/{template.format(arch=arch)}")
     missing = [rel for rel in required if rel not in archived]
     if not detected_arches:
-        missing.append("defaults/runtime/<arch>/{aria2c,7zz,node}（未找到任何架构的运行时）")
+        missing.append("defaults/runtime/<arch>/{aria2c,7zz}" + ("" if allow_no_node else ",node") + "（未找到任何架构的运行时）")
     if missing:
         results.append(CheckResult("zip/required", STATUS_FAIL, "缺少必需条目: " + "、".join(missing)))
     else:
@@ -267,6 +274,7 @@ def run_checks(
     zip_path: Path | None = None,
     *,
     skip_runtime: bool = False,
+    allow_no_node: bool = False,
 ) -> tuple[list[CheckResult], str | None]:
     """依次执行全部检查，返回 (结果列表, package.json 版本)。"""
     results: list[CheckResult] = []
@@ -279,9 +287,9 @@ def run_checks(
     if skip_runtime:
         results.append(CheckResult("runtime", STATUS_WARN, "已指定 --skip-runtime，跳过运行时检查"))
     else:
-        results.extend(check_runtime(repo))
+        results.extend(check_runtime(repo, allow_no_node=allow_no_node))
     if zip_path is not None:
-        results.extend(check_zip(zip_path))
+        results.extend(check_zip(zip_path, allow_no_node=allow_no_node))
     return results, version
 
 
@@ -305,6 +313,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="跳过 defaults/runtime 检查（CI tag 预检不下载运行时二进制时使用）",
     )
+    parser.add_argument(
+        "--allow-no-node",
+        action="store_true",
+        help="允许无 node 的运行时/发布 zip（v0.48.0+ 默认 Release 形态）",
+    )
     return parser.parse_args(argv)
 
 
@@ -316,7 +329,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[check_release] 仓库: {repo}")
     if zip_path is not None:
         print(f"[check_release] 发布包: {zip_path}")
-    results, version = run_checks(repo, zip_path, skip_runtime=args.skip_runtime)
+    results, version = run_checks(
+        repo, zip_path, skip_runtime=args.skip_runtime, allow_no_node=args.allow_no_node
+    )
     for result in results:
         print(f"{result.status} [{result.check}] {result.detail}")
     passed = sum(1 for result in results if result.status == STATUS_PASS)

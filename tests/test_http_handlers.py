@@ -84,6 +84,14 @@ class _FakeService:
         self._record("apply_cloud_save_restore", **kwargs)
         return {"ok": True, "applied": 0}
 
+    async def import_catalog_csv(self, path, dry_run=False):
+        self._record("import_catalog_csv", path, dry_run=dry_run)
+        return {"ok": True, "rows": 15, "path": path, "dry_run": dry_run}
+
+    async def rollback_catalog(self):
+        self._record("rollback_catalog")
+        return {"ok": True, "rolled_back": True, "rows": 15}
+
 
 class _FakePlugin:
     def __init__(self, service: _FakeService | None = None) -> None:
@@ -261,5 +269,29 @@ def test_setup_routes_exposes_expected_handlers():
             "/api/tianyi/settings",
         ):
             assert path in paths, path
+
+    asyncio.run(_with_client(scenario))
+
+def test_catalog_import_http_is_opt_in(monkeypatch):
+    async def scenario(client, _service):
+        monkeypatch.delenv("FREEDECKCY_ALLOW_CATALOG_HTTP", raising=False)
+        response = await client.post("/api/tianyi/catalog/import", json={"path": "/tmp/catalog.csv"})
+        assert response.status == 403
+        rollback = await client.post("/api/tianyi/catalog/rollback")
+        assert rollback.status == 403
+
+    asyncio.run(_with_client(scenario))
+
+
+def test_catalog_import_http_enabled_forwards(monkeypatch):
+    async def scenario(client, service):
+        monkeypatch.setenv("FREEDECKCY_ALLOW_CATALOG_HTTP", "1")
+        response = await client.post("/api/tianyi/catalog/import", json={"path": "/tmp/catalog.csv"})
+        assert response.status == 200
+        assert (await response.json())["data"]["rows"] == 15
+        assert service.calls[-1][0] == "import_catalog_csv"
+        rollback = await client.post("/api/tianyi/catalog/rollback")
+        assert rollback.status == 200
+        assert service.calls[-1][0] == "rollback_catalog"
 
     asyncio.run(_with_client(scenario))

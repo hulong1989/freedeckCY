@@ -15,6 +15,15 @@
 - 新增 `docs/CLOUD_UPLOAD_PROTOCOL.md`、`tests/test_cloud_crypto.py`、`tests/test_cloud_upload_py.py`、`tests/test_share_resolver_py.py`、`tests/test_cloud_impl_switch.py`、`tests/test_packaging_runtime.py`。
 - 2951 → **3213 tests**（Linux CI）；Node 移除的下一步是把默认 runtime/Release 切到无 node 构建。
 
+## v0.54.0
+
+### 安全加固：目录导入 HTTP 默认关闭 + 无 node 发布检查
+
+- `POST /api/tianyi/catalog/import` 与 `/catalog/rollback` 默认返回 403；必须显式设置 `FREEDECKCY_ALLOW_CATALOG_HTTP=1` 才启用。QAM 原生设置走 RPC，不受影响。
+- `scripts/check_release.py` 新增 `--allow-no-node`：可校验无 node 的 runtime/发布 zip；`--zip` 配合使用时不再要求 node 条目。默认行为保持要求 node。
+- 新增/扩展测试：HTTP 默认 403、显式开启后转发、node-free zip 通过/拒绝两条路径。
+- 3337 → **3341 tests**。
+
 ## v0.53.0
 
 ### i18n 全角标点归一化 + Release 必需纯 Python 云模块
