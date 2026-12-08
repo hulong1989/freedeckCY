@@ -16,7 +16,11 @@
 # 对外集成入口（异步，供 py_modules/tianyi_client.py 切换）：
 #   upload_archive(cookie, access_token, session_key, local_path, remote_folder, remote_name, *, timeout=360.0) -> dict
 #   list_archives(cookie, access_token, remote_folder, session_key="", *, timeout=180.0) -> list
+#   list_cloud_files(cookie, access_token, remote_folder, session_key="", *, timeout=180.0) -> dict（诊断用，全部文件）
 #   download_archive(cookie, access_token, file_id, local_path, session_key="", *, timeout=600.0) -> dict
+# remote_folder(_parts) 始终按「相对 CLOUD_SAVE_ROOT_FOLDER」解释；若调用方传入的路径已含
+# 根目录名（如 CLI 默认 --folder freedeckCYCloudSaves），normalize_remote_folder_parts 会去掉
+# 开头一层，避免 /freedeckCYCloudSaves/freedeckCYCloudSaves 重复层级。
 # 离线可测：底层函数首参为鸭子类型 session（aiohttp.ClientSession 兼容），编排函数支持 session=<预构造会话> 注入，测试无需真实网络。
 
 from __future__ import annotations
@@ -896,6 +900,29 @@ def _normalize_remote_folder(value: object) -> List[str]:
     return [name for name in (normalize_folder_name(item) for item in raw_parts) if name]
 
 
+def normalize_remote_folder_parts(value: object) -> List[str]:
+    """把调用方的 remote_folder(_parts) 规整为「相对 CLOUD_SAVE_ROOT_FOLDER」的目录名列表。
+
+    run_upload / run_list_versions 内部始终会先拼上 CLOUD_SAVE_ROOT_FOLDER；若调用方
+    （例如 scripts/cloud_smoke.py 的 --folder 默认值 / 手写云端完整路径）传入的目录列表
+    已包含根目录名，这里去掉开头的那一层，避免生成
+    /freedeckCYCloudSaves/freedeckCYCloudSaves/... 这类重复层级。插件集成始终只传
+    相对 game_key，行为保持不变。只去掉一层：["freedeckCYCloudSaves", "freedeckCYCloudSaves"]
+    仍可显式定位历史上误建的嵌套同名目录。
+    """
+    parts = _normalize_remote_folder(value)
+    if parts and parts[0].lower() == CLOUD_SAVE_ROOT_FOLDER.lower():
+        parts = parts[1:]
+    return parts
+
+
+def cloud_folder_path(remote_folder: object) -> str:
+    """返回远端目录的完整展示路径 /CLOUD_SAVE_ROOT_FOLDER[/相对目录...]（自动去重根目录）。"""
+    parts = normalize_remote_folder_parts(remote_folder)
+    suffix = "/".join(parts)
+    return f"/{CLOUD_SAVE_ROOT_FOLDER}" + (f"/{suffix}" if suffix else "")
+
+
 def _payload_dict(payload: object) -> Dict[str, object]:
     return dict(payload) if isinstance(payload, Mapping) else {}
 
@@ -924,7 +951,7 @@ async def run_upload(
     remote_name = str(data.get("remote_name") or "").strip()
     if not remote_name and local_file_path:
         remote_name = Path(local_file_path).name
-    remote_folder_parts = _normalize_remote_folder(data.get("remote_folder_parts"))
+    remote_folder_parts = normalize_remote_folder_parts(data.get("remote_folder_parts"))
 
     if not cookie:
         raise CloudUploadError("缺少 cookie")
@@ -973,13 +1000,16 @@ def _read_list_payload(
         raise CloudUploadError("缺少 cookie")
     if require_session_key and not session_key:
         raise CloudUploadError("缺少 session_key")
-    return cookie, session_key, _normalize_remote_folder(data.get("remote_folder_parts"))
+    return cookie, session_key, normalize_remote_folder_parts(data.get("remote_folder_parts"))
 
 
-async def _list_versions_impl(
+async def _list_folder_impl(
     session: Any, *, cookie: str, session_key: str, remote_folder_parts: Sequence[str]
 ) -> Dict[str, object]:
-    """列版本实现（对应 JS runListVersions 主体，不做入参校验）。"""
+    """定位云端目录并返回目录下全部文件（不做 .7z 过滤；list_versions 与诊断共用）。
+
+    返回 {exists, folder_id, files, trace}；目录不存在时另带 reason 且 files=[]。
+    """
     folder_result = await find_folder_path(
         session, cookie=cookie, session_key=session_key,
         parts=[CLOUD_SAVE_ROOT_FOLDER, *remote_folder_parts],
@@ -992,8 +1022,20 @@ async def _list_versions_impl(
         }
     folder_id = str(folder_result.get("folder_id") or "")
     files = await list_files(session, cookie=cookie, session_key=session_key, parent_folder_id=folder_id)
+    return {"exists": True, "folder_id": folder_id, "files": files, "trace": trace}
+
+
+async def _list_versions_impl(
+    session: Any, *, cookie: str, session_key: str, remote_folder_parts: Sequence[str]
+) -> Dict[str, object]:
+    """列版本实现（对应 JS runListVersions 主体，不做入参校验）：只保留 .7z 存档。"""
+    result = await _list_folder_impl(
+        session, cookie=cookie, session_key=session_key, remote_folder_parts=remote_folder_parts
+    )
+    files = result.get("files")
+    files = files if isinstance(files, list) else []
     archives = [item for item in files if str(item.get("name") or "").lower().endswith(".7z")]
-    return {"exists": True, "folder_id": folder_id, "files": archives, "trace": trace}
+    return {**result, "files": archives}
 
 
 async def run_list_versions(
@@ -1121,7 +1163,7 @@ async def upload_archive(
             "access_token": access_token,
             "session_key": session_key,
             "local_file_path": local_path,
-            "remote_folder_parts": _normalize_remote_folder(remote_folder),
+            "remote_folder_parts": normalize_remote_folder_parts(remote_folder),
             "remote_name": remote_name or "",
         },
         session=session,
@@ -1145,7 +1187,7 @@ async def list_archives(
     cookie 会话请求，上层能拿到 session_key 时建议传入。目录不存在返回空列表。
     """
     del access_token  # 列目录不需要 accessToken；保留参数以对齐集成签名。
-    parts = _normalize_remote_folder(remote_folder)
+    parts = normalize_remote_folder_parts(remote_folder)
     normalized_cookie = str(cookie or "").strip()
     if not normalized_cookie:
         raise CloudUploadError("缺少 cookie")
@@ -1156,6 +1198,32 @@ async def list_archives(
         )
     files = result.get("files")
     return list(files) if isinstance(files, list) else []
+
+
+async def list_cloud_files(
+    cookie: str,
+    access_token: str,
+    remote_folder: Union[str, Sequence[object], None],
+    session_key: str = "",
+    *,
+    timeout: float = LIST_TIMEOUT_SECONDS,
+    session: Optional[Any] = None,
+) -> Dict[str, object]:
+    """列出云端目录下的全部文件（不做 .7z 过滤），返回 exists/folder_id/files/trace/reason。
+
+    仅供诊断 / 真机冒烟工具展示服务端真实内容（例如 .bin 冒烟文件）；插件的「云存档版本
+    列表」仍应使用 list_archives（保留 .7z 过滤，与 Node 版 runListVersions 契约一致）。
+    """
+    del access_token  # 列目录不需要 accessToken；保留参数以对齐集成签名。
+    parts = normalize_remote_folder_parts(remote_folder)
+    normalized_cookie = str(cookie or "").strip()
+    if not normalized_cookie:
+        raise CloudUploadError("缺少 cookie")
+    async with _session_scope(session=session, timeout_seconds=timeout) as active_session:
+        return await _list_folder_impl(
+            active_session, cookie=normalized_cookie,
+            session_key=str(session_key or "").strip(), remote_folder_parts=parts,
+        )
 
 
 async def download_archive(
@@ -1189,11 +1257,12 @@ __all__ = [
     "DEFAULT_SLICE_SIZE", "MIN_SLICE_SIZE", "USER_AGENT", "CLOUD_SAVE_ROOT_FOLDER",
     "MAX_FOLDER_PAGES", "MAX_FILE_PAGES", "PAGE_SIZE", "UPLOAD_TIMEOUT_SECONDS",
     "LIST_TIMEOUT_SECONDS", "DOWNLOAD_TIMEOUT_SECONDS", "now_ms", "short_text", "append_query",
-    "parse_json_safe", "first_string", "normalize_folder_name", "base_headers",
+    "parse_json_safe", "first_string", "normalize_folder_name", "normalize_remote_folder_parts",
+    "cloud_folder_path", "base_headers",
     "ensure_success_payload", "request_open_api", "request_api_signed", "request_json_get",
     "list_folders", "list_files", "create_folder_candidates", "ensure_folder_path", "find_folder_path",
     "get_rsa_key", "upload_request", "parse_request_header_pairs", "upload_file_slices",
     "extract_download_url", "get_cloud_file_download_url", "download_url_to_file", "run_upload",
     "run_list_versions", "run_download_file", "run_action", "upload_archive", "list_archives",
-    "download_archive",
+    "list_cloud_files", "download_archive",
 ]
