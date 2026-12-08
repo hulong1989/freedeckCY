@@ -36,7 +36,41 @@ from steam_shortcuts import (
     list_all_shortcuts_sync,
     resolve_tianyi_shortcut_sync,
 )
-from tianyi_store import TianyiInstalledGame
+from tianyi_store import TianyiInstalledGame, catalog_entry_signature
+
+
+def _catalog_entry_for_game_id(catalog: Any, game_id: str) -> Any:
+    """按 game_id 取目录条目；目录未加载/条目不存在时返回 None。"""
+    target = str(game_id or "").strip()
+    if not target or catalog is None:
+        return None
+    lookup = getattr(catalog, "get_by_game_id", None)
+    if callable(lookup):
+        try:
+            entry = lookup(target)
+        except Exception:
+            entry = None
+        if entry is not None:
+            return entry
+    # 兼容只带 entries 列表的测试桩 / 简化目录对象。
+    try:
+        for item in list(getattr(catalog, "entries", []) or []):
+            if str(getattr(item, "game_id", "") or "").strip() == target:
+                return item
+    except Exception:
+        pass
+    return None
+
+
+def _invalidate_installed_cache(service: Any) -> None:
+    """尽力失效面板缓存；测试桩没有实现时静默跳过。"""
+    invalidate = getattr(service, "_invalidate_panel_cache", None)
+    if not callable(invalidate):
+        return
+    try:
+        invalidate(installed=True)
+    except Exception:
+        pass
 
 
 class InstalledFlowMixin:
@@ -88,6 +122,13 @@ class InstalledFlowMixin:
         size_bytes = max(0, int(record.size_bytes or 0))
         playtime = self._snapshot_record_playtime(record)
         playtime_seconds = max(0, _safe_int(playtime.get("seconds"), 0))
+        # 更新标记只做只读计算：不写 state.json，由 check_installed_updates 负责基线落盘。
+        catalog_entry = _catalog_entry_for_game_id(getattr(self, "catalog", None), record.game_id)
+        catalog_signature = catalog_entry_signature(catalog_entry)
+        record_signature = str(getattr(record, "catalog_signature", "") or "")
+        update_available = bool(
+            record_signature and catalog_signature and record_signature != catalog_signature
+        )
         return {
             "game_id": record.game_id,
             "title": record.game_title,
@@ -106,6 +147,9 @@ class InstalledFlowMixin:
             "emulator": str(record.emulator or ""),
             "rom_path": str(record.rom_path or ""),
             "launcher_path": str(record.launcher_path or ""),
+            "catalog_title": str(getattr(catalog_entry, "title", "") or "") if catalog_entry is not None else "",
+            "latest_size_bytes": max(0, _safe_int(getattr(catalog_entry, "size_bytes", 0), 0)),
+            "update_available": update_available,
             "updated_at": int(record.updated_at or 0),
         }
 
@@ -133,6 +177,63 @@ class InstalledFlowMixin:
                     view["steam_appid"] = max(0, _safe_int(entry.steam_appid, 0))
             items.append(view)
         return {"total": len(items), "items": items}
+
+    async def check_installed_updates(self) -> Dict[str, Any]:
+        """检查已安装游戏在目录中是否有更新（只比对本地目录指纹，不联网）。
+
+        - 旧记录（catalog_signature 为空）首次检查只建立基线，不报更新；
+        - 目录指纹与记录不一致时返回可更新项（has_update=True）；
+        - 基线写入 state.json；更新项本身不改写，直到重新安装/更新成功后再刷新。
+        """
+        records = list(self.store.installed_games or [])
+        catalog = getattr(self, "catalog", None)
+        updates: List[Dict[str, Any]] = []
+        baselined = 0
+        for record in records:
+            catalog_entry = _catalog_entry_for_game_id(catalog, record.game_id)
+            current_signature = catalog_entry_signature(catalog_entry)
+            if not current_signature:
+                # 目录里没有该条目：无法判断更新，保持原样（目录恢复后再基线）。
+                continue
+            stored_signature = str(getattr(record, "catalog_signature", "") or "")
+            if not stored_signature:
+                record.catalog_signature = current_signature
+                baselined += 1
+                continue
+            if stored_signature == current_signature:
+                continue
+            updates.append(
+                {
+                    "game_id": str(record.game_id or ""),
+                    "title": str(record.game_title or ""),
+                    "catalog_title": str(getattr(catalog_entry, "title", "") or ""),
+                    "platform": str(
+                        getattr(catalog_entry, "platform", "") or getattr(record, "platform", "") or "pc"
+                    ),
+                    "size_bytes": max(0, _safe_int(getattr(record, "size_bytes", 0), 0)),
+                    "latest_size_bytes": max(0, _safe_int(getattr(catalog_entry, "size_bytes", 0), 0)),
+                    "has_update": True,
+                }
+            )
+        if baselined:
+            await asyncio.to_thread(self.store.save)
+            _invalidate_installed_cache(self)
+        if updates and baselined:
+            message = f"发现 {len(updates)} 个已安装游戏可更新（{baselined} 个已建立更新基线）"
+        elif updates:
+            message = f"发现 {len(updates)} 个已安装游戏可更新"
+        elif baselined:
+            message = f"已为 {baselined} 个已安装游戏建立更新基线"
+        elif records:
+            message = "已安装游戏均为最新版本"
+        else:
+            message = "还没有已安装游戏，无法检查更新"
+        return {
+            "checked": len(records),
+            "updates": updates,
+            "baselined": baselined,
+            "message": message,
+        }
 
     async def launch_installed_game(self, game_id: str) -> Dict[str, Any]:
         """通过 Steam 拉起已安装游戏。"""
@@ -358,6 +459,62 @@ class InstalledFlowMixin:
             "results": results,
             "errors": errors,
         }
+
+    async def update_installed_game(self, game_id: str) -> Dict[str, Any]:
+        """更新已安装游戏：重新走下载/安装链路，成功后刷新目录指纹。
+
+        只有 ``reinstall_installed_game`` 成功创建（或复用）了安装任务后，才把
+        记录的 catalog_signature 更新为当前目录指纹；任务创建失败/抛错时记录不变，
+        ``has_update`` 仍为 True，方便前端继续提示更新。
+        """
+        target_game_id = str(game_id or "").strip()
+        record = self._find_installed_record(game_id=target_game_id)
+        if record is None:
+            raise ValueError("未找到已安装游戏记录")
+        record_game_id = str(getattr(record, "game_id", "") or target_game_id)
+        catalog_entry = _catalog_entry_for_game_id(getattr(self, "catalog", None), record_game_id)
+        current_signature = catalog_entry_signature(catalog_entry)
+        previous_signature = str(getattr(record, "catalog_signature", "") or "")
+        had_update = bool(
+            previous_signature and current_signature and previous_signature != current_signature
+        )
+
+        result = await self.reinstall_installed_game(target_game_id)
+        tasks = result.get("tasks") if isinstance(result, dict) else []
+        task_list = list(tasks) if isinstance(tasks, list) else []
+        reused = bool(result.get("reused")) if isinstance(result, dict) else False
+        started = bool(task_list) or reused
+
+        if started and current_signature:
+            record.catalog_signature = current_signature
+            await asyncio.to_thread(self.store.save)
+            _invalidate_installed_cache(self)
+
+        title = str(getattr(record, "game_title", "") or getattr(catalog_entry, "title", "") or "")
+        display_title = title or record_game_id
+        if started:
+            message = f"已开始更新「{display_title}」" if had_update else f"已开始重新安装「{display_title}」"
+        else:
+            message = f"「{display_title}」没有创建更新任务，请稍后重试"
+        payload: Dict[str, Any] = dict(result) if isinstance(result, dict) else {}
+        payload.update(
+            {
+                "game_id": record_game_id,
+                "title": title,
+                "catalog_title": str(getattr(catalog_entry, "title", "") or ""),
+                "platform": str(
+                    getattr(catalog_entry, "platform", "") or getattr(record, "platform", "") or "pc"
+                ),
+                "size_bytes": max(0, _safe_int(getattr(record, "size_bytes", 0), 0)),
+                "latest_size_bytes": max(0, _safe_int(getattr(catalog_entry, "size_bytes", 0), 0)),
+                "has_update": not started,
+                "update_available": not started,
+                "had_update": had_update,
+                "catalog_signature": current_signature or previous_signature,
+                "message": message,
+            }
+        )
+        return payload
 
     @staticmethod
     def _normalize_scan_title(value: str) -> str:
@@ -604,6 +761,7 @@ class InstalledFlowMixin:
                 emulator=emulator_name_for_platform(platform) if platform != "pc" else "",
                 rom_path=rom_path,
                 launcher_path=launcher_path,
+                catalog_signature=catalog_entry_signature(match),
             )
             self.store.upsert_installed_game(record)
             existing_paths.add(install_path)

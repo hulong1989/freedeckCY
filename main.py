@@ -1003,6 +1003,27 @@ class Plugin:
         except Exception as exc:
             return {"status": "error", "message": str(exc), "data": {}}
 
+    async def check_tianyi_installed_updates(self) -> dict:
+        """检查已安装游戏是否有可用更新。"""
+        try:
+            data = await self._get_tianyi_service().check_installed_updates()
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def update_tianyi_installed_game(self, payload=None, game_id: str = "") -> dict:
+        """下载并安装指定已安装游戏的更新。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+            game_id = str(game_id or "").strip()
+            if not game_id:
+                return {"status": "error", "message": "缺少 game_id", "data": {}}
+            data = await self._get_tianyi_service().update_installed_game(game_id)
+            return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
     async def uninstall_tianyi_installed_game(
         self,
         payload=None,

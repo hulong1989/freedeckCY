@@ -16,6 +16,18 @@
 - New `docs/CLOUD_UPLOAD_PROTOCOL.md`, `tests/test_cloud_crypto.py`, `tests/test_cloud_upload_py.py`, `tests/test_share_resolver_py.py`, `tests/test_cloud_impl_switch.py`, `tests/test_packaging_runtime.py`.
 - 2951 → **3213 tests**; the next step is switching the default runtime/Release build to node-free.
 
+## v0.55.0
+
+### Installed-game update detection + one-click update
+
+- New `TianyiInstalledGame.catalog_signature`: deterministic sha256 over catalog game_id/title/down_url/pwd/platform/size_bytes/openpath/server/steam_appid; written at install finalize and scan backfill.
+- New `check_installed_updates()`: signature change reports an update; legacy records are baselined on first check without false positives; missing catalog rows are skipped.
+- New `update_installed_game(game_id)`: reuses the reinstall pipeline, overwrites the install and refreshes the baseline; tasks go to the native task center.
+- New RPC `check_tianyi_installed_updates` / `update_tianyi_installed_game`, HTTP `GET /api/tianyi/installed/updates` / `POST /api/tianyi/installed/update`.
+- Native library Installed tab gains an update badge, per-game Update, Update All and a confirmation dialog (overwrite/save-preservation notes).
+- +26 +22 +15 offline tests covering signatures, baselines, view fields, RPC/HTTP and UI contracts.
+- 3337 → **3404 tests**.
+
 ## v0.54.0
 
 ### Security hardening: opt-in catalog HTTP + node-free release checks

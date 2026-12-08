@@ -47,7 +47,7 @@ from service_common import (
 )
 from seven_zip_manager import SevenZipError
 from steam_shortcuts import add_or_update_tianyi_shortcut
-from tianyi_store import TianyiInstalledGame, TianyiTaskRecord
+from tianyi_store import TianyiInstalledGame, TianyiTaskRecord, catalog_entry_signature
 
 # 解压前的最低剩余空间系数：压缩包之外还要留一点余量。
 EXTRACT_FREE_SPACE_MARGIN = 1.05
@@ -496,6 +496,15 @@ class InstallPostFlowMixin:
         if installed_size_bytes <= 0 and existing_record is not None:
             installed_size_bytes = max(0, _safe_int(existing_record.size_bytes, 0))
 
+        # 写入安装时的目录指纹，作为后续「已安装游戏更新检测」的基线。
+        catalog_signature = ""
+        try:
+            catalog_entry = self.catalog.get_by_game_id(game_id)
+        except Exception:
+            catalog_entry = None
+        if catalog_entry is not None:
+            catalog_signature = catalog_entry_signature(catalog_entry)
+
         existing_playtime_seconds = 0
         existing_playtime_sessions = 0
         existing_playtime_last_played_at = 0
@@ -526,6 +535,7 @@ class InstallPostFlowMixin:
                 playtime_active_app_id=existing_playtime_active_app_id,
                 platform=str(lead.platform or "pc"),
                 emulator=emulator_name_for_platform(str(lead.platform or "")),
+                catalog_signature=catalog_signature,
             )
         )
         self._invalidate_panel_cache(tasks=True, installed=True)

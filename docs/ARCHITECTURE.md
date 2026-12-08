@@ -2,7 +2,7 @@
 
 > [English](ARCHITECTURE.en.md) | 中文
 
-本文面向二次开发者与维护者，说明 freedeckCY **本仓库（`main` 分支）**的实现结构，内容已同步到 freedeckCY **v0.54.0**（2026-12）的代码。文中代码引用均使用仓库内相对路径；`文件:行号` 指向当前工作区，重构后可能偏移，函数名可作稳定锚点。
+本文面向二次开发者与维护者，说明 freedeckCY **本仓库（`main` 分支）**的实现结构，内容已同步到 freedeckCY **v0.55.0**（2026-12）的代码。文中代码引用均使用仓库内相对路径；`文件:行号` 指向当前工作区，重构后可能偏移，函数名可作稳定锚点。
 
 ---
 
@@ -70,7 +70,7 @@ freedeckCY 是一个运行在 **Steam Deck / SteamOS** 上的 **Decky Loader 插
 |---|---|---|
 | 插件运行时 | Decky Loader（Python 3 + asyncio） | `main.py`、`decky.pyi` |
 | 本地 Web 服务 | **aiohttp**，仅监听 `127.0.0.1:59271` | `py_modules/server_manager.py` |
-| 业务内核 | `TianyiService` + 23 个 mixin（Update + 全部业务域；主文件 **1,004 行**，v0.54.0） | `py_modules/tianyi_service.py` + 22 个 flow 模块 |
+| 业务内核 | `TianyiService` + 23 个 mixin（Update + 全部业务域；主文件 **1,004 行**，v0.55.0） | `py_modules/tianyi_service.py` + 22 个 flow 模块 |
 | 天翼 API 客户端 | aiohttp + 自写 MD5 签名 / XML/JSONP 兼容解析 | `py_modules/tianyi_client.py` |
 | 状态持久化 | 单个 JSON 全量重写；状态目录 0700 / 文件 0600 | `py_modules/tianyi_store.py` → `~/.local/share/freedeckCY/tianyi/state.json` |
 | 日志 | `RotatingFileHandler`（5 MB × 3，`propagate=False`）；路径可配 `FREEDECKCY_LOG_FILE`，`O_NOFOLLOW` + 0600 打开 | `py_modules/config.py` → `config.LOG_FILE`（默认 `/tmp/freedeckcy.log`） |
@@ -134,7 +134,7 @@ repo/
 │   ├── runtime/                # 运行期二进制（不提交，由 make runtime 下载到 .gitignore 的目录）
 │   └── defaults.txt            # Decky 模板说明文件（原样保留）
 ├── py_modules/
-│   ├── tianyi_service.py       # ★ 业务内核编排（v0.54.0 **1,004 行**；阶段 1~4F 全部拆出）
+│   ├── tianyi_service.py       # ★ 业务内核编排（v0.55.0 **1,004 行**；阶段 1~4F 全部拆出）
 │   ├── service_common.py       # 跨域纯函数底座：_safe_int / _is_within_dir / _launch_external（不依赖业务状态）
 │   ├── mods_flow.py            # ★ Mods 域 mixin（v0.38.0）：路径/元数据/压缩包/URL 下载安全/依赖分析/列表（57 方法）
 │   ├── mod_install_flow.py     # ★ Mods 安装/加载器生命周期/启停/卸载/Profile 编排 mixin（24 方法）
@@ -195,7 +195,7 @@ repo/
 │   ├── merge_v06_catalog.py    # 从上游 v0.6 目录合并生成 freedeckcy_catalog.csv + cover_index.csv（可复现）
 │   ├── normalize_catalog_categories.py  # 原地清洗分类（去平台名/去重/模拟器兜底，--check 只检查）
 │   └── validate_catalog.py     # 目录数据体检（--strict 用于 CI：重复/非法链接/分类混平台名/封面覆盖率…）
-├── tests/                      # pytest 单测（3341 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
+├── tests/                      # pytest 单测（3404 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
 ├── docs/                       # 项目文档（ARCHITECTURE / DEVELOPMENT / ROADMAP / DROIDDECK / UPSTREAM_SERVER）
 ├── .github/workflows/ci.yml    # CI：pytest + 目录数据体检（validate_catalog --strict）+ pnpm build
 ├── gl/                         # 作者手工囤的数据：按日期 dump 的 CSV、模拟器分享链接 emu.csv
@@ -998,7 +998,7 @@ UI 有两处入口：设置页新增「环境」Tab（`InstallPreflightSection`�
 
 ### 5.43 Service 拆分：Local Import / Profiles / Save Vault（v0.47.0）
 
-- **P1.4（v0.54.0）**：默认 Release 不含 Node，纯 Python 云实现为默认路径；本地 `make runtime` 仍可带 Node 回退。
+- **P1.4（v0.55.0）**：默认 Release 不含 Node，纯 Python 云实现为默认路径；本地 `make runtime` 仍可带 Node 回退。
 - **P1.4（v0.47.0）**：新增 `cloud_crypto.py` / `tianyi_cloud_upload.py` / `tianyi_share_resolver.py`，云上传/分享默认纯 Python，Node 仅回退；详见 [CLOUD_UPLOAD_PROTOCOL.md](CLOUD_UPLOAD_PROTOCOL.md)。
 - **新模块**：[local_import_flow.py](../py_modules/local_import_flow.py) `LocalImportFlowMixin`（14 方法 / 571 行）：本地扫描/导入/快捷方式、feature 状态与备份路径 helper。
 - **新模块**：[profiles_flow.py](../py_modules/profiles_flow.py) `ProfilesFlowMixin`（31 方法 / 971 行）：游戏 Profile CRUD/应用/安装期 override/共享配置/评分。

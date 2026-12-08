@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -14,6 +15,47 @@ from typing import Any, Dict, List, Optional
 
 COMMUNITY_NICKNAME_MAX = 40
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+# 目录条目指纹字段：只包含影响“可下载内容是否变化”的字段，避免封面等展示字段
+# 变动导致误报更新。
+CATALOG_SIGNATURE_FIELDS: tuple[str, ...] = (
+    "game_id",
+    "title",
+    "down_url",
+    "pwd",
+    "platform",
+    "size_bytes",
+    "openpath",
+    "server",
+    "steam_appid",
+)
+_CATALOG_SIGNATURE_INT_FIELDS = frozenset({"size_bytes", "steam_appid"})
+
+
+def catalog_entry_signature(entry: Any) -> str:
+    """计算目录条目的确定性指纹（已安装游戏更新检测用）。
+
+    - 只取 :data:`CATALOG_SIGNATURE_FIELDS`，按排序后的 JSON 做 sha256；
+    - 支持 ``GameCatalogEntry`` 对象与 dict，缺字段/脏值按空串/0 容错；
+    - 条目不存在（None）返回空串，表示“无法判断是否有更新”。
+    """
+    if entry is None:
+        return ""
+    payload: Dict[str, Any] = {}
+    for name in CATALOG_SIGNATURE_FIELDS:
+        if isinstance(entry, dict):
+            value = entry.get(name)
+        else:
+            value = getattr(entry, name, None)
+        if name in _CATALOG_SIGNATURE_INT_FIELDS:
+            payload[name] = max(0, _to_int(value, 0))
+        else:
+            payload[name] = str(value or "").strip()
+    try:
+        encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    except Exception:
+        return ""
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def normalize_community_nickname(value: Any) -> str:
@@ -246,6 +288,8 @@ class TianyiInstalledGame:
     emulator: str = ""
     rom_path: str = ""
     launcher_path: str = ""
+    # 安装时对应目录条目的指纹（更新检测基线）；旧版 state.json 缺省为空串
+    catalog_signature: str = ""
     created_at: int = field(default_factory=_now_ts)
     updated_at: int = field(default_factory=_now_ts)
 
@@ -269,6 +313,7 @@ class TianyiInstalledGame:
             emulator=str(data.get("emulator", "") or "").strip(),
             rom_path=str(data.get("rom_path", "") or "").strip(),
             launcher_path=str(data.get("launcher_path", "") or "").strip(),
+            catalog_signature=str(data.get("catalog_signature", "") or "").strip(),
             created_at=_to_int(data.get("created_at", _now_ts()), _now_ts()),
             updated_at=_to_int(data.get("updated_at", _now_ts()), _now_ts()),
         )
@@ -573,6 +618,7 @@ class TianyiStateStore:
                     emulator=str(record.emulator or current.emulator or ""),
                     rom_path=str(record.rom_path or current.rom_path or ""),
                     launcher_path=str(record.launcher_path or current.launcher_path or ""),
+                    catalog_signature=str(record.catalog_signature or current.catalog_signature or ""),
                     created_at=current.created_at or now,
                     updated_at=now,
                 )
@@ -597,6 +643,7 @@ class TianyiStateStore:
                 emulator=str(record.emulator or ""),
                 rom_path=str(record.rom_path or ""),
                 launcher_path=str(record.launcher_path or ""),
+                catalog_signature=str(record.catalog_signature or ""),
                 created_at=now,
                 updated_at=now,
             )

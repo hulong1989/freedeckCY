@@ -12,7 +12,7 @@
 
 | 路径 | 职责（一句话） |
 |---|---|
-| `main.py` | Decky 插件入口：`Plugin` 类持有 Python 侧状态，把 130 个公开 async 方法（Decky callable）薄转发给 `TianyiService` / `server_manager`；主循环周期调用后台维护 |
+| `main.py` | Decky 插件入口：`Plugin` 类持有 Python 侧状态，把 132 个公开 async 方法（Decky callable）薄转发给 `TianyiService` / `server_manager`；主循环周期调用后台维护 |
 | `py_modules/config.py` | 路径常量（下载目录、`~/.local/share/freedeckCY`）、后台维护间隔与日志器（`config.LOG_FILE`，默认 `/tmp/freedeckcy.log`、可用 `FREEDECKCY_LOG_FILE` 覆盖；`RotatingFileHandler` 5 MB × 3） |
 | `py_modules/tianyi_service.py` | **业务内核编排（v0.47.0 **1,004 行**）**：安装计划、下载任务、后台安装、云存档、登录、游玩时长、面板状态缓存、封面解析与缓存、GBA/mGBA 注册；Mods 域已拆到 `mods_flow.py` / `mod_install_flow.py` / `mod_profile_flow.py`，Community 域已拆到 `community_flow.py`，Diagnostics/Storage 域已拆到 `diagnostics_flow.py`，安装/卸载域已拆到 `install_flow.py` / `install_post_flow.py`，云存档域已拆到 `cloud_save_flow.py` / `cloud_save_restore_flow.py` / `cloud_path_flow.py`，登录采集域已拆到 `login_capture_flow.py`，登录/目录/封面/面板已拆到 `login_flow.py` / `catalog_flow.py` / `cover_flow.py` / `panel_flow.py`，任务/已安装/时长/库偏好已拆到 `tasks_flow.py` / `installed_flow.py` / `playtime_flow.py` / `library_flow.py`，本地导入/共享配置/Save Vault 已拆到 `local_import_flow.py` / `profiles_flow.py` / `save_vault_flow.py`；关键函数 `maintenance_tick`（后台维护）、`refresh_tasks`（状态同步）、`_try_recover_task` / `_readd_task_download`（重启恢复 + `changeUri` 原地换链）、`_maybe_schedule_group_post_process` / `_finalize_group_install`（分卷分组）、`_verify_downloaded_file` / `_quarantine_download_file`（完整性校验与自愈）、`_wait_payload_settled` / `_precheck_archive_payload` / `_schedule_archive_repair`（解压前收紧与 `7z t` 失败自动重下）、`retry_task`（失败任务重试）、`preview_uninstall` / `uninstall_installed_game`（卸载预览与 Proton 前缀回收）、`resolve_catalog_cover`（封面优先级链）、`_load_cover_cache` / `_save_cover_cache`（磁盘缓存）、`_auto_register_task_to_steam` / `_auto_register_emulator_to_steam`（GBA 启动脚本与原生快捷方式） |
 | `py_modules/mods_flow.py` | **Mods 域 mixin（v0.38.0）**：`ModsFlowMixin`，懒加载模块桥、路径/AppID、元数据、压缩包/URL 下载安全、依赖分析、`list_game_mods`（57 方法） |
@@ -27,11 +27,11 @@
 | `py_modules/cloud_path_flow.py` | **云存档路径/候选 mixin（v0.42.0）**：`CloudPathFlowMixin`，路径/Proton/时间、备份迁移、manifest、候选发现、下载解压、恢复目标与 copy plan（26 方法） |
 | `py_modules/login_capture_flow.py` | **登录采集叶子域 mixin（v0.43.0）**：`LoginCaptureFlowMixin`，扫码上下文/Cookie 采集/本地 Web 探活（29 方法） |
 | `py_modules/login_flow.py` | **登录域 mixin（v0.44.0）**：`LoginFlowMixin`，登录 URL/态、百度扫码/OpenAPI、天翼扫码、采集启停（33 方法） |
-| `py_modules/catalog_flow.py` | **目录域 mixin（v0.44.0；v0.50.0/v0.54.0 加手动导入/回滚）**：`CatalogFlowMixin`，目录加载、更新签名/RPC、手动导入本地 CSV 与回滚、目录列表（15 方法） |
+| `py_modules/catalog_flow.py` | **目录域 mixin（v0.44.0；v0.50.0/v0.55.0 加手动导入/回滚）**：`CatalogFlowMixin`，目录加载、更新签名/RPC、手动导入本地 CSV 与回滚、目录列表（15 方法） |
 | `py_modules/cover_flow.py` | **封面/HLTB 域 mixin（v0.44.0）**：`CoverFlowMixin`，封面缓存、Steam 封面解析、ProtonDB/HLTB（19 方法） |
 | `py_modules/panel_flow.py` | **面板域 mixin（v0.44.0）**：`PanelFlowMixin`，刷新窗口、缓存失效、任务中心聚合（7 方法） |
 | `py_modules/tasks_flow.py` | **任务域 mixin（v0.45.0）**：`TasksFlowMixin`，任务持久化/恢复/隔离/刷新与暂停/重试/诊断/清理（24 方法） |
-| `py_modules/installed_flow.py` | **已安装域 mixin（v0.45.0）**：`InstalledFlowMixin`，已安装列表/启动/校验/体检/修复/重装/扫描（14 方法） |
+| `py_modules/installed_flow.py` | **已安装域 mixin（v0.45.0；本版加更新检测/一键更新）**：`InstalledFlowMixin`，已安装列表/启动/校验/体检/修复/重装/**更新检测与一键更新**/扫描（16 方法） |
 | `py_modules/playtime_flow.py` | **游玩时长域 mixin（v0.45.0）**：`PlaytimeFlowMixin`，会话/动作回调/库页时长/统计聚合（10 方法） |
 | `py_modules/library_flow.py` | **库偏好域 mixin（v0.45.0）**：`LibraryFlowMixin`，收藏/隐藏/最近游玩/我的游戏（7 方法） |
 | `py_modules/local_import_flow.py` | **本地导入域 mixin（v0.46.0）**：`LocalImportFlowMixin`，本地扫描/导入/快捷方式 + feature 状态 helper（14 方法） |
@@ -40,9 +40,9 @@
 | `py_modules/service_common.py` | **跨域纯函数底座（v0.38.0；v0.39.0 补 `_is_within_dir`，v0.40.0 补 5 个诊断 helper，v0.41.0 补安装域 helper/异常，v0.44.0 补 `_format_hours_value`）**：`_safe_int`、`_is_within_dir`、`_launch_external`、`_redact_text`、`_runtime_arch_name`、`_tail_text`、`_task_to_view`、`_write_private_file`、`_describe_exception`、`_now_wall_ts`、`_dir_size_bytes`、`_format_size_bytes`、`_disk_free_bytes`、`_is_terminal`、`_share_provider`、`ArchiveRepairScheduled`、`InstallRetryable`；不依赖业务状态，供主文件与 Mixin 显式 import |
 | `py_modules/task_center.py` | **原生任务中心纯函数（v0.37.0）**：`normalize_phase()` 把 `status`+`install_status` 归一成 9 个 phase 常量、`build_task_view()` 补 `phase/title/percent/actions` 等展示字段、`build_task_center()` 分 active/failed/recent 三组并统计；仅标准库、无副作用、JSON-safe |
 | `py_modules/tianyi_client.py` | **天翼云盘协议客户端**：分享解析（`resolve_share(target_name, max_pages)` 支持分页找目标 ROM）、accessToken、下载直链、上传、sessionKey；`FREEDECKCY_CLOUD_IMPL` 决定纯 Python / Node 实现与回退（`resolve_cloud_impl()`） |
-| `py_modules/tianyi_http.py` | 本地 HTTP 路由与 handler（**55 条路由 / 52 条 API**）：Vue 页面、REST API、诊断 zip、更新检查、目录导入/回滚、统一 JSON 响应 |
+| `py_modules/tianyi_http.py` | 本地 HTTP 路由与 handler（**57 条路由 / 54 条 API**）：Vue 页面、REST API、诊断 zip、更新检查、目录导入/回滚、已安装游戏更新检查/一键更新、统一 JSON 响应 |
 | `py_modules/server_manager.py` | aiohttp 生命周期、本地 API 安全边界（Host/Origin 校验）、设置备份、`/_healthz` |
-| `py_modules/tianyi_store.py` | 数据类（登录/设置/任务/已装游戏，含 `file_size` / `group_id` / `group_total`）+ `state.json` 原子读写；写入时目录 0700 / 文件 0600 |
+| `py_modules/tianyi_store.py` | 数据类（登录/设置/任务/已装游戏，含 `file_size` / `group_id` / `group_total` / `catalog_signature` 更新基线指纹）+ `state.json` 原子读写；写入时目录 0700 / 文件 0600 |
 | `py_modules/aria2_manager.py` | aria2 子进程管理（运行时元数据 `aria2-runtime.json` + `flock` 让插件重载可附着存活实例）+ JSON-RPC（`addUri` / `changeUri` / `tellStatus` / `listDownloads` …） |
 | `py_modules/seven_zip_manager.py` | 7z 解压 / 压缩（带进度回调）；`test_archive()` 跑 `7z t` 做解压前校验（7z 不可用时 best-effort 跳过） |
 | `py_modules/save_manifest.py` | **Ludusavi 存档清单（v0.8.0）**：加载本地 JSON、标题/SteamID 匹配、`<base>/<winAppData>/...` 占位符解析到 Proton 前缀、glob 展开（最多 200 路径）；运行时不联网 |
@@ -68,7 +68,7 @@
 | `backend/tianyi_share_resolver.js` | 分享链接解析的 Node 兜底实现（stdin 一行 JSON → stdout 一行 JSON） |
 | `backend/tianyi_cloud_upload.js` | 云盘上传（`upload`）、列版本（`list_versions`）、下载（`download_file`）的 ESM 实现 |
 | `backend/tianyi_cloud_upload.cjs` | 同一逻辑的 CommonJS 版，**只实现 `upload`**；仅在 `.js` 不存在时启用 |
-| `src/index.tsx` | 全部 React 代码：QAM 主面板、设置页、Steam 库页时长注入、全局游戏事件监听 |
+| `src/index.tsx` | 全部 React 代码：QAM 主面板、设置页、Steam 库页时长注入、全局游戏事件监听；原生库「已安装」页签的更新徽章与单个/全部更新入口（见 §6.22） |
 | `src/i18n.ts` | **双语翻译运行时（v0.28.14）**：`localStorage["freedeckcy.language"]`、首次语言选择、`translateString`（精确 → 动态正则 → 短语兜底）、`data-fdc-i18n` / `data-fdc-i18n-skip` 作用域、MutationObserver 动态翻译；词表在 `src/i18n.en.ts` + `src/i18n.missing.ts` |
 | `defaults/tianyi_library_ui/` | 本地 Vue 游戏库（打开即浏览、平台/分类筛选、**分页/排序**、**已安装页签**、诊断导出/更新检查工具条、手柄焦点序列、非 PC 只提示不安装）与二维码登录桥（免构建，直接改） |
 | `defaults/tianyi_catalog/gamebox_all_links_*.csv` | 随插件分发的资源清单（`game_id,title,categories,down_url,pwd,openpath,filesize_z` 等） |
@@ -80,7 +80,7 @@
 | `scripts/doctor.sh` | 环境诊断（只读，`make doctor` 调用）：系统/Python/运行时/Steam/state/日志/端口/网络 |
 | `scripts/normalize_catalog_categories.py` | 原地清洗目录 `categories`（去平台名/去重/模拟器兜底；`--check` 只报告差异） |
 | `scripts/validate_catalog.py` | 目录数据体检（重复/非法链接/空标题/分类混平台名/封面覆盖率/平台分布/总大小；`--strict` 用于 CI） |
-| `tests/` | pytest 单测（3341 个用例；原生库为前端构建验证）：**gamewatch 状态机 / Ludusavi 匹配解析 / 自动上传触发与指纹 / 模拟器存档发现（单游戏 vs 共享、开关）/ 恢复计划 / PSP-PS3-3DS 拆分 / PS1 多碟 m3u**、目录解析/平台筛选/排序、已安装列表/诊断导出/更新检查、**10 平台计划/ROM 查找/wrapper/注册表/BIOS/架构白名单/BIOS 部署与 portable 配置、提交校验/合并、百度扫码/Cookie + OpenAPI 回退（来源识别/二维码/计划/header/授权码交换）**、分类清洗、DroidDeck 检测/Proton 解析/双 Steam 根、VDF、状态存储、云存档版本、安装链路、分组语义、重启恢复、多分卷识别、aria2 运行时、多库识别、卸载/compatdata、**安装可靠性（环境自检/校验/修复/体检/诊断/换源）**、安全边界等离线逻辑 |
+| `tests/` | pytest 单测（3404 个用例；原生库为前端构建验证）：**gamewatch 状态机 / Ludusavi 匹配解析 / 自动上传触发与指纹 / 模拟器存档发现（单游戏 vs 共享、开关）/ 恢复计划 / PSP-PS3-3DS 拆分 / PS1 多碟 m3u**、目录解析/平台筛选/排序、已安装列表/诊断导出/更新检查、**10 平台计划/ROM 查找/wrapper/注册表/BIOS/架构白名单/BIOS 部署与 portable 配置、提交校验/合并、百度扫码/Cookie + OpenAPI 回退（来源识别/二维码/计划/header/授权码交换）**、分类清洗、DroidDeck 检测/Proton 解析/双 Steam 根、VDF、状态存储、云存档版本、安装链路、分组语义、重启恢复、多分卷识别、aria2 运行时、多库识别、卸载/compatdata、**安装可靠性（环境自检/校验/修复/体检/诊断/换源）**、**已安装游戏更新检测/一键更新（目录指纹、旧记录基线、RPC/HTTP 契约、UI 接线）**、安全边界等离线逻辑 |
 | `clear_freedeckcy_tasks.sh` | 运维脚本：清空 `state.json` 的 `tasks`（用 `$HOME`，可用 `FREEDECKCY_STATE_FILE` 覆盖路径） |
 | `docs/DROIDDECK.md` | DroidDeck（Android/ARM64）安装、构建、功能支持与排障指南（v0.4.0） |
 | `gl/` | 作者手工囤的数据（历史 CSV、模拟器分享链接），**代码不读**，可忽略 |
@@ -183,7 +183,7 @@ python3 scripts/validate_catalog.py defaults/tianyi_catalog/freedeckcy_catalog.c
 
 也可以用 Makefile 快捷方式：`make normalize-catalog`、`make validate-catalog`。**修改/新增目录数据后必须跑第 2、3 步**：CI 的 python job 会在 pytest 后执行 `validate_catalog.py ... --strict`，数据脏（重复 game_id/非法链接/空标题/分类混平台名）会直接红。
 
-**手动导入 / 回滚目录 CSV（v0.50.0 / v0.54.0）**：服务器目录不可用或需要本地热修链接时，可在 QAM 设置 → 路径 → 游戏目录直接导入本地 CSV，并随时回滚到上一份：
+**手动导入 / 回滚目录 CSV（v0.50.0 / v0.55.0）**：服务器目录不可用或需要本地热修链接时，可在 QAM 设置 → 路径 → 游戏目录直接导入本地 CSV，并随时回滚到上一份：
 
 ```bash
 # QAM 设置 → 路径 → 游戏目录：
@@ -976,7 +976,7 @@ QAM「设置 → 路径」：下载目录/安装目录下会按外置挂载渲�
 - 搜索：placeholder「搜索游戏」+ 搜索 / 筛选按钮；筛选面板含平台/分类/排序 chip。
 - 默认 Hero + 最近更新 + 分类横向货架；搜索/筛选后显示封面网格；卡片含来源/已安装角标。
 - 详情：`GameDetailModal` + `showModal`；下载源选择、固定「安装/退出」操作栏。
-- 每页 30 条 + 「加载更多」；已安装页签卡片支持启动/目录/卸载。
+- 每页 30 条 + 「加载更多」；已安装页签卡片支持启动/目录/卸载，有更新时额外显示「可更新」徽章与「更新」按钮（见 §6.22）。
 - QAM 不再显示 `QAM 原生 UI v...` 标识；版本以 Decky 插件列表和 `package.json` 为准。
 
 **手柄/触控板（v0.27）**：
@@ -1143,7 +1143,7 @@ cd .. && bash scripts/doctor.sh | grep -A3 '日志'            # make doctor 打
 
 **测试**：`python -m pytest tests/test_log_path.py tests/test_diagnostics.py -q`。
 
-### 6.19 目录手动导入 / 回滚（v0.50.0 / v0.54.0）
+### 6.19 目录手动导入 / 回滚（v0.50.0 / v0.55.0）
 
 入口：QAM 设置 → 路径 → 游戏目录（「手动导入本地目录 CSV 路径」+「校验并导入本地目录」/「回滚到上一份目录」）。
 
@@ -1186,6 +1186,40 @@ make cloud-smoke                                                       # 等价�
 - 手动路径：安装完成后面板 `state.steam_restart.pending=true`，QAM 主页显示「Steam 快捷方式已写入」，按钮「免重启刷新 / 现在重启 / 稍后」；callable `restart_steam` / `clear_steam_restart_pending`；
 - 重启命令：`systemctl --user restart steam-launcher.service`（显式 `XDG_RUNTIME_DIR` / `DBUS_SESSION_BUS_ADDRESS`）；仅当插件以 root 运行且目标用户不同才尝试 `runuser` / `sudo -u` 降权，失败返回错误并提示手动重启；
 - 不检测是否有游戏正在运行（开关说明已提示可能中断游戏）；**测试**：`python -m pytest tests/test_auto_restart.py -q`。
+
+### 6.22 已安装游戏更新检测 / 一键更新（本版）
+
+**数据与基线**：`TianyiInstalledGame` 新增 `catalog_signature`（`py_modules/tianyi_store.py`），由 `catalog_entry_signature()` 对目录条目的 `game_id/title/down_url/pwd/platform/size_bytes/openpath/server/steam_appid` 做排序 JSON sha256 得到（`entry=None` 返回空串）；封面、分类等展示字段变化不会误报。基线写入点：
+
+- 安装收尾 `install_post_flow._finalize_group_install()`（成功写 `installed_games` 时）；
+- 「扫描已安装」`installed_flow.scan_installed_games()` 补录的记录；
+- 旧 `state.json` 记录（`catalog_signature` 为空）在首次 `check_installed_updates()` 时只补基线，不报更新；目录里没有该游戏的条目时跳过（保持原样，等目录恢复后再建基线）。
+
+**接口**：`InstalledFlowMixin.check_installed_updates()` 只读比对内存目录快照，不联网；返回固定键 `{checked, updates[], baselined, message}`，每个更新项为 `{game_id, title, catalog_title, platform, size_bytes, latest_size_bytes, has_update}`。
+
+| 层 | 名称 | 说明 |
+|---|---|---|
+| 服务 | `check_installed_updates()` / `update_installed_game(game_id)` | `py_modules/installed_flow.py`；服务层直接调用 |
+| RPC | `check_tianyi_installed_updates` / `update_tianyi_installed_game(payload=None, game_id="")` | `main.py`；统一 `{status, data}` / `{status, message, data}` 包装 |
+| HTTP | `GET /api/tianyi/installed/updates` / `POST /api/tianyi/installed/update`（JSON `{game_id}`） | `tianyi_http.py`；缺少/空白 `game_id` 返回 400，跨站请求仍被 CORS 中间件拒绝 |
+| 视图 | `list_installed_games()` 与面板预览新增 `update_available` / `catalog_title` / `latest_size_bytes` | 只读计算，不写 `state.json` |
+
+**一键更新语义**：`update_installed_game()` 委托既有 `reinstall_installed_game()`——按原安装目录重新建下载任务，相当于**重新下载并覆盖安装**，不是差量补丁；只有任务创建或复用成功后才把记录基线刷新为当前目录指纹（失败/未建任务时保持可更新，前端继续提示）。任务进入原生任务中心，安装/Steam 补建等收尾复用原安装链路；本地存档与云存档不会被删除，更新前应先退出游戏。
+
+**UI（原生游戏库「已安装」页签，`src/index.tsx`）**：
+
+- 切到已安装页签时与列表并行**静默**检查一次（旧后端无该 RPC 时静默失败，仅靠列表字段显示徽章）；顶部「检查更新」按钮手动检查并 toast「发现 N 个可更新的游戏 / 当前已是最新版本」；检查失败显示带「重试」的警告条。
+- 有更新的卡片右上角「可更新」徽章，操作行最前多一个「更新」按钮；页签副标题显示「N 个可更新」，顶栏出现「全部更新」。
+- 单个更新：确认弹窗列出当前/最新大小，明示「更新会重新下载最新版本并覆盖安装（等同重新安装），安装目录旧文件会被替换；本地/云存档不删除；请先退出游戏」；确认后调用 RPC，toast 显示开始更新并刷新已安装列表、更新状态与任务中心。
+- 全部更新：确认后逐个串行调用（单个失败不中断），结束 toast 汇总「已开始更新 X 个游戏，失败 Y 个」。
+
+**测试**：
+
+```bash
+python -m pytest tests/test_installed_updates.py tests/test_installed_updates_rpc.py tests/test_installed_update_contract.py -q
+```
+
+覆盖指纹确定性/字段敏感/缺条目容错、旧记录基线与落盘、目录变化上报、视图字段、`update_installed_game` 成功/无任务/抛错、安装收尾与扫描写基线，以及 callable/HTTP/前端接线契约。
 
 ---
 
@@ -1290,7 +1324,7 @@ make cloud-smoke                                                       # 等价�
 - **本仓库已是完整维护版**：`package.json` 版本 0.27.20，功能以本仓库文档为准；上游 v0.6 仅作历史对照。
 - **DroidDeck 适配未真机验证**：ARM64 运行环境、FEX/ARM Proton、Android 存储映射都可能有差异；实测失败时优先参考 [DROIDDECK.md](DROIDDECK.md) 的排障与日志收集。
 - **目录数据需保持干净**：新增/合并目录后必须跑 `make normalize-catalog` 与 `make validate-catalog`（CI 对内置目录执行 `--strict`）；「模拟器」是清洗后的兜底分类，不是真实游戏分类。
-- **目录导入/回滚（v0.50.0 / v0.54.0）**：手动导入只校验结构/必需列/链接域名/`game_id` 唯一/有效条目数，不验证资源可下载性；回滚只回最近一份 `catalog.csv.bak-*`，`bak` / `before-rollback` 备份各最多保留 5 份；导入源等于当前目录文件会被拒绝；导入清单存插件状态目录（不写仓库 `defaults/`），升级/重装插件保留；服务器目录更新只认内置/设置的服务地址与 Ed25519 签名，不接受任意第三方 URL。
+- **目录导入/回滚（v0.50.0 / v0.55.0）**：手动导入只校验结构/必需列/链接域名/`game_id` 唯一/有效条目数，不验证资源可下载性；回滚只回最近一份 `catalog.csv.bak-*`，`bak` / `before-rollback` 备份各最多保留 5 份；导入源等于当前目录文件会被拒绝；导入清单存插件状态目录（不写仓库 `defaults/`），升级/重装插件保留；服务器目录更新只认内置/设置的服务地址与 Ed25519 签名，不接受任意第三方 URL。
 - **模拟器存档恢复/拆分（v0.16.0）**：PSP/PS3 用 PARAM.SFO、3DS 用 NCSD title id 拆分，PS1/PS2/Switch 仍整卡/整目录；恢复目标受 `restore_roots` 白名单限制，跨设备 3DS 可能退化到根目录；覆盖前有 `*.freedeckcy-bak-<时间戳>` 备份，共享卡冲突需确认；PS1 多碟自动 m3u 需要多张 `.cue/.chd`，已有 m3u 优先。
 - **模拟器存档上传（v0.15.0）**：PSP/PS1/PS2/3DS/PS3/Switch 共享记忆卡整目录上传、不按游戏拆分（同卡其它游戏也会包含）；GBA/FC/MD/NDS 按 ROM 文件名匹配，改名会 `game_save_not_found`；3DS/Switch 目录可能很大；`cloud_save_include_emulators` 默认开，可关。
 - **3DS（Azahar）SteamOS 兼容**（v0.14.1）：SteamOS 3.9.5 优先 Flathub Flatpak（AppImage 有上游 #127/#953 问题），需要系统有 flatpak 且能访问 Flathub；Flatpak 安装失败会回退 AppImage（可能仍打不开）；3DS 仅 x86_64（aarch64 目录隐藏）；system files 需用户自备并部署到 `~/.var/app/org.azahar_emu.Azahar/data/...`；已有快捷方式会自动重写，但真机验证仍待补。
@@ -1302,6 +1336,7 @@ make cloud-smoke                                                       # 等价�
 - **compatdata 清理默认关闭**：卸载默认只删游戏文件；"连 Proton 前缀一起删"需要显式选择，避免误删存档。
 - **隔离文件与备份不会自动清理**：`*.freedeckcy-archive-invalid-*`、`*.freedeckcy-size-mismatch-*`、`*.freedeckcy-bak-*` 会留在原目录，需要手工清理（或后续 ROADMAP 项）。
 - **更新检查/诊断的能力边界**：`update-check` 未走 GitHub 认证（限流 60 次/小时/IP），失败只返回 message 不缓存失败；诊断包只脱敏常见键值（cookie/token/HOME），提交 issue 前仍建议自己过目一遍。
+- **已安装游戏更新检测/一键更新（本版）**：只比对**当前本地目录快照**的指纹，不联网解析分享、无逐文件哈希与版本号，也不做差量补丁——「更新」= 重新下载并覆盖安装（等同重装，受磁盘空间/下载速度/资源可用性影响）；目录里没有条目、记录缺基线（首次只建基线）时不报更新；「全部更新」逐个串行、单个失败不中断且不提供取消；不做定时/后台自动检查（依赖目录刷新与进入已安装页签/手动检查）；旧后端没有该 RPC 时前端静默失败、不显示更新入口。
 - **自动云存档的边界**：v0.8.0 只做 PC；v0.15.0 起纳入模拟器存档（GBA/PSP/NDS/PS1/FC/MD/Switch），v0.16.0 起支持恢复（冲突确认、覆盖前备份）；PS1/PS2/Switch 仍整卡/整目录覆盖；指纹只看相对路径+大小+mtime（最多 5000 文件）；`cloud_save_auto_upload` 默认开启；gamewatch 依赖进程命令行含 install_path，无 `/proc` 时用 `pgrep -f`。
 - **i18n 只有前端（v0.28.14）**：QAM/设置/原生库/详情已支持中英切换（`src/i18n.ts` + 词表 + `data-fdc-i18n` 作用域，首次打开选语言，`localStorage["freedeckcy.language"]`）；Python 返回的动态错误消息仍是中文（前端只做正则/短语兜底），旧 `defaults/tianyi_library_ui/` Vue 页面不在翻译范围；浏览器端切换/动态翻译仍靠手工验证（离线词表与接线契约测试见 `tests/test_i18n_coverage.py`）。
 - **Python 静态检查范围有限**：已有 ruff 高置信度规则 + mypy 白名单（`task_center.py` / `service_common.py`），但尚未覆盖全部 `py_modules/`。
@@ -1339,6 +1374,7 @@ make cloud-smoke                                                       # 等价�
 | 改存储位置选择 | `py_modules/storage_options.py`（`detect_storage_options`/挂载前缀/过滤）、`tianyi_service.get_storage_options`、`GET /api/tianyi/storage/options`、QAM 路径页按钮 |
 | 改卸载 / Proton 前缀回收 | `py_modules/tianyi_service.py` 的 `preview_uninstall` / `uninstall_installed_game` / `_can_remove_compatdata_dir` + `py_modules/steam_shortcuts.py` 的 `find_compatdata_dirs` |
 | 改任务重试语义 | `py_modules/tianyi_service.py` 的 `retry_task` + `src/index.tsx`（任务行「重试」按钮） |
+| 改已安装游戏更新检测 / 一键更新 | `py_modules/tianyi_store.py` 的 `CATALOG_SIGNATURE_FIELDS` / `catalog_entry_signature` / `TianyiInstalledGame.catalog_signature`；`py_modules/installed_flow.py` 的 `check_installed_updates` / `update_installed_game` / `_installed_record_to_view`；基线写入 `install_post_flow._finalize_group_install` 与 `scan_installed_games`；`main.py` 的 `check_tianyi_installed_updates` / `update_tianyi_installed_game`；`tianyi_http.py` 的 `handle_installed_updates` / `handle_installed_update`；前端 `src/index.tsx` 的 `loadInstalledUpdates` / `onCheckInstalledUpdates` / `onUpdateInstalled` / `onUpdateAllInstalled` |
 | 扩展环境诊断 | `scripts/doctor.sh`（只读；新增检查项直接加 `section`/`ok`/`warn`） |
 | 改 Steam 多库 / Flatpak / DroidDeck 识别 | `py_modules/steam_shortcuts.py` 的 `_steam_root_candidates` / `is_droiddeck` / `_steam_library_paths` / `find_compat_user_dir` |
 | 改 Proton 工具解析 / 设置 | `py_modules/steam_shortcuts.py` 的 `detect_proton_tool` / `add_or_update_tianyi_shortcut(proton_tool=)`；设置项 `proton_tool` 贯穿 `tianyi_store` / `tianyi_service.update_settings` / `main.set_tianyi_settings` / `tianyi_http.handle_settings_*` |
@@ -1354,6 +1390,7 @@ make cloud-smoke                                                       # 等价�
 | 改模拟器下载/缓存 | `py_modules/emulator_manager.py` 的 `_download_asset` / `_extract_zip_emulator` / `_ensure_extracted`（缓存目录 `~/.local/share/freedeckCY/emulators/<state_key>/<arch>/`）；插件包已不集成模拟器 |
 | 改 QAM 面板 UI | `src/index.tsx`（`Content` / `SettingsPage`） |
 | 改游戏库橱窗 / 登录桥 | `defaults/tianyi_library_ui/{index.html,app.js,app.css,login_bridge.*}` |
+| 改 Web 公共配置发现页/API（独立 Web 仓库，不随插件分发） | Web 仓库 `app.py` 的 `profiles_discover` / `_discover_profile_item` / `_discover_page_value` / `_discover_limit_value` 与索引 `idx_shared_profiles_status_updated` / `idx_shared_profiles_status_platform_updated`；公开页 `static/index.html` 的 `#discover` 区块 + `static/app.js` 的 `initDiscover()`（平台/排序/分页/详情弹窗）+ `static/public.css` 的 discover 样式；测试 `tests/test_discover.py` / `tests/test_public_discover_ui.py` |
 | 改本地 HTTP 接口 | `py_modules/tianyi_http.py`（`setup_routes` 与各 `handle_*`；新接口：installed / diagnostics / update-check） |
 | 改库页浏览/分页/排序/已安装页签 | `defaults/tianyi_library_ui/{app.js,index.html,app.css}` 的 `reloadList` / `gotoPage` / `cycleSort` / `switchMode` / `reloadInstalled` / `showConfirm`；后端 `game_catalog.list(sort=...)`、`tianyi_service.list_installed_games/launch_installed_game/open_installed_folder` |
 | 改诊断导出 / 更新检查 | `py_modules/tianyi_service.py` 的 `get_diagnostics` / `export_diagnostics` / `check_update` / `_redact_text` / `_parse_version` / `_tail_text` / `_launch_external`；路由在 `tianyi_http.py` |
@@ -1371,6 +1408,7 @@ make cloud-smoke                                                       # 等价�
 - [ ] 改 Ludusavi 清单相关代码后确认 `defaults/ludusavi/manifest.json.gz` 存在且随包（发布包应内置），本地跑 `tests/test_cloud_auto.py`；
 - [ ] 改云上传/分享解析实现或 `FREEDECKCY_CLOUD_IMPL` 后跑 `pytest tests/test_cloud_crypto.py tests/test_cloud_upload_py.py tests/test_share_resolver_py.py tests/test_cloud_impl_switch.py -q`；真机验证用 `python3 scripts/cloud_smoke.py`（需真实账号，勿提交 cookie）；
 - [ ] 改安装完成提示/自动重启后跑 `pytest tests/test_auto_restart.py -q`，确认默认不重启、只有写入快捷方式且开关开启时才触发；
+- [ ] 改已安装游戏更新检测/一键更新后跑 `pytest tests/test_installed_updates.py tests/test_installed_updates_rpc.py tests/test_installed_update_contract.py -q`，确认旧记录首次只建基线、目录变化才上报、更新失败不刷新基线；`pnpm build` 后已安装页签的「可更新」徽章、「更新」/「全部更新」按钮与任务中心联动可用；
 - [ ] 改动打包/运行时时验证两种架构：`make package`（x86_64）与 `make package-droiddeck`（aarch64），确认产物后缀与包内 `defaults/runtime/<arch>/` 组成（本地默认 aria2c/7zz/node；发布 workflow 默认 `RUNTIME_ONLY=aria2,7z`，无 node；**不含任何模拟器**）；模拟器首次安装联网下载，PS1/PS2 BIOS、3DS/PS3/Switch 系统文件由用户自备；
 - [ ] 打无 node 包后跑 `python scripts/verify_no_node_package.py --zip dist-artifacts/freedeckCY-v<version>.zip`（CI `package-no-node` job 会跑同一脚本），确认 zip 无 node、纯 Python 云模块齐全；
 - [ ] 改 BIOS/固件部署后验证 `bios/<platform>/`（含压缩包）→ `<AppDir>`/用户目录的复制与 portable INI 只改目标键；用 `tests/test_emulator.py` 的 setup 用例回归；

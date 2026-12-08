@@ -425,6 +425,33 @@ async def handle_installed_scan(request: web.Request, plugin: Any) -> web.Respon
         return _json_error_from_exception(exc)
 
 
+async def handle_installed_updates(request: web.Request, plugin: Any) -> web.Response:
+    """检查已安装游戏是否有可用更新。"""
+    try:
+        data = await _service(plugin).check_installed_updates()
+        return _json_ok({"data": data})
+    except Exception as exc:
+        return _json_error_from_exception(exc)
+
+
+async def handle_installed_update(request: web.Request, plugin: Any) -> web.Response:
+    """下载并安装指定已安装游戏的更新。"""
+    try:
+        body = await request.json()
+    except Exception:
+        return _json_error("请求体需为 JSON")
+    if not isinstance(body, dict):
+        return _json_error("请求体需为 JSON 对象")
+    game_id = str(body.get("game_id", "") or "").strip()
+    if not game_id:
+        return _json_error("缺少 game_id")
+    try:
+        data = await _service(plugin).update_installed_game(game_id)
+        return _json_ok({"data": data})
+    except Exception as exc:
+        return _json_error_from_exception(exc)
+
+
 async def handle_installed_uninstall(request: web.Request, plugin: Any) -> web.Response:
     """卸载已安装游戏（可选回收 Proton 前缀）。"""
     try:
@@ -829,6 +856,8 @@ def setup_routes(app: web.Application, plugin: Any) -> None:
     app.router.add_post("/api/tianyi/installed/open-folder", lambda request: handle_installed_open_folder(request, plugin))
     app.router.add_post("/api/tianyi/installed/uninstall", lambda request: handle_installed_uninstall(request, plugin))
     app.router.add_post("/api/tianyi/installed/scan", lambda request: handle_installed_scan(request, plugin))
+    app.router.add_get("/api/tianyi/installed/updates", lambda request: handle_installed_updates(request, plugin))
+    app.router.add_post("/api/tianyi/installed/update", lambda request: handle_installed_update(request, plugin))
     app.router.add_get("/api/tianyi/storage/options", lambda request: handle_storage_options(request, plugin))
     app.router.add_get("/api/tianyi/diagnostics", lambda request: handle_diagnostics(request, plugin))
     app.router.add_get("/api/tianyi/diagnostics/export", lambda request: handle_diagnostics_export(request, plugin))

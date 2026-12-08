@@ -15,6 +15,18 @@
 - 新增 `docs/CLOUD_UPLOAD_PROTOCOL.md`、`tests/test_cloud_crypto.py`、`tests/test_cloud_upload_py.py`、`tests/test_share_resolver_py.py`、`tests/test_cloud_impl_switch.py`、`tests/test_packaging_runtime.py`。
 - 2951 → **3213 tests**（Linux CI）；Node 移除的下一步是把默认 runtime/Release 切到无 node 构建。
 
+## v0.55.0
+
+### 已安装游戏更新检测 + 一键更新
+
+- 新增 `TianyiInstalledGame.catalog_signature`：对目录条目的 game_id/title/down_url/pwd/platform/size_bytes/openpath/server/steam_appid 做确定性 sha256；安装完成/扫描补录时写入基线。
+- 新增 `check_installed_updates()`：签名变化即报告可更新；旧记录首次检查只写基线、不误报；目录缺失条目跳过。
+- 新增 `update_installed_game(game_id)`：复用重新安装链路，覆盖安装并刷新基线；任务进入原生任务中心。
+- 新增 RPC `check_tianyi_installed_updates` / `update_tianyi_installed_game`，HTTP `GET /api/tianyi/installed/updates` / `POST /api/tianyi/installed/update`。
+- 原生游戏库「已安装」页新增「可更新」徽章、单游戏「更新」和「全部更新」、确认弹窗（说明覆盖安装/存档保留）。
+- 新增 26 + 22 + 15 个离线测试，覆盖签名、基线、视图字段、RPC/HTTP 契约与 UI 契约。
+- 3337 → **3404 tests**。
+
 ## v0.54.0
 
 ### 安全加固：目录导入 HTTP 默认关闭 + 无 node 发布检查
