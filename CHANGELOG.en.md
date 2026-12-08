@@ -16,6 +16,15 @@
 - New `docs/CLOUD_UPLOAD_PROTOCOL.md`, `tests/test_cloud_crypto.py`, `tests/test_cloud_upload_py.py`, `tests/test_share_resolver_py.py`, `tests/test_cloud_impl_switch.py`, `tests/test_packaging_runtime.py`.
 - 2951 → **3213 tests**; the next step is switching the default runtime/Release build to node-free.
 
+## v0.53.0
+
+### i18n full-width punctuation normalization + release-required cloud modules
+
+- English mode now normalizes full-width punctuation in interpolated templates (`（）「」；！？、`) to ASCII, avoiding mixed output like “Download list（3）”; Chinese source text is unchanged.
+- Release zip validation now requires the three pure-Python cloud modules (`cloud_crypto.py`, `tianyi_cloud_upload.py`, `tianyi_share_resolver.py`), so a node-free package cannot silently lose the cloud implementation; the explicit “no node directory” assertion remains.
+- New `tests/test_release_hardening.py` (2 contract tests).
+- 3335 → **3337 tests**.
+
 ## v0.52.0
 
 ### P2 wrap-up: i18n dictionary completion, catalog import hardening, cloud self-check, node-free CI

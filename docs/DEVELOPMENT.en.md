@@ -27,7 +27,7 @@ This document is for secondary developers and corresponds to freedeckCY **v0.37.
 | `py_modules/cloud_path_flow.py` | **Cloud-save path/candidate mixin (v0.42.0)**: `CloudPathFlowMixin` — path/Proton/time parsing, backup migration, manifest parsing, candidate discovery, download/extract, restore targets and copy plan (26 methods) |
 | `py_modules/login_capture_flow.py` | **Login-capture leaf mixin (v0.43.0)**: `LoginCaptureFlowMixin` — QR context/Cookie capture/local-web probing (29 methods) |
 | `py_modules/login_flow.py` | **Login domain mixin (v0.44.0)**: `LoginFlowMixin` — login URL/state, Baidu web QR/OpenAPI, Tianyi QR login, capture start/stop (33 methods) |
-| `py_modules/catalog_flow.py` | **Catalog domain mixin (v0.44.0; manual import/rollback added in v0.50.0/v0.52.0)**: `CatalogFlowMixin` — catalog load/update signature/update RPC/list, manual local CSV import and rollback (15 methods) |
+| `py_modules/catalog_flow.py` | **Catalog domain mixin (v0.44.0; manual import/rollback added in v0.50.0/v0.53.0)**: `CatalogFlowMixin` — catalog load/update signature/update RPC/list, manual local CSV import and rollback (15 methods) |
 | `py_modules/cover_flow.py` | **Cover/HLTB domain mixin (v0.44.0)**: `CoverFlowMixin` — cover cache/Steam cover resolution/ProtonDB/HLTB (19 methods) |
 | `py_modules/panel_flow.py` | **Panel domain mixin (v0.44.0)**: `PanelFlowMixin` — refresh windows/cache invalidation/task-center aggregation (7 methods) |
 | `py_modules/tasks_flow.py` | **Tasks domain mixin (v0.45.0)**: `TasksFlowMixin` — persistence/recovery/quarantine/refresh and pause/retry/diagnose/cleanup (24 methods) |
@@ -80,7 +80,7 @@ This document is for secondary developers and corresponds to freedeckCY **v0.37.
 | `scripts/doctor.sh` | Environment diagnostics (read-only, invoked by `make doctor`): system/Python/runtime/Steam/state/logs/ports/network |
 | `scripts/normalize_catalog_categories.py` | Cleans catalog `categories` in place (strip platform names / dedupe / emulator fallback; `--check` only reports differences) |
 | `scripts/validate_catalog.py` | Catalog data health check (duplicates/invalid links/empty titles/platform names mixed into categories/cover coverage/platform distribution/total size; `--strict` used by CI) |
-| `tests/` | pytest unit tests (3335 cases; native-library paths are verified by the frontend build): **gamewatch state machine / Ludusavi matching and parsing / auto-upload triggers and fingerprints / emulator save discovery (per-game vs shared, toggles) / restore plans / PSP-PS3-3DS splitting / PS1 multi-disc m3u**, catalog parsing/platform filters/sorting, installed list/diagnostics export/update check, **10-platform plans/ROM lookup/wrappers/registry/BIOS/architecture allowlist/BIOS deployment and portable config, submission validation/merging, Baidu QR login/Cookie + OpenAPI fallback (source detection/QR/plans/headers/auth-code exchange)**, category cleanup, DroidDeck detection/Proton parsing/dual Steam roots, VDF, state store, cloud-save versions, install pipeline, grouping semantics, restart recovery, multi-volume detection, aria2 runtime, multi-library detection, uninstall/compatdata, **install reliability (environment preflight/verify/repair/health/diagnostics/source fallback)**, security boundary, and other offline logic |
+| `tests/` | pytest unit tests (3337 cases; native-library paths are verified by the frontend build): **gamewatch state machine / Ludusavi matching and parsing / auto-upload triggers and fingerprints / emulator save discovery (per-game vs shared, toggles) / restore plans / PSP-PS3-3DS splitting / PS1 multi-disc m3u**, catalog parsing/platform filters/sorting, installed list/diagnostics export/update check, **10-platform plans/ROM lookup/wrappers/registry/BIOS/architecture allowlist/BIOS deployment and portable config, submission validation/merging, Baidu QR login/Cookie + OpenAPI fallback (source detection/QR/plans/headers/auth-code exchange)**, category cleanup, DroidDeck detection/Proton parsing/dual Steam roots, VDF, state store, cloud-save versions, install pipeline, grouping semantics, restart recovery, multi-volume detection, aria2 runtime, multi-library detection, uninstall/compatdata, **install reliability (environment preflight/verify/repair/health/diagnostics/source fallback)**, security boundary, and other offline logic |
 | `clear_freedeckcy_tasks.sh` | Ops script: clears the `tasks` in `state.json` (uses `$HOME`; the path can be overridden with `FREEDECKCY_STATE_FILE`) |
 | `docs/DROIDDECK.md` | DroidDeck (Android/ARM64) install, build, feature support, and troubleshooting guide (v0.4.0) |
 | `gl/` | Data hand-collected by the author (historical CSV, emulator share links); **not read by the code**, can be ignored |
@@ -183,7 +183,7 @@ python3 scripts/validate_catalog.py defaults/tianyi_catalog/freedeckcy_catalog.c
 
 Makefile shortcuts are also available: `make normalize-catalog`, `make validate-catalog`. **Steps 2 and 3 must be run after modifying/adding catalog data**: the CI python job runs `validate_catalog.py ... --strict` after pytest, so dirty data (duplicate game_id / invalid links / empty titles / platform names mixed into categories) turns the build red immediately.
 
-**Manual catalog CSV import / rollback (v0.50.0 / v0.52.0)**: when the server catalog is unavailable or you need to hot-fix links locally, import a local CSV from QAM Settings → Paths → Game Catalog and roll back to the previous copy at any time:
+**Manual catalog CSV import / rollback (v0.50.0 / v0.53.0)**: when the server catalog is unavailable or you need to hot-fix links locally, import a local CSV from QAM Settings → Paths → Game Catalog and roll back to the previous copy at any time:
 
 ```bash
 # QAM Settings → Paths → Game Catalog:
@@ -1144,7 +1144,7 @@ cd .. && bash scripts/doctor.sh | grep -A2 '日志'          # make doctor print
 
 **Tests**: `python -m pytest tests/test_log_path.py tests/test_diagnostics.py -q`.
 
-### 6.19 Manual Catalog Import / Rollback (v0.50.0 / v0.52.0)
+### 6.19 Manual Catalog Import / Rollback (v0.50.0 / v0.53.0)
 
 Entry: QAM Settings → Paths → Game Catalog ("Manual local catalog CSV path" + "Validate and import local catalog" / "Roll back to the previous catalog").
 
@@ -1291,7 +1291,7 @@ make cloud-smoke                                                       # equival
 - **This repository is the fully maintained version**: `package.json` version 0.27.20, and features follow this repository's documentation; upstream v0.6 is only a historical reference.
 - **DroidDeck support is not verified on real devices**: the ARM64 runtime environment, FEX/ARM Proton, and Android storage mapping may all differ; when real-device testing fails, refer first to the troubleshooting and log-collection guidance in [DROIDDECK.en.md](DROIDDECK.en.md).
 - **Catalog data must stay clean**: after adding/merging catalog data you must run `make normalize-catalog` and `make validate-catalog` (CI runs `--strict` on the bundled catalog); "Emulator" is a post-cleaning fallback category, not a real game category.
-- **Catalog import/rollback (v0.50.0 / v0.52.0)**: manual import validates only structure/required columns/link domains/unique `game_id`/minimum entry count, not that resources are downloadable; rollback restores only the most recent `catalog.csv.bak-*`, and at most 5 `bak` / `before-rollback` backups are kept per kind; importing the current catalog file itself is rejected; imported catalogs live in the plugin state directory (not the repository `defaults/`) and survive plugin upgrades/reinstalls; server catalog updates only trust the built-in/configured server address and the Ed25519 signature, never arbitrary third-party URLs.
+- **Catalog import/rollback (v0.50.0 / v0.53.0)**: manual import validates only structure/required columns/link domains/unique `game_id`/minimum entry count, not that resources are downloadable; rollback restores only the most recent `catalog.csv.bak-*`, and at most 5 `bak` / `before-rollback` backups are kept per kind; importing the current catalog file itself is rejected; imported catalogs live in the plugin state directory (not the repository `defaults/`) and survive plugin upgrades/reinstalls; server catalog updates only trust the built-in/configured server address and the Ed25519 signature, never arbitrary third-party URLs.
 - **Emulator save restore/splitting (v0.16.0)**: PSP/PS3 split via PARAM.SFO and 3DS via NCSD title id, while PS1/PS2/Switch remain whole-card/whole-directory; restore targets are limited by the `restore_roots` allowlist, and cross-device 3DS may degrade to the root directory; a `*.freedeckcy-bak-<timestamp>` backup is made before overwriting, and shared-card conflicts require confirmation; automatic PS1 multi-disc m3u needs multiple `.cue/.chd` files, and an existing m3u takes priority.
 - **Emulator save upload (v0.15.0)**: PSP/PS1/PS2/3DS/PS3/Switch shared memory cards are uploaded as whole directories without per-game splitting (other games on the same card are included); GBA/FC/MD/NDS match by ROM filename, so a rename causes `game_save_not_found`; 3DS/Switch directories can be large; `cloud_save_include_emulators` defaults to on and can be turned off.
 - **3DS (Azahar) SteamOS compatibility** (v0.14.1): SteamOS 3.9.5 prefers the Flathub Flatpak (the AppImage has upstream issues #127/#953), requiring flatpak on the system with access to Flathub; if the Flatpak installation fails it falls back to the AppImage (which may still fail to open); 3DS is x86_64 only (hidden on aarch64); system files must be supplied by the user and deployed to `~/.var/app/org.azahar_emu.Azahar/data/...`; existing shortcuts are rewritten automatically, but real-device verification is still pending.
@@ -1365,7 +1365,7 @@ make cloud-smoke                                                       # equival
 
 ## 10. Pre-Submit Checklist
 
-- [ ] `make test` (or `.venv/bin/pytest -q`) is all green (currently 3335 cases);
+- [ ] `make test` (or `.venv/bin/pytest -q`) is all green (currently 3337 cases);
 - [ ] After changing runtime/Steam/uninstall-related code, run `make doctor` once to confirm the environment self-check is normal;
 - [ ] After changing catalog data, run `make normalize-catalog` and `make validate-catalog` (CI runs `--strict`);
 - [ ] After changing catalog import/rollback, run `pytest tests/test_catalog_import.py tests/test_catalog_import_hardening.py -q`, confirming validation failures write nothing, a successful import leaves `catalog.csv.bak-*`, rollback keeps a `before-rollback` copy, importing the current catalog file itself is rejected, and backup retention is capped;

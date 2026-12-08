@@ -229,6 +229,9 @@ jobs:
           required_entries=(
             "freedeckCY/plugin.json"
             "freedeckCY/dist/index.js"
+            "freedeckCY/py_modules/cloud_crypto.py"
+            "freedeckCY/py_modules/tianyi_cloud_upload.py"
+            "freedeckCY/py_modules/tianyi_share_resolver.py"
             "freedeckCY/defaults/runtime/aria2/${{ matrix.arch }}/aria2c"
             "freedeckCY/defaults/runtime/7z/${{ matrix.arch }}/7zz"
           )

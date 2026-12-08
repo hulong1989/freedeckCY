@@ -27,7 +27,7 @@
 | `py_modules/cloud_path_flow.py` | **云存档路径/候选 mixin（v0.42.0）**：`CloudPathFlowMixin`，路径/Proton/时间、备份迁移、manifest、候选发现、下载解压、恢复目标与 copy plan（26 方法） |
 | `py_modules/login_capture_flow.py` | **登录采集叶子域 mixin（v0.43.0）**：`LoginCaptureFlowMixin`，扫码上下文/Cookie 采集/本地 Web 探活（29 方法） |
 | `py_modules/login_flow.py` | **登录域 mixin（v0.44.0）**：`LoginFlowMixin`，登录 URL/态、百度扫码/OpenAPI、天翼扫码、采集启停（33 方法） |
-| `py_modules/catalog_flow.py` | **目录域 mixin（v0.44.0；v0.50.0/v0.52.0 加手动导入/回滚）**：`CatalogFlowMixin`，目录加载、更新签名/RPC、手动导入本地 CSV 与回滚、目录列表（15 方法） |
+| `py_modules/catalog_flow.py` | **目录域 mixin（v0.44.0；v0.50.0/v0.53.0 加手动导入/回滚）**：`CatalogFlowMixin`，目录加载、更新签名/RPC、手动导入本地 CSV 与回滚、目录列表（15 方法） |
 | `py_modules/cover_flow.py` | **封面/HLTB 域 mixin（v0.44.0）**：`CoverFlowMixin`，封面缓存、Steam 封面解析、ProtonDB/HLTB（19 方法） |
 | `py_modules/panel_flow.py` | **面板域 mixin（v0.44.0）**：`PanelFlowMixin`，刷新窗口、缓存失效、任务中心聚合（7 方法） |
 | `py_modules/tasks_flow.py` | **任务域 mixin（v0.45.0）**：`TasksFlowMixin`，任务持久化/恢复/隔离/刷新与暂停/重试/诊断/清理（24 方法） |
@@ -80,7 +80,7 @@
 | `scripts/doctor.sh` | 环境诊断（只读，`make doctor` 调用）：系统/Python/运行时/Steam/state/日志/端口/网络 |
 | `scripts/normalize_catalog_categories.py` | 原地清洗目录 `categories`（去平台名/去重/模拟器兜底；`--check` 只报告差异） |
 | `scripts/validate_catalog.py` | 目录数据体检（重复/非法链接/空标题/分类混平台名/封面覆盖率/平台分布/总大小；`--strict` 用于 CI） |
-| `tests/` | pytest 单测（3335 个用例；原生库为前端构建验证）：**gamewatch 状态机 / Ludusavi 匹配解析 / 自动上传触发与指纹 / 模拟器存档发现（单游戏 vs 共享、开关）/ 恢复计划 / PSP-PS3-3DS 拆分 / PS1 多碟 m3u**、目录解析/平台筛选/排序、已安装列表/诊断导出/更新检查、**10 平台计划/ROM 查找/wrapper/注册表/BIOS/架构白名单/BIOS 部署与 portable 配置、提交校验/合并、百度扫码/Cookie + OpenAPI 回退（来源识别/二维码/计划/header/授权码交换）**、分类清洗、DroidDeck 检测/Proton 解析/双 Steam 根、VDF、状态存储、云存档版本、安装链路、分组语义、重启恢复、多分卷识别、aria2 运行时、多库识别、卸载/compatdata、**安装可靠性（环境自检/校验/修复/体检/诊断/换源）**、安全边界等离线逻辑 |
+| `tests/` | pytest 单测（3337 个用例；原生库为前端构建验证）：**gamewatch 状态机 / Ludusavi 匹配解析 / 自动上传触发与指纹 / 模拟器存档发现（单游戏 vs 共享、开关）/ 恢复计划 / PSP-PS3-3DS 拆分 / PS1 多碟 m3u**、目录解析/平台筛选/排序、已安装列表/诊断导出/更新检查、**10 平台计划/ROM 查找/wrapper/注册表/BIOS/架构白名单/BIOS 部署与 portable 配置、提交校验/合并、百度扫码/Cookie + OpenAPI 回退（来源识别/二维码/计划/header/授权码交换）**、分类清洗、DroidDeck 检测/Proton 解析/双 Steam 根、VDF、状态存储、云存档版本、安装链路、分组语义、重启恢复、多分卷识别、aria2 运行时、多库识别、卸载/compatdata、**安装可靠性（环境自检/校验/修复/体检/诊断/换源）**、安全边界等离线逻辑 |
 | `clear_freedeckcy_tasks.sh` | 运维脚本：清空 `state.json` 的 `tasks`（用 `$HOME`，可用 `FREEDECKCY_STATE_FILE` 覆盖路径） |
 | `docs/DROIDDECK.md` | DroidDeck（Android/ARM64）安装、构建、功能支持与排障指南（v0.4.0） |
 | `gl/` | 作者手工囤的数据（历史 CSV、模拟器分享链接），**代码不读**，可忽略 |
@@ -183,7 +183,7 @@ python3 scripts/validate_catalog.py defaults/tianyi_catalog/freedeckcy_catalog.c
 
 也可以用 Makefile 快捷方式：`make normalize-catalog`、`make validate-catalog`。**修改/新增目录数据后必须跑第 2、3 步**：CI 的 python job 会在 pytest 后执行 `validate_catalog.py ... --strict`，数据脏（重复 game_id/非法链接/空标题/分类混平台名）会直接红。
 
-**手动导入 / 回滚目录 CSV（v0.50.0 / v0.52.0）**：服务器目录不可用或需要本地热修链接时，可在 QAM 设置 → 路径 → 游戏目录直接导入本地 CSV，并随时回滚到上一份：
+**手动导入 / 回滚目录 CSV（v0.50.0 / v0.53.0）**：服务器目录不可用或需要本地热修链接时，可在 QAM 设置 → 路径 → 游戏目录直接导入本地 CSV，并随时回滚到上一份：
 
 ```bash
 # QAM 设置 → 路径 → 游戏目录：
@@ -1143,7 +1143,7 @@ cd .. && bash scripts/doctor.sh | grep -A3 '日志'            # make doctor 打
 
 **测试**：`python -m pytest tests/test_log_path.py tests/test_diagnostics.py -q`。
 
-### 6.19 目录手动导入 / 回滚（v0.50.0 / v0.52.0）
+### 6.19 目录手动导入 / 回滚（v0.50.0 / v0.53.0）
 
 入口：QAM 设置 → 路径 → 游戏目录（「手动导入本地目录 CSV 路径」+「校验并导入本地目录」/「回滚到上一份目录」）。
 
@@ -1290,7 +1290,7 @@ make cloud-smoke                                                       # 等价�
 - **本仓库已是完整维护版**：`package.json` 版本 0.27.20，功能以本仓库文档为准；上游 v0.6 仅作历史对照。
 - **DroidDeck 适配未真机验证**：ARM64 运行环境、FEX/ARM Proton、Android 存储映射都可能有差异；实测失败时优先参考 [DROIDDECK.md](DROIDDECK.md) 的排障与日志收集。
 - **目录数据需保持干净**：新增/合并目录后必须跑 `make normalize-catalog` 与 `make validate-catalog`（CI 对内置目录执行 `--strict`）；「模拟器」是清洗后的兜底分类，不是真实游戏分类。
-- **目录导入/回滚（v0.50.0 / v0.52.0）**：手动导入只校验结构/必需列/链接域名/`game_id` 唯一/有效条目数，不验证资源可下载性；回滚只回最近一份 `catalog.csv.bak-*`，`bak` / `before-rollback` 备份各最多保留 5 份；导入源等于当前目录文件会被拒绝；导入清单存插件状态目录（不写仓库 `defaults/`），升级/重装插件保留；服务器目录更新只认内置/设置的服务地址与 Ed25519 签名，不接受任意第三方 URL。
+- **目录导入/回滚（v0.50.0 / v0.53.0）**：手动导入只校验结构/必需列/链接域名/`game_id` 唯一/有效条目数，不验证资源可下载性；回滚只回最近一份 `catalog.csv.bak-*`，`bak` / `before-rollback` 备份各最多保留 5 份；导入源等于当前目录文件会被拒绝；导入清单存插件状态目录（不写仓库 `defaults/`），升级/重装插件保留；服务器目录更新只认内置/设置的服务地址与 Ed25519 签名，不接受任意第三方 URL。
 - **模拟器存档恢复/拆分（v0.16.0）**：PSP/PS3 用 PARAM.SFO、3DS 用 NCSD title id 拆分，PS1/PS2/Switch 仍整卡/整目录；恢复目标受 `restore_roots` 白名单限制，跨设备 3DS 可能退化到根目录；覆盖前有 `*.freedeckcy-bak-<时间戳>` 备份，共享卡冲突需确认；PS1 多碟自动 m3u 需要多张 `.cue/.chd`，已有 m3u 优先。
 - **模拟器存档上传（v0.15.0）**：PSP/PS1/PS2/3DS/PS3/Switch 共享记忆卡整目录上传、不按游戏拆分（同卡其它游戏也会包含）；GBA/FC/MD/NDS 按 ROM 文件名匹配，改名会 `game_save_not_found`；3DS/Switch 目录可能很大；`cloud_save_include_emulators` 默认开，可关。
 - **3DS（Azahar）SteamOS 兼容**（v0.14.1）：SteamOS 3.9.5 优先 Flathub Flatpak（AppImage 有上游 #127/#953 问题），需要系统有 flatpak 且能访问 Flathub；Flatpak 安装失败会回退 AppImage（可能仍打不开）；3DS 仅 x86_64（aarch64 目录隐藏）；system files 需用户自备并部署到 `~/.var/app/org.azahar_emu.Azahar/data/...`；已有快捷方式会自动重写，但真机验证仍待补。

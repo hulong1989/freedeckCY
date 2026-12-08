@@ -15,6 +15,15 @@
 - 新增 `docs/CLOUD_UPLOAD_PROTOCOL.md`、`tests/test_cloud_crypto.py`、`tests/test_cloud_upload_py.py`、`tests/test_share_resolver_py.py`、`tests/test_cloud_impl_switch.py`、`tests/test_packaging_runtime.py`。
 - 2951 → **3213 tests**（Linux CI）；Node 移除的下一步是把默认 runtime/Release 切到无 node 构建。
 
+## v0.53.0
+
+### i18n 全角标点归一化 + Release 必需纯 Python 云模块
+
+- 英文模式下动态模板中的全角标点（`（）「」；！？、`）归一化为 ASCII，避免出现 “Download list（3）” 之类的混排；仅影响 en 输出，中文原文不变。
+- Release zip 结构校验新增 3 个必需模块：`cloud_crypto.py` / `tianyi_cloud_upload.py` / `tianyi_share_resolver.py`，防止无 node 包丢失纯 Python 云实现；同时保留“拒绝 node 目录”断言。
+- 新增 `tests/test_release_hardening.py`（2 个契约测试）。
+- 3335 → **3337 tests**。
+
 ## v0.52.0
 
 ### P2 收尾：i18n 词表补齐、目录导入加固、云实现检查与无 node CI

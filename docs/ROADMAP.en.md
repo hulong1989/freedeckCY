@@ -23,7 +23,7 @@
 | 3 | Cloud-save plan/apply and HTTP handler tests | ✅ P1 done (v0.46.0) | Medium | 52 plan/apply cases + 10 HTTP handler contract tests |
 | 4 | Remove the node dependency (pure Python implementation) | ✅ Done (v0.48.0) | Medium | Pure-Python upload/share is the default; the default Release is node-free (~10.9 MB), Node fallback only (`FREEDECKCY_CLOUD_IMPL`) |
 | 5 | Release automation workflow | ✅ Done (v0.37.1; node-free default since v0.48.0) | Small | Tag-driven GitHub Release with x86_64/aarch64 zips + sha256 |
-| 6 | ~~Resource catalog update mechanism~~ ✅ (manual import v0.50.0 / rollback v0.52.0) | ~~P2~~ | Medium | Validation/backup/atomic replace + rollback; server catalog updates are Ed25519-signed |
+| 6 | ~~Resource catalog update mechanism~~ ✅ (manual import v0.50.0 / rollback v0.53.0) | ~~P2~~ | Medium | Validation/backup/atomic replace + rollback; server catalog updates are Ed25519-signed |
 | 7 | ~~Diagnostics page~~ ✅ (v0.22.0) | ~~P2~~ | ~~Medium~~ | Users can self-diagnose "why won't it install" — delivered via the QAM "Diagnostics" page |
 | 8 | ~~i18n (frontend)~~ ✅ Partially done (v0.28.14) | ~~P2~~ | Medium | Chinese/English switching (first-run chooser + localStorage + centralized dictionaries); Python error messages not codified yet |
 | — | Port the release's resource pool / upstream proprietary implementation | **Explicitly out of scope** | — | Baidu/emulators are already implemented independently; resource-pool compliance and maintenance risks outweigh the benefits |
@@ -114,13 +114,13 @@
 
 ---
 
-## 6. Resource catalog update mechanism (P2 ✅ manual import v0.50.0 / rollback v0.52.0)
+## 6. Resource catalog update mechanism (P2 ✅ manual import v0.50.0 / rollback v0.53.0)
 
-**Current state (after v0.52.0)**: the catalog is still distributed with the plugin (`defaults/tianyi_catalog/*.csv`), but updating it no longer requires editing the repository and shipping a release:
+**Current state (after v0.53.0)**: the catalog is still distributed with the plugin (`defaults/tianyi_catalog/*.csv`), but updating it no longer requires editing the repository and shipping a release:
 
 - **Server catalog updates** (v0.26.19 / signature v0.26.24): the Settings "catalog server CSV URL" or `FREEDECKCY_CATALOG_CSV_URL` points at a CSV (the built-in address is used when empty) and is checked at startup; ETag / Last-Modified + SHA256 decide whether it changed, `catalog.csv.sig` (built-in Ed25519 public key) is verified and the old catalog is kept on failure; `catalog.csv.bak-<timestamp>` is kept before replacing;
 - **Manual local CSV import** (v0.50.0): QAM Settings → Paths → Game Catalog, enter a local CSV path → "Validate and import local catalog"; validates the header (`game_id/title/down_url/openpath`), per-row title and share-link domain, unique `game_id`, at least 10 valid entries and a file of at most 64 MB → backs up the old catalog → atomically replaces the state-directory `catalog.csv` via a temp file + `os.replace` → reloads immediately; on failure the old catalog is untouched; RPC `import_tianyi_catalog_csv(path, dry_run=False)`, HTTP `POST /api/tianyi/catalog/import`;
-- **Rollback** (v0.52.0): reads the most recent `catalog.csv.bak-<timestamp>`, re-validates it and restores atomically; the current catalog is copied to `catalog.csv.before-rollback-<timestamp>` first; server updates and manual imports share the same backup naming, so both can be rolled back; RPC `rollback_tianyi_catalog`, HTTP `POST /api/tianyi/catalog/rollback`;
+- **Rollback** (v0.53.0): reads the most recent `catalog.csv.bak-<timestamp>`, re-validates it and restores atomically; the current catalog is copied to `catalog.csv.before-rollback-<timestamp>` first; server updates and manual imports share the same backup naming, so both can be rolled back; RPC `rollback_tianyi_catalog`, HTTP `POST /api/tianyi/catalog/rollback`;
 - **Hardening**: importing the current catalog file itself is rejected (including symlinks/hardlinks pointing at the same file, and dry-runs too); only the 5 most recent `catalog.csv.bak-*` and `catalog.csv.before-rollback-*` files are kept; backups and atomic replacement never follow symlinks; if the reload after replacing fails, the old catalog is restored automatically, so failed imports/rollbacks never corrupt the current catalog;
 - The update process has logs and QAM result feedback; no persistent background network requests are introduced (the server catalog is checked only at startup / on manual trigger).
 
@@ -413,4 +413,4 @@ The author's v0.6 release (local read-only reference `0.6/freedeck-plugin`, not 
 - Architecture and issue list: [ARCHITECTURE.en.md](ARCHITECTURE.en.md)
 - Capability comparison with the author's v0.6: [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §13
 - Local development, debugging, troubleshooting: [DEVELOPMENT.en.md](DEVELOPMENT.en.md)
-- Current test baseline: `make test` → 3335 tests (Linux CI; 2026-12 v0.48.0)
+- Current test baseline: `make test` → 3337 tests (Linux CI; 2026-12 v0.48.0)
