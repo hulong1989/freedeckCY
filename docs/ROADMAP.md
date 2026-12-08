@@ -396,11 +396,11 @@
 | 加载器生命周期 ✅ | **v0.36.0 已落地**：卸载/删除加载器、备份恢复、原生 Mod 启停、打开原生目录 | 已完成 |
 | Mod 管理器完整生命周期 ✅ | **v0.36.0 已落地**：zip/tar/7z/rar、加载器检测/本地安装、元数据/依赖/顺序、游戏更新检测、打开目录、完整 UI | 已完成 |
 | 本地 Mod 管理器（P0） ✅ | **v0.36.0 已落地**：本地 zip/目录导入、安装/卸载、启停、优先级/冲突、备份恢复原版、Mod Profile；不接远程源 | 已完成 |
-| 本地导入 / Save Vault / 备份迁移 / 环境健康 / 统计 / 评分 ✅ | **v0.36.0 已落地**：设置「工具」页、详情存档快照、本地导入、备份计划、环境检查、周/月统计、共享配置评分；Web 1.16.0 评分/热门/发现/管理备份 | 已完成 |
-| Web 公共配置发现页 / API ✅ | **Web 1.16.0 已落地/已部署**：公开页新增「配置发现」区块（导航 `#discover`，进入视口或 hash 直达时懒加载），跨游戏浏览**审核通过**的启动配置；平台 chip 过滤（PC/PSP/GBA…Switch 共 11 个平台 + 全部）、最新/热门排序、12 条/页翻页，目录标题按 `/api/catalog/search` 补全并缓存 localStorage。详情弹窗复用 `GET /api/profiles/{id}`，支持匿名评分（1–5 星）/下载计数/举报/复制或导出只读配置摘要（应用配置仍在插件端）。新增公开接口 `GET /api/profiles/discover?game_id=&platform=&sort=&page=&limit=`（`sort` 取 `latest`/`popular`；默认 20、上限 50；仅 `approved`；公开摘要字段不含 `device_id`/审核信息/启动参数；`Cache-Control: no-store`；非法参数 400）；新增索引 `idx_shared_profiles_status_updated`、`idx_shared_profiles_status_platform_updated`；既有按游戏列表/详情/评分接口保持不变 | 已完成；Web 1.13.0 待部署 |
+| 本地导入 / Save Vault / 备份迁移 / 环境健康 / 统计 / 评分 ✅ | **v0.36.0 已落地**：设置「工具」页、详情存档快照、本地导入、备份计划、环境检查、周/月统计、共享配置评分；Web 1.17.0 评分/热门/发现/管理备份 | 已完成 |
+| Web 公共配置发现页 / API ✅ | **Web 1.17.0 已落地/已部署**：公开页新增「配置发现」区块（导航 `#discover`，进入视口或 hash 直达时懒加载），跨游戏浏览**审核通过**的启动配置；平台 chip 过滤（PC/PSP/GBA…Switch 共 11 个平台 + 全部）、最新/热门排序、12 条/页翻页，目录标题按 `/api/catalog/search` 补全并缓存 localStorage。详情弹窗复用 `GET /api/profiles/{id}`，支持匿名评分（1–5 星）/下载计数/举报/复制或导出只读配置摘要（应用配置仍在插件端）。新增公开接口 `GET /api/profiles/discover?game_id=&platform=&sort=&page=&limit=`（`sort` 取 `latest`/`popular`；默认 20、上限 50；仅 `approved`；公开摘要字段不含 `device_id`/审核信息/启动参数；`Cache-Control: no-store`；非法参数 400）；新增索引 `idx_shared_profiles_status_updated`、`idx_shared_profiles_status_platform_updated`；既有按游戏列表/详情/评分接口保持不变 | 已完成；Web 1.13.0 待部署 |
 | 启动配置社区分享 ✅ | **v0.36.0 已落地**：匿名分享（env 默认不分享）、Web 先审后发、插件按游戏浏览/预览/应用/举报、危险 env 双重过滤 | 已完成 |
 | 游戏启动配置中心 ✅ | **v0.36.0 已落地**：per-game 启动参数、Proton 工具、模拟器参数、环境变量、备注；PC 快捷方式 + per-game Proton，模拟器 wrapper，未安装安装后自动应用 | 已完成；详情页入口 |
-| Web 管理数据备份 ✅ | **Web 1.16.0 已部署**：管理员 `GET /api/canyue1989/backup` 下载含 DB/目录/更新清单/升级历史的 zip + manifest 校验；后台「系统 / 关于」页入口 | 已完成 |
+| Web 管理数据备份 ✅ | **Web 1.17.0 已部署**：管理员 `GET /api/canyue1989/backup` 下载含 DB/目录/更新清单/升级历史的 zip + manifest 校验；后台「系统 / 关于」页入口 | 已完成 |
 | 社区治理 / 评论点赞举报/离线队列 ✅ | **v0.36.0 已落地**：Web 1.7.0 评论点赞/最热/举报/封禁/管理面板；插件昵称、排序、评论点赞/举报、封禁只读、离线 pending 队列 | 已完成；Web 1.7.0 待部署 |
 | 共享评论/点赞 ✅（插件侧） | **v0.28.19 已落地**：插件远端优先、失败回退本机并标「共享/本机/离线」；Web 1.5.0 升级包已生成但**服务器尚未部署**，部署后共享模式才生效 | 待部署 Web 1.5.0；管理 UI 未做 |
 | 详情页评论/点赞/点踩 ✅ | **v0.28.18 已落地**：每个游戏详情页有「玩家评价」区，点赞/点踩单选可取消、评论列表与发表/删除；数据存本机 `community.json`（0600，200 条/游戏，500 字/条），详情页标注本机存储 | 已完成；共享社区需 web 系统提供 API/审核 |
