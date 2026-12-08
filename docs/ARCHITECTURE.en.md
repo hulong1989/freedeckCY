@@ -850,7 +850,7 @@ There are two UI entry points: a new "Environment" Tab in settings (`InstallPref
 - UI: share dialog (env keys default off), community profile list, read-only preview, apply/report; apply disabled on platform mismatch.
 - Boundaries: downloads are call counts; the public list has no read rate limit; shared env values are public once published (UI warns); admin approval is the only publication gate.
 
-### 5.27 Library expansion and data safety (v0.36.0, Web 1.15.0)
+### 5.27 Library expansion and data safety (v0.36.0, Web 1.16.0)
 
 - **Local import** `local_import.py`: scan download/install roots, detect 11 platforms/emulators, title-match catalog and dedupe; Settings → Tools → Local Import scans and imports compatible entries (ROM records/shortcuts; archives planned).
 - **Save Vault** `save_vault.py`: version index under `<DECKY_SEND_DIR>/save_vault`; detail page lists/creates/deletes snapshots and shows a read-only restore plan; no save copies.
@@ -858,8 +858,8 @@ There are two UI entry points: a new "Environment" Tab in settings (`InstallPref
 - **Environment health** `emulator_health.py`: check install/version/BIOS/firmware/keys and output issues with read-only repair suggestions; no download/write.
 - **Playtime stats** `playtime_stats.py`: week/month/all totals, top games, platform/recent; shown in Settings → Tools.
 - **Download queue** `download_queue.py`: read-only stats/list; the aria2 execution path is unchanged.
-- **Shared profile ratings**: plugin `rate_tianyi_shared_profile` against Web 1.15.0 `/api/profiles/{id}/rate`; cards show average/count/my rating/compat tags/tested version.
-- **Web 1.15.0**: ratings, popular sorting, compat tags, the public discovery page/API, and admin data backup (DB/catalog/update manifest/upgrade history + manifest hashes).
+- **Shared profile ratings**: plugin `rate_tianyi_shared_profile` against Web 1.16.0 `/api/profiles/{id}/rate`; cards show average/count/my rating/compat tags/tested version.
+- **Web 1.16.0**: ratings, popular sorting, compat tags, the public discovery page/API, and admin data backup (DB/catalog/update manifest/upgrade history + manifest hashes).
 - Boundaries: local archives are planned only; Save Vault stores metadata; backup defaults to dry-run; health checks are read-only; ratings/downloads can be gamed and need moderation.
 
 ### 5.28 Local mod manager (v0.36.0, P0)
