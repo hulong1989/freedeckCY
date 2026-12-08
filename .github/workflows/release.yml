@@ -272,6 +272,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Download package artifacts
         uses: actions/download-artifact@v4
         with:
@@ -297,13 +300,17 @@ jobs:
         working-directory: release-assets
         run: sha256sum -c ./*.sha256
 
+      - name: Prepare release notes
+        # 从 CHANGELOG.md 提取当前 tag 的段落；避免 Release 只剩自动生成的 Full Changelog 链接。
+        run: python3 scripts/release_notes.py --tag "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --output release-notes.md
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: freedeckCY ${{ github.ref_name }}
+          body_path: release-notes.md
           files: |
             release-assets/*.zip
             release-assets/*.sha256
-          generate_release_notes: true
           fail_on_unmatched_files: true

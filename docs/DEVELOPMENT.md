@@ -80,7 +80,7 @@
 | `scripts/doctor.sh` | 环境诊断（只读，`make doctor` 调用）：系统/Python/运行时/Steam/state/日志/端口/网络 |
 | `scripts/normalize_catalog_categories.py` | 原地清洗目录 `categories`（去平台名/去重/模拟器兜底；`--check` 只报告差异） |
 | `scripts/validate_catalog.py` | 目录数据体检（重复/非法链接/空标题/分类混平台名/封面覆盖率/平台分布/总大小；`--strict` 用于 CI） |
-| `tests/` | pytest 单测（3408 个用例；原生库为前端构建验证）：**gamewatch 状态机 / Ludusavi 匹配解析 / 自动上传触发与指纹 / 模拟器存档发现（单游戏 vs 共享、开关）/ 恢复计划 / PSP-PS3-3DS 拆分 / PS1 多碟 m3u**、目录解析/平台筛选/排序、已安装列表/诊断导出/更新检查、**10 平台计划/ROM 查找/wrapper/注册表/BIOS/架构白名单/BIOS 部署与 portable 配置、提交校验/合并、百度扫码/Cookie + OpenAPI 回退（来源识别/二维码/计划/header/授权码交换）**、分类清洗、DroidDeck 检测/Proton 解析/双 Steam 根、VDF、状态存储、云存档版本、安装链路、分组语义、重启恢复、多分卷识别、aria2 运行时、多库识别、卸载/compatdata、**安装可靠性（环境自检/校验/修复/体检/诊断/换源）**、**已安装游戏更新检测/一键更新（目录指纹、旧记录基线、RPC/HTTP 契约、UI 接线）**、安全边界等离线逻辑 |
+| `tests/` | pytest 单测（3412 个用例；原生库为前端构建验证）：**gamewatch 状态机 / Ludusavi 匹配解析 / 自动上传触发与指纹 / 模拟器存档发现（单游戏 vs 共享、开关）/ 恢复计划 / PSP-PS3-3DS 拆分 / PS1 多碟 m3u**、目录解析/平台筛选/排序、已安装列表/诊断导出/更新检查、**10 平台计划/ROM 查找/wrapper/注册表/BIOS/架构白名单/BIOS 部署与 portable 配置、提交校验/合并、百度扫码/Cookie + OpenAPI 回退（来源识别/二维码/计划/header/授权码交换）**、分类清洗、DroidDeck 检测/Proton 解析/双 Steam 根、VDF、状态存储、云存档版本、安装链路、分组语义、重启恢复、多分卷识别、aria2 运行时、多库识别、卸载/compatdata、**安装可靠性（环境自检/校验/修复/体检/诊断/换源）**、**已安装游戏更新检测/一键更新（目录指纹、旧记录基线、RPC/HTTP 契约、UI 接线）**、安全边界等离线逻辑 |
 | `clear_freedeckcy_tasks.sh` | 运维脚本：清空 `state.json` 的 `tasks`（用 `$HOME`，可用 `FREEDECKCY_STATE_FILE` 覆盖路径） |
 | `docs/DROIDDECK.md` | DroidDeck（Android/ARM64）安装、构建、功能支持与排障指南（v0.4.0） |
 | `gl/` | 作者手工囤的数据（历史 CSV、模拟器分享链接），**代码不读**，可忽略 |
@@ -391,6 +391,8 @@ RUNTIME_ONLY=aria2,7z PACKAGE_ARCH=aarch64 bash scripts/package.sh   # arm64 且
 - 部署：把 `...-arm64.zip` 传到 DroidDeck，用 Decky 的 **Import plugin zip** 安装；首次使用、双 Steam 根与 ARM Proton 排障见 [DROIDDECK.md](DROIDDECK.md)。
 
 ### 4.2 发布自动化（v0.37.1）
+- **Release 说明**：Release job 会 checkout 仓库并用 scripts/release_notes.py 从 CHANGELOG.md 提取当前 tag 的段落写入 Release body，不再只生成 Full Changelog 链接（v0.57.0 起）。
+
 
 - **tag 驱动**：[`.github/workflows/release.yml`](../.github/workflows/release.yml) 在推送 `v*` tag 时自动执行：Python 全量测试 + 发布预检 + ruff/mypy → pnpm 构建前端并上传 `dist/` → x86_64/aarch64 分别下载运行时、校验 SHA256、打包并检查 zip 结构 → 创建 GitHub Release 并上传两个 zip 与 `.sha256`；
 - **默认无 node（v0.48.0）**：release workflow 的 package job 设置 `RUNTIME_ONLY=aria2,7z`，zip 内必需 aria2c/7zz 且**显式拒绝** node 目录（防止回退时误打包）；默认包约 55.8MB → **10.9MB**；本地开发/回退包仍可用 `make runtime` 带 node，云实现由 `FREEDECKCY_CLOUD_IMPL` 切换；
