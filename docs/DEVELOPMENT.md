@@ -2,7 +2,7 @@
 
 > [English](DEVELOPMENT.en.md) | 中文
 
-本文面向二次开发者，对应 freedeckCY **v0.37.0**：如何在本地跑起来、改代码、打补丁、排查故障。DroidDeck（Android/ARM64）的安装、构建与排障单独见 [DROIDDECK.md](DROIDDECK.md)。架构与协议细节见 [ARCHITECTURE.md](ARCHITECTURE.md)，与作者 v0.6 的能力对照见 [ARCHITECTURE.md](ARCHITECTURE.md) §13，后续可做项见 [ROADMAP.md](ROADMAP.md)。
+本文面向二次开发者，对应 freedeckCY **v0.57.0**：如何在本地跑起来、改代码、打补丁、排查故障。DroidDeck（Android/ARM64）的安装、构建与排障单独见 [DROIDDECK.md](DROIDDECK.md)。架构与协议细节见 [ARCHITECTURE.md](ARCHITECTURE.md)，与作者 v0.6 的能力对照见 [ARCHITECTURE.md](ARCHITECTURE.md) §13，后续可做项见 [ROADMAP.md](ROADMAP.md)。
 
 > 前提：本项目只支持 **SteamOS / Linux**。开发机可以是 Steam Deck，也可以是装了 Decky Loader 的 Linux 桌面环境；Windows / macOS 只能改代码，不能完整运行。
 
@@ -14,7 +14,7 @@
 |---|---|
 | `main.py` | Decky 插件入口：`Plugin` 类持有 Python 侧状态，把 132 个公开 async 方法（Decky callable）薄转发给 `TianyiService` / `server_manager`；主循环周期调用后台维护 |
 | `py_modules/config.py` | 路径常量（下载目录、`~/.local/share/freedeckCY`）、后台维护间隔与日志器（`config.LOG_FILE`，默认 `/tmp/freedeckcy.log`、可用 `FREEDECKCY_LOG_FILE` 覆盖；`RotatingFileHandler` 5 MB × 3） |
-| `py_modules/tianyi_service.py` | **业务内核编排（v0.47.0 **1,004 行**）**：安装计划、下载任务、后台安装、云存档、登录、游玩时长、面板状态缓存、封面解析与缓存、GBA/mGBA 注册；Mods 域已拆到 `mods_flow.py` / `mod_install_flow.py` / `mod_profile_flow.py`，Community 域已拆到 `community_flow.py`，Diagnostics/Storage 域已拆到 `diagnostics_flow.py`，安装/卸载域已拆到 `install_flow.py` / `install_post_flow.py`，云存档域已拆到 `cloud_save_flow.py` / `cloud_save_restore_flow.py` / `cloud_path_flow.py`，登录采集域已拆到 `login_capture_flow.py`，登录/目录/封面/面板已拆到 `login_flow.py` / `catalog_flow.py` / `cover_flow.py` / `panel_flow.py`，任务/已安装/时长/库偏好已拆到 `tasks_flow.py` / `installed_flow.py` / `playtime_flow.py` / `library_flow.py`，本地导入/共享配置/Save Vault 已拆到 `local_import_flow.py` / `profiles_flow.py` / `save_vault_flow.py`；关键函数 `maintenance_tick`（后台维护）、`refresh_tasks`（状态同步）、`_try_recover_task` / `_readd_task_download`（重启恢复 + `changeUri` 原地换链）、`_maybe_schedule_group_post_process` / `_finalize_group_install`（分卷分组）、`_verify_downloaded_file` / `_quarantine_download_file`（完整性校验与自愈）、`_wait_payload_settled` / `_precheck_archive_payload` / `_schedule_archive_repair`（解压前收紧与 `7z t` 失败自动重下）、`retry_task`（失败任务重试）、`preview_uninstall` / `uninstall_installed_game`（卸载预览与 Proton 前缀回收）、`resolve_catalog_cover`（封面优先级链）、`_load_cover_cache` / `_save_cover_cache`（磁盘缓存）、`_auto_register_task_to_steam` / `_auto_register_emulator_to_steam`（GBA 启动脚本与原生快捷方式） |
+| `py_modules/tianyi_service.py` | **业务内核编排（v0.57.0 **1,004 行**）**：安装计划、下载任务、后台安装、云存档、登录、游玩时长、面板状态缓存、封面解析与缓存、GBA/mGBA 注册；Mods 域已拆到 `mods_flow.py` / `mod_install_flow.py` / `mod_profile_flow.py`，Community 域已拆到 `community_flow.py`，Diagnostics/Storage 域已拆到 `diagnostics_flow.py`，安装/卸载域已拆到 `install_flow.py` / `install_post_flow.py`，云存档域已拆到 `cloud_save_flow.py` / `cloud_save_restore_flow.py` / `cloud_path_flow.py`，登录采集域已拆到 `login_capture_flow.py`，登录/目录/封面/面板已拆到 `login_flow.py` / `catalog_flow.py` / `cover_flow.py` / `panel_flow.py`，任务/已安装/时长/库偏好已拆到 `tasks_flow.py` / `installed_flow.py` / `playtime_flow.py` / `library_flow.py`，本地导入/共享配置/Save Vault 已拆到 `local_import_flow.py` / `profiles_flow.py` / `save_vault_flow.py`；关键函数 `maintenance_tick`（后台维护）、`refresh_tasks`（状态同步）、`_try_recover_task` / `_readd_task_download`（重启恢复 + `changeUri` 原地换链）、`_maybe_schedule_group_post_process` / `_finalize_group_install`（分卷分组）、`_verify_downloaded_file` / `_quarantine_download_file`（完整性校验与自愈）、`_wait_payload_settled` / `_precheck_archive_payload` / `_schedule_archive_repair`（解压前收紧与 `7z t` 失败自动重下）、`retry_task`（失败任务重试）、`preview_uninstall` / `uninstall_installed_game`（卸载预览与 Proton 前缀回收）、`resolve_catalog_cover`（封面优先级链）、`_load_cover_cache` / `_save_cover_cache`（磁盘缓存）、`_auto_register_task_to_steam` / `_auto_register_emulator_to_steam`（GBA 启动脚本与原生快捷方式） |
 | `py_modules/mods_flow.py` | **Mods 域 mixin（v0.38.0）**：`ModsFlowMixin`，懒加载模块桥、路径/AppID、元数据、压缩包/URL 下载安全、依赖分析、`list_game_mods`（57 方法） |
 | `py_modules/mod_install_flow.py` | **Mods 安装/加载器 mixin（v0.38.0）**：`ModInstallFlowMixin`，安装/链接安装、加载器生命周期、启停/卸载/Profile 基础操作（24 方法） |
 | `py_modules/mod_profile_flow.py` | **Mods Profile mixin（v0.38.0）**：`ModProfileFlowMixin`，导出/检查/匹配计划/应用 + `MOD_PROFILE_FILE_MAX_BYTES`（10 方法） |
@@ -80,7 +80,7 @@
 | `scripts/doctor.sh` | 环境诊断（只读，`make doctor` 调用）：系统/Python/运行时/Steam/state/日志/端口/网络 |
 | `scripts/normalize_catalog_categories.py` | 原地清洗目录 `categories`（去平台名/去重/模拟器兜底；`--check` 只报告差异） |
 | `scripts/validate_catalog.py` | 目录数据体检（重复/非法链接/空标题/分类混平台名/封面覆盖率/平台分布/总大小；`--strict` 用于 CI） |
-| `tests/` | pytest 单测（3412 个用例；原生库为前端构建验证）：**gamewatch 状态机 / Ludusavi 匹配解析 / 自动上传触发与指纹 / 模拟器存档发现（单游戏 vs 共享、开关）/ 恢复计划 / PSP-PS3-3DS 拆分 / PS1 多碟 m3u**、目录解析/平台筛选/排序、已安装列表/诊断导出/更新检查、**10 平台计划/ROM 查找/wrapper/注册表/BIOS/架构白名单/BIOS 部署与 portable 配置、提交校验/合并、百度扫码/Cookie + OpenAPI 回退（来源识别/二维码/计划/header/授权码交换）**、分类清洗、DroidDeck 检测/Proton 解析/双 Steam 根、VDF、状态存储、云存档版本、安装链路、分组语义、重启恢复、多分卷识别、aria2 运行时、多库识别、卸载/compatdata、**安装可靠性（环境自检/校验/修复/体检/诊断/换源）**、**已安装游戏更新检测/一键更新（目录指纹、旧记录基线、RPC/HTTP 契约、UI 接线）**、安全边界等离线逻辑 |
+| `tests/` | pytest 单测（3417 个用例；原生库为前端构建验证）：**gamewatch 状态机 / Ludusavi 匹配解析 / 自动上传触发与指纹 / 模拟器存档发现（单游戏 vs 共享、开关）/ 恢复计划 / PSP-PS3-3DS 拆分 / PS1 多碟 m3u**、目录解析/平台筛选/排序、已安装列表/诊断导出/更新检查、**10 平台计划/ROM 查找/wrapper/注册表/BIOS/架构白名单/BIOS 部署与 portable 配置、提交校验/合并、百度扫码/Cookie + OpenAPI 回退（来源识别/二维码/计划/header/授权码交换）**、分类清洗、DroidDeck 检测/Proton 解析/双 Steam 根、VDF、状态存储、云存档版本、安装链路、分组语义、重启恢复、多分卷识别、aria2 运行时、多库识别、卸载/compatdata、**安装可靠性（环境自检/校验/修复/体检/诊断/换源）**、**已安装游戏更新检测/一键更新（目录指纹、旧记录基线、RPC/HTTP 契约、UI 接线）**、安全边界等离线逻辑 |
 | `clear_freedeckcy_tasks.sh` | 运维脚本：清空 `state.json` 的 `tasks`（用 `$HOME`，可用 `FREEDECKCY_STATE_FILE` 覆盖路径） |
 | `docs/DROIDDECK.md` | DroidDeck（Android/ARM64）安装、构建、功能支持与排障指南（v0.4.0） |
 | `gl/` | 作者手工囤的数据（历史 CSV、模拟器分享链接），**代码不读**，可忽略 |
@@ -355,7 +355,7 @@ RUNTIME_ONLY=aria2,7z bash scripts/package.sh   # 等价写法（也支持 --onl
 bash scripts/package.sh --help          # 查看全部参数
 ```
 
-- 版本号取自 `package.json` 的 `version` 字段（当前为 `0.37.1`）；
+- 版本号取自 `package.json` 的 `version` 字段（当前为 `0.57.0`）；
 - zip **顶层目录必须是插件目录 `freedeckCY/`**（Decky 本地安装会查找 `顶层目录/plugin.json`，根目录直接放文件会被静默忽略）；其下是 `main.py`、`plugin.json`、`package.json`、`LICENSE`、`README.md`，以及 `dist/`、`py_modules/`、`backend/`、`defaults/`；
 - 打包脚本会排除 `__pycache__`、`*.pyc`、`.DS_Store`、`node_modules`、`.git`、`tests`、`scripts`、`.github`、`docs`、`gl`、`dist-artifacts`（白名单之外的一律不打包）；
 - 默认复用已提交的 `dist/index.js`，不会强制跑 `pnpm build`；需要重新构建前端时用 `bash scripts/package.sh --build-ui`（要求 PATH 里有 pnpm）；
@@ -422,7 +422,7 @@ make test
 
 - `requirements-dev.txt` 在仓库根目录，只需 `pytest` / `pytest-asyncio` / `aiohttp` 等开发依赖；**运行期依赖以 Decky 自带 Python 为准**，不要装进插件环境。
 - 系统 Python 太老（如 3.9）时请用 `python3.12 -m venv .venv`（CI 使用 3.12）。`package.json` 里的 `test` 脚本也是 `python3 -m pytest -q`。
-- 当前共 **3213 个用例**（`pytest --collect-only -q` 实测 3213；Windows 有已知环境失败，Linux/SteamOS 为目标平台）。`tests/test_droiddeck.py` 覆盖 DroidDeck 检测、ARM Proton 解析、双 Steam 根排序与设置项读写；`tests/test_install_reliability.py` 覆盖安装前自检、已安装校验/修复、体检、失败诊断/换源与失败任务批量重试；`tests/test_resume_probe.py` 覆盖 Range 续传探测与恢复重下分支；`tests/test_storage_cleanup.py` / `test_update_install.py` / `test_reinstall.py` 覆盖存储清理、更新准备与批量重装；`tests/test_game_community.py` 覆盖评论/点赞存储、长度限制与权限；`tests/test_community_governance.py` 覆盖昵称、评论点赞/举报、封禁与离线队列 flush；`tests/test_community_flow_mixin.py` 覆盖社区 mixin 的 MRO/20 个方法可达/常量位置/禁止反向 import/行数预算，`tests/test_service_contract.py` 覆盖服务/RPC 公共契约快照（mixin 继承、导入面、各业务域关键方法、RPC 映射）；`tests/test_game_profiles.py` 覆盖启动配置存储/校验、PC 快捷方式应用、模拟器 wrapper、安装时自动应用与重置；`tests/test_shared_profiles.py` 覆盖分享客户端、危险 env 过滤、默认不分享 env、列表/详情/下载/举报与共享配置应用校验；`tests/test_feature_integration.py` 覆盖本地导入/Save Vault/备份/环境健康/统计/评分的 callable 与 service 接线；`tests/test_mod_manager.py` / `tests/test_mod_manager_integration.py` 覆盖 Mod 文件部署/冲突/回滚/Profile 与 callable 接线；`tests/test_mod_archive.py`、`test_mod_loader.py`、`test_mod_metadata.py`、`test_mod_game_state.py`、`test_mod_advanced_integration.py` 覆盖压缩包/加载器/元数据依赖/游戏更新与完整接线；`tests/test_loader_lifecycle_integration.py` 覆盖加载器备份/恢复/卸载/原生 Mod 启停接线；`tests/test_mod_source.py` / `test_mod_source_integration.py` 覆盖 URL 解析/下载/来源记录/安装接线；`tests/test_mod_profile_io.py` / `test_mod_profile_io_integration.py` 覆盖 Profile 导出/检查/导入匹配与接线；`tests/test_local_import.py`、`test_save_vault.py`、`test_backup_migrate.py`、`test_download_queue.py`、`test_emulator_health.py`、`test_playtime_stats.py` 覆盖对应纯后端模块；`tests/test_library_prefs.py` / `test_batch_install.py` / `test_community_client.py` 覆盖收藏/最近/隐藏、批量安装与共享社区客户端；`tests/test_task_center.py` 覆盖任务中心的阶段映射/分组/排序/动作/容错，`tests/test_task_center_service.py` 覆盖服务层与 callable 契约（面板载荷缺失回退、`recent_limit` 收敛、异常兜底），`tests/test_log_path.py` 覆盖 `FREEDECKCY_LOG_FILE` 解析/回退/setup_logger 接线；`tests/test_utils.py` 的端口相关用例依赖真实 socket 与计时，在机器高负载时可能偶发超时失败，重跑即可。
+- 当前共 **3417 个用例**（`pytest --collect-only -q` 实测 3417；Windows 有已知环境失败，Linux/SteamOS 为目标平台）。`tests/test_droiddeck.py` 覆盖 DroidDeck 检测、ARM Proton 解析、双 Steam 根排序与设置项读写；`tests/test_install_reliability.py` 覆盖安装前自检、已安装校验/修复、体检、失败诊断/换源与失败任务批量重试；`tests/test_resume_probe.py` 覆盖 Range 续传探测与恢复重下分支；`tests/test_storage_cleanup.py` / `test_update_install.py` / `test_reinstall.py` 覆盖存储清理、更新准备与批量重装；`tests/test_game_community.py` 覆盖评论/点赞存储、长度限制与权限；`tests/test_community_governance.py` 覆盖昵称、评论点赞/举报、封禁与离线队列 flush；`tests/test_community_flow_mixin.py` 覆盖社区 mixin 的 MRO/20 个方法可达/常量位置/禁止反向 import/行数预算，`tests/test_service_contract.py` 覆盖服务/RPC 公共契约快照（mixin 继承、导入面、各业务域关键方法、RPC 映射）；`tests/test_game_profiles.py` 覆盖启动配置存储/校验、PC 快捷方式应用、模拟器 wrapper、安装时自动应用与重置；`tests/test_shared_profiles.py` 覆盖分享客户端、危险 env 过滤、默认不分享 env、列表/详情/下载/举报与共享配置应用校验；`tests/test_feature_integration.py` 覆盖本地导入/Save Vault/备份/环境健康/统计/评分的 callable 与 service 接线；`tests/test_mod_manager.py` / `tests/test_mod_manager_integration.py` 覆盖 Mod 文件部署/冲突/回滚/Profile 与 callable 接线；`tests/test_mod_archive.py`、`test_mod_loader.py`、`test_mod_metadata.py`、`test_mod_game_state.py`、`test_mod_advanced_integration.py` 覆盖压缩包/加载器/元数据依赖/游戏更新与完整接线；`tests/test_loader_lifecycle_integration.py` 覆盖加载器备份/恢复/卸载/原生 Mod 启停接线；`tests/test_mod_source.py` / `test_mod_source_integration.py` 覆盖 URL 解析/下载/来源记录/安装接线；`tests/test_mod_profile_io.py` / `test_mod_profile_io_integration.py` 覆盖 Profile 导出/检查/导入匹配与接线；`tests/test_local_import.py`、`test_save_vault.py`、`test_backup_migrate.py`、`test_download_queue.py`、`test_emulator_health.py`、`test_playtime_stats.py` 覆盖对应纯后端模块；`tests/test_library_prefs.py` / `test_batch_install.py` / `test_community_client.py` 覆盖收藏/最近/隐藏、批量安装与共享社区客户端；`tests/test_task_center.py` 覆盖任务中心的阶段映射/分组/排序/动作/容错，`tests/test_task_center_service.py` 覆盖服务层与 callable 契约（面板载荷缺失回退、`recent_limit` 收敛、异常兜底），`tests/test_log_path.py` 覆盖 `FREEDECKCY_LOG_FILE` 解析/回退/setup_logger 接线；`tests/test_utils.py` 的端口相关用例依赖真实 socket 与计时，在机器高负载时可能偶发超时失败，重跑即可。
 - CI 在 `.github/workflows/ci.yml` 中运行两个 job：`python`（3.12，pytest）与 `ui`（Node 20 + pnpm，`pnpm build` 并校验 `dist/index.js` 存在），触发条件为 push / pull_request。
 - 新增改动建议：改 `tianyi_service.py` 的恢复/分组逻辑时，优先复用 `tests/test_install_pipeline.py` 里已有的假 aria2 脚手架。
 - **定向回归命令（v0.37.0 起）**：任务中心纯函数 `python -m pytest tests/test_task_center.py -q`、服务层/callable 契约 `python -m pytest tests/test_task_center_service.py -q`、日志路径 `python -m pytest tests/test_log_path.py -q`；一起跑 `python -m pytest tests/test_task_center.py tests/test_task_center_service.py tests/test_log_path.py -q`。这几个模块不联网、不写状态目录，适合改任务阶段/动作或 `config.py` 日志逻辑后先跑。
@@ -1322,8 +1322,8 @@ python -m pytest tests/test_installed_updates.py tests/test_installed_updates_rp
 
 - **资源源**：天翼云盘 + 百度网盘扫码/Cookie（OpenAPI 可选回退）均已实现；模拟器资源在首次安装时按需下载；独立 Web 提交/管理系统不在本仓库、不进插件包。
 - **仅支持 SteamOS / Linux（含 DroidDeck 的 proot 环境）**：依赖 `7zz`、Proton、Steam 的 Linux 目录结构；Windows / macOS 无法运行。Steam 根目录支持原生 / Flatpak / **DroidDeck 双客户端**，SD 卡/第二块盘通过 `libraryfolders.vdf` 扫描。
-- **作者已停止维护**：上游不再更新，接口失效只能自行修；上游 release 与本仓库版本存在代差；本仓库当前 0.27.20 已领先上游。
-- **本仓库已是完整维护版**：`package.json` 版本 0.27.20，功能以本仓库文档为准；上游 v0.6 仅作历史对照。
+- **作者已停止维护**：上游不再更新，接口失效只能自行修；上游 release 与本仓库版本存在代差；本仓库当前 0.57.0 已领先上游。
+- **本仓库已是完整维护版**：`package.json` 版本 0.57.0，功能以本仓库文档为准；上游 v0.6 仅作历史对照。
 - **DroidDeck 适配未真机验证**：ARM64 运行环境、FEX/ARM Proton、Android 存储映射都可能有差异；实测失败时优先参考 [DROIDDECK.md](DROIDDECK.md) 的排障与日志收集。
 - **目录数据需保持干净**：新增/合并目录后必须跑 `make normalize-catalog` 与 `make validate-catalog`（CI 对内置目录执行 `--strict`）；「模拟器」是清洗后的兜底分类，不是真实游戏分类。
 - **目录导入/回滚（v0.50.0 / v0.57.0）**：手动导入只校验结构/必需列/链接域名/`game_id` 唯一/有效条目数，不验证资源可下载性；回滚只回最近一份 `catalog.csv.bak-*`，`bak` / `before-rollback` 备份各最多保留 5 份；导入源等于当前目录文件会被拒绝；导入清单存插件状态目录（不写仓库 `defaults/`），升级/重装插件保留；服务器目录更新只认内置/设置的服务地址与 Ed25519 签名，不接受任意第三方 URL。
@@ -1403,7 +1403,7 @@ python -m pytest tests/test_installed_updates.py tests/test_installed_updates_rp
 
 ## 10. 提交前检查清单
 
-- [ ] `make test`（或 `.venv/bin/pytest -q`）全绿（当前 3213 用例）；
+- [ ] `make test`（或 `.venv/bin/pytest -q`）全绿（当前 3417 用例）；
 - [ ] 改动运行期/Steam/卸载相关代码后，跑一次 `make doctor` 确认环境自检正常；
 - [ ] 改了目录数据后跑 `make normalize-catalog` 与 `make validate-catalog`（CI 会跑 `--strict`）；
 - [ ] 改目录导入/回滚后跑 `pytest tests/test_catalog_import.py tests/test_catalog_import_hardening.py -q`，确认校验失败不落盘、成功后 `catalog.csv.bak-*` 存在、回滚保留 `before-rollback` 副本、导入源等于当前目录文件被拒绝、备份份数有上限；
@@ -1418,10 +1418,10 @@ python -m pytest tests/test_installed_updates.py tests/test_installed_updates_rp
 - [ ] 改 3DS Flatpak/启动脚本后跑 `tests/test_emulator.py -q` 的 flatpak/wrapper 用例；确认 `emulators.3ds.source` 与 wrapper 的 XWayland env；已有 3DS 记录会由后台 repair 重写；
 - [ ] 改库页时长逻辑后验证：原版 Steam 游戏详情页无块、插件游戏有块；`get_library_game_time_stats` 对未托管返回 `managed=false` 且不查 HLTB；`pytest tests/test_diagnostics.py -q`；
 - [ ] 改原生库返回逻辑后验证三种路径：modal「返回」、modal「Steam 库」、route「返回」；v0.27.3 起顶部工具栏非 sticky，验证返回按钮/滚动后按钮行为即可；必要时用 `Navigation.NavigateBack` 回退验证；
-- [ ] 改原生库入口/百度 QR 后跑 `pnpm build`、重载插件：确认插件版本 0.27.20、点游戏库走 modal；QR 超时日志包含 `Baidu QR ...`；
+- [ ] 改原生库入口/百度 QR 后跑 `pnpm build`、重载插件：确认插件版本 0.57.0、点游戏库走 modal；QR 超时日志包含 `Baidu QR ...`；
 - [ ] 改原生库布局/输入后，用真机 CEF 验最左卡左右焦点环、顶部蓝框、A/B/方向键、触控板滚动、详情操作栏完整可见；
 - [ ] 改诊断后跑 `pytest tests/test_diagnostics.py -q`，确认 checks 结构/summary；导出包含 `self-check.json` 且权限 0600；
-- [ ] 改原生库后跑 `pnpm build`、重载插件；确认 `/freedeckcy/library` 路由、搜索/筛选/分页、安装确认与已安装动作；`make test` 仍 724；
+- [ ] 改原生库后跑 `pnpm build`、重载插件；确认 `/freedeckcy/library` 路由、搜索/筛选/分页、安装确认与已安装动作；`make test` 仍 3417；
 - [ ] 改存储检测后跑 `pytest tests/test_storage_options.py -q`，确认系统挂载过滤、外置目录/容量字段；QAM 路径页按钮能切换且刷新；
 - [ ] 改扫描已安装后跑 `pytest tests/test_install_pipeline.py -q`（扫描回填/自动补快捷方式用例），确认只扫一层、path/game_id 去重、同名同 exe 不重复、PC exe 查找与模拟器 wrapper；Steam 重启后再核对 `shortcuts.vdf`；
 - [ ] 改百度相关代码后跑 `python -m pytest tests/test_baidu_integration.py tests/test_baidu_openapi_client.py tests/test_baidu_client.py -q`（mock HTTP/扫码，不联网）；确认扫码 Cookie 只存 state、不写日志/诊断；

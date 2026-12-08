@@ -32,11 +32,11 @@ A **Decky Loader plugin** for the Steam Deck: using resource catalogs from Tiany
 |---|---|
 | Current version | **0.57.0** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
 | Code baseline | Forked from upstream Freedeck's early version (0.2) dated 2026-02; upstream is no longer maintained |
-| Tests | **3412 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
+| Tests | **3417 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
 | CI | Python tests / UI build / frontend hooks scope check / x86_64 and aarch64 runtime smoke tests |
 | Data directory | `~/.local/share/freedeckCY/` (`state.json` permissions 0600, directory 0700) |
 | Resource catalog | `defaults/tianyi_catalog/freedeckcy_catalog.csv` (7084 entries) |
-| Web system | A separate project, not in this repository and not included in the plugin package; the plugin only pulls and verifies the server CSV via `catalog_url` |
+| Web system | A separate project, not in this repository and not included in the plugin package; currently **Web 1.20.0** (public discovery page/API, admin audit log with CSV export, manual/daily auto data backups, read-only backup verification, storage overview); the plugin only pulls and verifies the server CSV via `catalog_url` |
 
 ### Documentation Index
 
@@ -222,7 +222,7 @@ pnpm check:ui       # hooks dependency scope check
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q          # or make test; currently 3412 cases
+.venv/bin/pytest -q          # or make test; currently 3417 cases
 make check-ui                # frontend hooks scope check
 make doctor                  # environment diagnostics (read-only)
 make package-droiddeck       # ARM64 package
@@ -319,7 +319,7 @@ submissions/                Repository game submission JSON / schema
 backend/*.js                Node fallback scripts (share resolver, cloud-save upload; Python is the default)
 scripts/                    Runtime fetching/packaging/diagnostics/catalog validation/submission merging
 docs/                       Architecture/development/roadmap/DroidDeck
-tests/                      pytest cases (3412)
+tests/                      pytest cases (3417)
 CHANGELOG.md                Version changes
 Makefile                    runtime / package / package-droiddeck / test / check-ui / doctor / ...
 ```
@@ -344,6 +344,8 @@ The plugin is only responsible for:
 - signature verification and SHA256 checks.
 
 Since Web 1.4.0, the submission form supports separate Tianyi Cloud Drive and Baidu Netdisk links; once approved, it generates one or two catalog records (`server=t` / `server=b`).
+
+Since Web 1.20.0, the admin backend provides an operation audit log (filters + CSV export), data backups (manual zip, daily auto backups keeping the latest 7, upgrade backups keeping the latest 5), read-only backup verification and a storage overview; the public page provides profile discovery, ratings and popular sorting.
 
 ## Game Submissions (Repository)
 

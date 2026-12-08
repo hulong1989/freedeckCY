@@ -32,11 +32,11 @@ Steam Deck 的 **Decky Loader 插件**：用天翼云盘 / 百度网盘资源清
 |---|---|
 | 当前版本 | **0.57.0**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
 | 代码基线 | 从上游 Freedeck 2026-02 的早期版本（0.2）fork；上游已停止维护 |
-| 测试 | **3412 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
+| 测试 | **3417 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
 | CI | Python 测试 / UI 构建 / 前端 hooks 作用域检查 / x86_64 与 aarch64 运行时冒烟 |
 | 数据目录 | `~/.local/share/freedeckCY/`（`state.json` 权限 0600，目录 0700） |
 | 资源目录 | `defaults/tianyi_catalog/freedeckcy_catalog.csv`（7084 条） |
-| Web 系统 | 独立项目，不在本仓库、不进入插件包；插件只通过 `catalog_url` 拉取并验签服务器 CSV |
+| Web 系统 | 独立项目，不在本仓库、不进入插件包；当前 **Web 1.20.0**（公共配置发现页/API、管理审计日志与 CSV 导出、手动/每日自动数据备份、备份只读校验、存储概览）；插件只通过 `catalog_url` 拉取并验签服务器 CSV |
 
 ### 文档索引
 
@@ -224,7 +224,7 @@ pnpm check:ui       # hooks 依赖作用域检查
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q          # 或 make test，当前 3412 个用例
+.venv/bin/pytest -q          # 或 make test，当前 3417 个用例
 make check-ui                # 前端 hooks 作用域检查
 make doctor                  # 环境诊断（只读）
 make package-droiddeck       # ARM64 包
@@ -321,7 +321,7 @@ submissions/                仓库游戏提交 JSON / schema
 backend/*.js                Node 回退脚本（分享解析兜底、云存档上传；默认走纯 Python）
 scripts/                    运行时获取/打包/诊断/目录校验/提交合并
 docs/                       架构/开发/路线图/DroidDeck
-tests/                      pytest 用例（3412 个）
+tests/                      pytest 用例（3417 个）
 CHANGELOG.md                版本变更
 Makefile                    runtime / package / package-droiddeck / test / check-ui / doctor / ...
 ```
@@ -346,6 +346,8 @@ Makefile                    runtime / package / package-droiddeck / test / check
 - 验签与 SHA256 校验。
 
 Web 1.4.0 起，提交表单支持分别填写天翼云盘链接和百度网盘链接；审核通过生成一条或两条目录记录（`server=t` / `server=b`）。
+
+Web 1.20.0 起，后台提供管理员操作审计日志（筛选 + CSV 导出）、数据备份（手动 zip、每日自动备份保留最近 7 份、升级备份保留最近 5 份）、备份只读校验与存储概览；公共页提供配置发现、评分与热门排序。
 
 ## 游戏提交（仓库）
 
