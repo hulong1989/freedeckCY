@@ -847,7 +847,7 @@ UI 有两处入口：设置页新增「环境」Tab（`InstallPreflightSection`�
 - 前端：分享弹窗（env key 默认全不选）、社区配置列表、只读预览、应用/举报；平台不匹配禁用应用。
 - 边界：下载量仅调用计数；公开列表无读限流；环境变量值一旦分享即公开（UI 警告）；管理员审批是唯一发布闸门。
 
-### 5.27 库扩展与数据安全（v0.36.0，Web 1.18.0）
+### 5.27 库扩展与数据安全（v0.36.0，Web 1.19.0）
 
 - **本地导入** `local_import.py`：扫描下载/安装根，识别 11 平台/模拟器、标题匹配目录、去重；设置页「工具 → 本地导入」扫描并导入可导入项（ROM 记录/快捷方式；压缩包 planned）。
 - **Save Vault** `save_vault.py`：`<DECKY_SEND_DIR>/save_vault` 版本索引；详情页列出/创建/删除快照、只读恢复计划；不复制存档。
@@ -855,8 +855,8 @@ UI 有两处入口：设置页新增「环境」Tab（`InstallPreflightSection`�
 - **环境健康** `emulator_health.py`：检查安装/版本/BIOS/固件/keys，输出 issue 与只读修复建议；不下载/不写。
 - **游玩统计** `playtime_stats.py`：周/月/全部时长、Top、平台/最近；设置页「工具」展示。
 - **下载队列** `download_queue.py`：只读统计/列表；不替换 aria2 执行链路。
-- **共享配置评分**：插件 `rate_tianyi_shared_profile` 对接 Web 1.18.0 `/api/profiles/{id}/rate`；卡片显示平均分/人数/我的评分/兼容标签/适配版本。
-- **Web 1.18.0**：评分表、热门排序、兼容标签、公共配置发现页/API，以及管理员数据备份 zip（DB/目录/更新清单/升级历史 + manifest 校验）。
+- **共享配置评分**：插件 `rate_tianyi_shared_profile` 对接 Web 1.19.0 `/api/profiles/{id}/rate`；卡片显示平均分/人数/我的评分/兼容标签/适配版本。
+- **Web 1.19.0**：评分表、热门排序、兼容标签、公共配置发现页/API，以及管理员数据备份 zip（DB/目录/更新清单/升级历史 + manifest 校验）。
 - 边界：本地导入压缩包只记录 planned；Save Vault 只存元数据；备份默认 dry-run；健康检查只读；评分/下载量可被刷，需后台治理。
 
 ### 5.28 本地 Mod 管理器（v0.36.0，P0）
