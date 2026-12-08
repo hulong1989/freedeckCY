@@ -597,6 +597,7 @@ async def handle_settings_set(request: web.Request, plugin: Any) -> web.Response
             auto_install=body.get("auto_install"),
             auto_restart_steam=body.get("auto_restart_steam"),
             proton_tool=body.get("proton_tool"),
+            auto_check_updates=body.get("auto_check_updates"),
             cloud_save_auto_upload=body.get("cloud_save_auto_upload"),
             cloud_save_include_emulators=body.get("cloud_save_include_emulators"),
         )

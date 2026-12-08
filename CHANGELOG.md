@@ -15,6 +15,17 @@
 - 新增 `docs/CLOUD_UPLOAD_PROTOCOL.md`、`tests/test_cloud_crypto.py`、`tests/test_cloud_upload_py.py`、`tests/test_share_resolver_py.py`、`tests/test_cloud_impl_switch.py`、`tests/test_packaging_runtime.py`。
 - 2951 → **3213 tests**（Linux CI）；Node 移除的下一步是把默认 runtime/Release 切到无 node 构建。
 
+## v0.56.0
+
+### 后台自动检查游戏更新
+
+- 新增设置 `auto_check_updates`（默认开启）：服务启动 45 秒后及每 6 小时后台调用 `check_installed_updates()`，自动建立旧记录基线并刷新可更新数量。
+- 面板状态新增 `installed_updates`：`{count, checked, updated_at, message}`，供 QAM/本地页面展示最近检查结果。
+- QAM 设置 → 安装行为新增「自动检查游戏更新」开关；关闭后仅手动「检查更新」生效。
+- 后台检查失败只记日志，不阻塞启动/面板；任务在 `shutdown()` 中取消。
+- 新增 `tests/test_auto_update_check.py`（4 个用例）。
+- 3404 → **3408 tests**。
+
 ## v0.55.0
 
 ### 已安装游戏更新检测 + 一键更新

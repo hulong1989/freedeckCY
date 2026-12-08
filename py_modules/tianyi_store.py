@@ -161,6 +161,8 @@ class TianyiSettings:
     auto_restart_steam: bool = False
     # Proton 兼容工具：auto=按环境自动判断（DroidDeck 用 ARM 工具），none=不写映射
     proton_tool: str = "auto"
+    # 定期在后台检查已安装游戏是否有目录更新（默认开启）
+    auto_check_updates: bool = True
     # 游戏退出后自动上传云存档
     cloud_save_auto_upload: bool = True
     # 云存档上传时是否包含模拟器存档（GBA/PSP/NDS/PS1/FC/MD/3DS/PS2/PS3/Switch）
@@ -185,6 +187,7 @@ class TianyiSettings:
             auto_install=_to_bool(raw.get("auto_install", True), True),
             auto_restart_steam=_to_bool(raw.get("auto_restart_steam", False), False),
             proton_tool=str(raw.get("proton_tool", "auto") or "auto").strip() or "auto",
+            auto_check_updates=_to_bool(raw.get("auto_check_updates", True), True),
             cloud_save_auto_upload=_to_bool(raw.get("cloud_save_auto_upload", True), True),
             cloud_save_include_emulators=_to_bool(raw.get("cloud_save_include_emulators", True), True),
             catalog_url=str(raw.get("catalog_url", "") or "").strip(),
@@ -533,6 +536,7 @@ class TianyiStateStore:
         auto_install: Optional[bool] = None,
         auto_restart_steam: Optional[bool] = None,
         proton_tool: Optional[str] = None,
+        auto_check_updates: Optional[bool] = None,
         cloud_save_auto_upload: Optional[bool] = None,
         cloud_save_include_emulators: Optional[bool] = None,
         catalog_url: Optional[str] = None,
@@ -557,6 +561,8 @@ class TianyiStateStore:
                 self.settings.auto_restart_steam = bool(auto_restart_steam)
             if proton_tool is not None:
                 self.settings.proton_tool = str(proton_tool).strip() or "auto"
+            if auto_check_updates is not None:
+                self.settings.auto_check_updates = bool(auto_check_updates)
             if cloud_save_auto_upload is not None:
                 self.settings.cloud_save_auto_upload = bool(cloud_save_auto_upload)
             if cloud_save_include_emulators is not None:

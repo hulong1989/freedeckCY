@@ -23,7 +23,7 @@
 | 3 | 云存档 plan/apply 与 HTTP handler 测试 | ✅ P1 已完成（v0.46.0） | 中 | 52 个 plan/apply 用例 + 10 个 HTTP handler 契约测试 |
 | 4 | 去掉 node 依赖（纯 Python 实现） | ✅ 完成（v0.48.0） | 中 | 纯 Python 云上传/分享已落地，默认 Release 已切无 node（约 10.9MB），Node 仅回退（`FREEDECKCY_CLOUD_IMPL`） |
 | 5 | release 自动化工作流 | ✅ 完成（v0.37.1；v0.48.0 起默认无 node） | 小 | tag 触发 GitHub Release，产出 x86_64/aarch64 zip + sha256 |
-| 6 | ~~资源清单更新机制~~ ✅（手动导入 v0.50.0 / 回滚 v0.55.0） | ~~P2~~ | 中 | 校验/备份/原子替换 + 回滚；服务器目录更新带 Ed25519 验签 |
+| 6 | ~~资源清单更新机制~~ ✅（手动导入 v0.50.0 / 回滚 v0.56.0） | ~~P2~~ | 中 | 校验/备份/原子替换 + 回滚；服务器目录更新带 Ed25519 验签 |
 | 7 | ~~诊断页~~ ✅（v0.22.0） | ~~P2~~ | ~~中~~ | 用户能自助定位"为什么装不上"——已落地 QAM「诊断」页 |
 | 8 | ~~i18n（前端）~~ ✅ 部分完成（v0.28.14） | ~~P2~~ | 中 | 中英文可切换（首次选择 + localStorage + 集中词表）；Python 错误消息未错误码化 |
 | — | 移植 release 的资源池 / 上游专有实现 | **明确不做** | — | 百度/模拟器已独立实现；资源池合规与维护风险大于收益 |
@@ -114,13 +114,13 @@
 
 ---
 
-## 6. 资源清单更新机制（P2 ✅ 手动导入 v0.50.0 / 回滚 v0.55.0）
+## 6. 资源清单更新机制（P2 ✅ 手动导入 v0.50.0 / 回滚 v0.56.0）
 
-**现状（v0.55.0 后）**：资源清单默认仍随插件分发（`defaults/tianyi_catalog/*.csv`），但已不再只能改仓库重发版：
+**现状（v0.56.0 后）**：资源清单默认仍随插件分发（`defaults/tianyi_catalog/*.csv`），但已不再只能改仓库重发版：
 
 - **服务器目录更新**（v0.26.19 / 验签 v0.26.24）：设置「目录服务器 CSV 地址」或 `FREEDECKCY_CATALOG_CSV_URL` 指定 CSV（未填用内置地址），启动时自动检查；用 ETag / Last-Modified + SHA256 判断变化，比对 `catalog.csv.sig`（Ed25519 内置公钥）验签，失败保留旧目录；替换前保留 `catalog.csv.bak-<时间戳>`；
 - **手动导入本地 CSV**（v0.50.0）：QAM 设置 → 路径 → 游戏目录填写本地 CSV 路径 → 「校验并导入本地目录」；校验表头（`game_id/title/down_url/openpath`）、每行标题与分享链接域名、`game_id` 唯一、有效条目 ≥ 10、文件 ≤ 64MB → 备份旧清单 → 临时文件 + `os.replace` 原子替换状态目录 `catalog.csv` → 立即重载；失败时旧清单保持不变；RPC `import_tianyi_catalog_csv(path, dry_run=False)`，HTTP `POST /api/tianyi/catalog/import`；
-- **回滚**（v0.55.0）：读取最近一份 `catalog.csv.bak-<时间戳>`，重校验后原子恢复；回滚前把当前清单另存 `catalog.csv.before-rollback-<时间戳>`；服务器目录更新与手动导入共用同一套备份，二者都可回滚；RPC `rollback_tianyi_catalog`，HTTP `POST /api/tianyi/catalog/rollback`；
+- **回滚**（v0.56.0）：读取最近一份 `catalog.csv.bak-<时间戳>`，重校验后原子恢复；回滚前把当前清单另存 `catalog.csv.before-rollback-<时间戳>`；服务器目录更新与手动导入共用同一套备份，二者都可回滚；RPC `rollback_tianyi_catalog`，HTTP `POST /api/tianyi/catalog/rollback`；
 - **健壮性硬化**：拒绝“导入源就是当前目录文件”（含符号链接/硬链接指向同一文件，dry-run 也拒绝）；`catalog.csv.bak-*` 与 `catalog.csv.before-rollback-*` 各保留最近 5 份；备份/原子替换不跟随符号链接；替换后重载失败会自动恢复旧目录，保证“导入/回滚失败不破坏当前清单”；
 - 更新过程有日志与 QAM 结果提示；不引入后台常驻网络请求（服务器目录仅在启动/手动触发时检查）。
 
@@ -416,4 +416,4 @@
 - 架构与问题清单：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 与作者 v0.6 的能力对照：[ARCHITECTURE.md](ARCHITECTURE.md) §13
 - 本地开发、调试、故障排查：[DEVELOPMENT.md](DEVELOPMENT.md)
-- 当前测试基线：`make test` → 3404 tests（Linux CI；2026-12 v0.48.0）
+- 当前测试基线：`make test` → 3408 tests（Linux CI；2026-12 v0.48.0）

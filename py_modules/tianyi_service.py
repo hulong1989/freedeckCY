@@ -264,6 +264,8 @@ class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProf
         self._launcher_repair_done = False
         self._catalog_auto_update_task: Optional[asyncio.Task] = None
         self._catalog_update_notice: Dict[str, Any] = {}
+        self._installed_update_check_task: Optional[asyncio.Task] = None
+        self._installed_updates_notice: Dict[str, Any] = {}
         self._baidu_device_lock = asyncio.Lock()
         self._baidu_device_login: Dict[str, Any] = {}
         self._baidu_qr_lock = asyncio.Lock()
@@ -394,6 +396,7 @@ class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProf
             catalog_url = str(getattr(config, "DEFAULT_CATALOG_CSV_URL", "") or "").strip()
         if catalog_url.startswith(("http://", "https://")):
             self._catalog_auto_update_task = asyncio.create_task(self._auto_update_catalog(catalog_url))
+        self._schedule_installed_update_check()
 
     async def shutdown(self) -> None:
         """关闭后台资源。"""
@@ -408,6 +411,13 @@ class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProf
         async with self._qr_login_lock:
             await self._close_qr_login_context_locked()
         await self._finalize_active_playtime_sessions(reason="service_shutdown")
+        if self._installed_update_check_task and not self._installed_update_check_task.done():
+            self._installed_update_check_task.cancel()
+            try:
+                await self._installed_update_check_task
+            except BaseException:
+                pass
+        self._installed_update_check_task = None
         if self._launcher_repair_task and not self._launcher_repair_task.done():
             self._launcher_repair_task.cancel()
             try:
@@ -642,6 +652,7 @@ class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProf
         auto_install: Optional[bool] = None,
         auto_restart_steam: Optional[bool] = None,
         proton_tool: Optional[str] = None,
+        auto_check_updates: Optional[bool] = None,
         cloud_save_auto_upload: Optional[bool] = None,
         cloud_save_include_emulators: Optional[bool] = None,
         catalog_url: Optional[str] = None,
@@ -686,6 +697,7 @@ class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProf
             auto_install=True,
             auto_restart_steam=auto_restart_steam,
             proton_tool=proton_tool,
+            auto_check_updates=auto_check_updates,
             cloud_save_auto_upload=cloud_save_auto_upload,
             cloud_save_include_emulators=cloud_save_include_emulators,
             catalog_url=catalog_url,

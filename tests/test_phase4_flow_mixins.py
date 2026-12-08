@@ -36,7 +36,7 @@ INSTALLED = {
     "installed_health_report", "repair_installed_game", "reinstall_installed_game",
     "reinstall_installed_games", "_normalize_scan_title", "_find_scanned_executable",
     "scan_installed_games", "open_installed_folder",
-    "check_installed_updates", "update_installed_game",
+    "check_installed_updates", "update_installed_game", "_schedule_installed_update_check",
 }
 PLAYTIME = {
     "_installed_record_session_key", "_derive_tianyi_launch_token", "_snapshot_record_playtime",

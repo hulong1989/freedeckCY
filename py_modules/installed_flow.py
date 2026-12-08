@@ -73,6 +73,10 @@ def _invalidate_installed_cache(service: Any) -> None:
         pass
 
 
+AUTO_UPDATE_CHECK_INITIAL_DELAY_SECONDS = 45.0
+AUTO_UPDATE_CHECK_INTERVAL_SECONDS = 6 * 3600.0
+
+
 class InstalledFlowMixin:
     """已安装游戏编排；由 TianyiService 继承。"""
 
@@ -178,6 +182,39 @@ class InstalledFlowMixin:
             items.append(view)
         return {"total": len(items), "items": items}
 
+    def _schedule_installed_update_check(self) -> None:
+        """Start the periodic installed-game update check when enabled."""
+        if not bool(getattr(self.store.settings, "auto_check_updates", True)):
+            return
+        existing = getattr(self, "_installed_update_check_task", None)
+        if existing is not None and not existing.done():
+            return
+
+        async def _run() -> None:
+            await asyncio.sleep(AUTO_UPDATE_CHECK_INITIAL_DELAY_SECONDS)
+            while True:
+                try:
+                    data = await self.check_installed_updates()
+                    self._installed_updates_notice = {
+                        "count": len(data.get("updates") or []),
+                        "checked": int(data.get("checked", 0) or 0),
+                        "updated_at": _now_wall_ts(),
+                        "message": str(data.get("message", "") or ""),
+                    }
+                    self._invalidate_panel_cache()
+                    config.logger.info(
+                        "auto installed update check: checked=%s updates=%s",
+                        data.get("checked"),
+                        len(data.get("updates") or []),
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    config.logger.warning("auto installed update check failed: %s", exc)
+                await asyncio.sleep(AUTO_UPDATE_CHECK_INTERVAL_SECONDS)
+
+        self._installed_update_check_task = asyncio.create_task(_run())
+
     async def check_installed_updates(self) -> Dict[str, Any]:
         """检查已安装游戏在目录中是否有更新（只比对本地目录指纹，不联网）。
 
@@ -228,6 +265,12 @@ class InstalledFlowMixin:
             message = "已安装游戏均为最新版本"
         else:
             message = "还没有已安装游戏，无法检查更新"
+        self._installed_updates_notice = {
+            "count": len(updates),
+            "checked": len(records),
+            "updated_at": _now_wall_ts(),
+            "message": message,
+        }
         return {
             "checked": len(records),
             "updates": updates,

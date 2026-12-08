@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **关于本项目**：freedeckCY 是 [Freedeck](https://github.com/panyiwei-home/Freedeck) 的衍生分支（fork），
-> 版本号从 **0.1.0** 起步、当前 **0.55.0**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
+> 版本号从 **0.1.0** 起步、当前 **0.56.0**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
 > 与上游的差异（已对齐 / 我们更强 / 不采纳）见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §13。
 >
 > 交流 QQ 群：**1136434612**（使用交流 / 问题反馈，加群请备注 freedeckCY）
@@ -30,9 +30,9 @@ Steam Deck 的 **Decky Loader 插件**：用天翼云盘 / 百度网盘资源清
 
 | | 说明 |
 |---|---|
-| 当前版本 | **0.55.0**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
+| 当前版本 | **0.56.0**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
 | 代码基线 | 从上游 Freedeck 2026-02 的早期版本（0.2）fork；上游已停止维护 |
-| 测试 | **3404 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
+| 测试 | **3408 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
 | CI | Python 测试 / UI 构建 / 前端 hooks 作用域检查 / x86_64 与 aarch64 运行时冒烟 |
 | 数据目录 | `~/.local/share/freedeckCY/`（`state.json` 权限 0600，目录 0700） |
 | 资源目录 | `defaults/tianyi_catalog/freedeckcy_catalog.csv`（7084 条） |
@@ -69,8 +69,8 @@ Steam Deck 的 **Decky Loader 插件**：用天翼云盘 / 百度网盘资源清
   - 卡片显示来源：`大小 · 天翼云盘 / 百度网盘`。
 - **下载安装链路**：aria2 多连接下载（默认 16 分片）→ 7zz 解压 → 自动写 Steam 快捷方式、Proton 兼容映射与封面。
 - **分卷/多包**：识别 `.7z.001` / `.part1.rar` / `.z01+zip` 等常见分卷，全部下完才安装，只解主卷、只注册一次 Steam。
-- **目录 CSV 手动导入（v0.55.0）**：校验、备份旧清单、原子替换；QAM 设置 → 路径可直接导入本地 CSV。
-- **安装后自动重启 Steam（可选，v0.55.0）**：默认关闭；开启后写入快捷方式即自动重启 Steam，新游戏立即出现在库中。
+- **目录 CSV 手动导入（v0.56.0）**：校验、备份旧清单、原子替换；QAM 设置 → 路径可直接导入本地 CSV。
+- **安装后自动重启 Steam（可选，v0.56.0）**：默认关闭；开启后写入快捷方式即自动重启 Steam，新游戏立即出现在库中。
 - **断点与恢复**：aria2 运行时元数据落盘；插件重载附着老进程，会话丢失时按文件路径认领 + 原直链换链续传；恢复前探测 Range，不支持续传的线路会隔离半成品并从 0 重下。
 - **完整性保护**：按资源清单大小比对落盘结果；异常先隔离并自愈重下。解压前 `7z t` 校验（best-effort），损坏包自动重下一次。
 - **解压保护**：等待 `.aria2` 释放、大小稳定后再解压；空文件/HTML 错误页提前拦截。
@@ -170,8 +170,8 @@ Releases 提供带运行时二进制的安装包（默认无 Node）：
 
 | 包 | 适用设备 |
 |---|---|
-| `freedeckCY-v0.55.0.zip` | Steam Deck / x86_64 Linux |
-| `freedeckCY-v0.55.0-arm64.zip` | DroidDeck / Android ARM64 |
+| `freedeckCY-v0.56.0.zip` | Steam Deck / x86_64 Linux |
+| `freedeckCY-v0.56.0-arm64.zip` | DroidDeck / Android ARM64 |
 
 下载后使用 **Decky → 开发者 → 从文件安装插件**，选择对应 zip，重启 Decky Loader。
 校验值见 Release 中的 `.sha256` 文件。
@@ -182,7 +182,7 @@ Releases 提供带运行时二进制的安装包（默认无 Node）：
 git clone <this-repo> freedeckCY && cd freedeckCY
 make runtime              # 下载 aria2c / 7zz / node 到 defaults/runtime/
 make runtime RUNTIME_ONLY=aria2,7z   # 不下载 node（纯 Python 云实现）
-make package              # 产出 dist-artifacts/freedeckCY-v0.55.0.zip
+make package              # 产出 dist-artifacts/freedeckCY-v0.56.0.zip
 ```
 
 ### 方式 C：DroidDeck / ARM64
@@ -224,7 +224,7 @@ pnpm check:ui       # hooks 依赖作用域检查
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q          # 或 make test，当前 3404 个用例
+.venv/bin/pytest -q          # 或 make test，当前 3408 个用例
 make check-ui                # 前端 hooks 作用域检查
 make doctor                  # 环境诊断（只读）
 make package-droiddeck       # ARM64 包
@@ -321,7 +321,7 @@ submissions/                仓库游戏提交 JSON / schema
 backend/*.js                Node 回退脚本（分享解析兜底、云存档上传；默认走纯 Python）
 scripts/                    运行时获取/打包/诊断/目录校验/提交合并
 docs/                       架构/开发/路线图/DroidDeck
-tests/                      pytest 用例（3404 个）
+tests/                      pytest 用例（3408 个）
 CHANGELOG.md                版本变更
 Makefile                    runtime / package / package-droiddeck / test / check-ui / doctor / ...
 ```
@@ -363,7 +363,7 @@ Web 1.4.0 起，提交表单支持分别填写天翼云盘链接和百度网盘�
 - **云盘接口不稳定**：天翼私有签名、百度网页接口都可能随官方调整失效。
 - **百度登录**：Cookie 失效后需要重新扫码；转存受账号空间/接口配额/安全验证影响；临时文件删除失败不影响已下载文件。
 - **云存档真机冒烟**：python3 scripts/cloud_smoke.py / make cloud-smoke，见 [docs/CLOUD_SMOKE.md](docs/CLOUD_SMOKE.md)。
-- **云存档**：v0.55.0 起上传/恢复默认走纯 Python，Node 仅作回退（默认 Release 不含 node）；PS1/PS2 记忆卡、Switch 存档目录仍可能无法按游戏拆分。
+- **云存档**：v0.56.0 起上传/恢复默认走纯 Python，Node 仅作回退（默认 Release 不含 node）；PS1/PS2 记忆卡、Switch 存档目录仍可能无法按游戏拆分。
 - **模拟器**：首次安装需联网下载官方包；PS1/PS2 BIOS、PS3 固件、3DS system files、Switch keys 需自备；3DS/PS2/PS3 仅 x86_64。
 - **DroidDeck**：ARM64 适配尚未完整真机验证。
 - **更新**：需要 Web 1.3.0+ 发布签名清单；服务器不可用时才回退 GitHub。更新包固定写入 `~/Downloads`。

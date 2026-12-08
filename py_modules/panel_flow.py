@@ -227,6 +227,7 @@ class PanelFlowMixin:
             "power_diagnostics": power_diagnostics,
             "steam_restart": dict(self._steam_restart_pending or {"pending": False}),
             "catalog_update_notice": dict(self._catalog_update_notice or {}),
+            "installed_updates": dict(self._installed_updates_notice or {"count": 0, "checked": 0, "updated_at": 0}),
         }
 
     async def get_task_center(self, *, recent_limit: int = 20) -> Dict[str, Any]:

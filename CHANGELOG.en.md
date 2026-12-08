@@ -16,6 +16,17 @@
 - New `docs/CLOUD_UPLOAD_PROTOCOL.md`, `tests/test_cloud_crypto.py`, `tests/test_cloud_upload_py.py`, `tests/test_share_resolver_py.py`, `tests/test_cloud_impl_switch.py`, `tests/test_packaging_runtime.py`.
 - 2951 → **3213 tests**; the next step is switching the default runtime/Release build to node-free.
 
+## v0.56.0
+
+### Periodic installed-game update checks
+
+- New `auto_check_updates` setting (default on): after a 45-second warm-up and every 6 hours the service calls `check_installed_updates()` in the background, baselining legacy records and refreshing the update count.
+- Panel state gains `installed_updates`: `{count, checked, updated_at, message}` for QAM/local pages.
+- New QAM Settings → Install behavior toggle "Auto-check game updates"; when off only the manual "Check for updates" action runs.
+- Background failures only log and never block startup/panel; the task is cancelled in `shutdown()`.
+- New `tests/test_auto_update_check.py` (4 cases).
+- 3404 → **3408 tests**.
+
 ## v0.55.0
 
 ### Installed-game update detection + one-click update
