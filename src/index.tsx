@@ -1169,21 +1169,6 @@ function LibraryTimeBlock({ appId, title }) {
     })();
     const [data, setData] = SP_REACT.useState(initialCached);
     SP_REACT.useEffect(() => {
-        const notice = state.installed_updates || {};
-        const count = Number(notice.count || 0);
-        if (count <= 0)
-            return;
-        const key = `${notice.updated_at || 0}:${count}`;
-        if (installedUpdatesNoticeRef.current === key)
-            return;
-        installedUpdatesNoticeRef.current = key;
-        toaster.toast({
-            title: "freedeckCY",
-            body: `发现 ${count} 个游戏可更新，可在「已安装」页更新`,
-            duration: 6000,
-        });
-    }, [state.installed_updates]);
-    SP_REACT.useEffect(() => {
         let alive = true;
         let timerId = null;
         let inFlight = false;
@@ -3530,6 +3515,21 @@ function Content() {
         });
         void clearTianyiCatalogUpdateNotice().catch(() => undefined);
     }, [state.catalog_update_notice]);
+    SP_REACT.useEffect(() => {
+        const notice = state.installed_updates || {};
+        const count = Number(notice.count || 0);
+        if (count <= 0)
+            return;
+        const key = `${notice.updated_at || 0}:${count}`;
+        if (installedUpdatesNoticeRef.current === key)
+            return;
+        installedUpdatesNoticeRef.current = key;
+        toaster.toast({
+            title: "freedeckCY",
+            body: `发现 ${count} 个游戏可更新，可在「已安装」页更新`,
+            duration: 6000,
+        });
+    }, [state.installed_updates]);
     SP_REACT.useEffect(() => {
         let alive = true;
         let firstRun = true;
