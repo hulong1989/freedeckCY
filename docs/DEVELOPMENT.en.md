@@ -27,7 +27,7 @@ This document is for secondary developers and corresponds to freedeckCY **v0.37.
 | `py_modules/cloud_path_flow.py` | **Cloud-save path/candidate mixin (v0.42.0)**: `CloudPathFlowMixin` — path/Proton/time parsing, backup migration, manifest parsing, candidate discovery, download/extract, restore targets and copy plan (26 methods) |
 | `py_modules/login_capture_flow.py` | **Login-capture leaf mixin (v0.43.0)**: `LoginCaptureFlowMixin` — QR context/Cookie capture/local-web probing (29 methods) |
 | `py_modules/login_flow.py` | **Login domain mixin (v0.44.0)**: `LoginFlowMixin` — login URL/state, Baidu web QR/OpenAPI, Tianyi QR login, capture start/stop (33 methods) |
-| `py_modules/catalog_flow.py` | **Catalog domain mixin (v0.44.0; manual import/rollback added in v0.50.0/v0.56.0)**: `CatalogFlowMixin` — catalog load/update signature/update RPC/list, manual local CSV import and rollback (15 methods) |
+| `py_modules/catalog_flow.py` | **Catalog domain mixin (v0.44.0; manual import/rollback added in v0.50.0/v0.57.0)**: `CatalogFlowMixin` — catalog load/update signature/update RPC/list, manual local CSV import and rollback (15 methods) |
 | `py_modules/cover_flow.py` | **Cover/HLTB domain mixin (v0.44.0)**: `CoverFlowMixin` — cover cache/Steam cover resolution/ProtonDB/HLTB (19 methods) |
 | `py_modules/panel_flow.py` | **Panel domain mixin (v0.44.0)**: `PanelFlowMixin` — refresh windows/cache invalidation/task-center aggregation (7 methods) |
 | `py_modules/tasks_flow.py` | **Tasks domain mixin (v0.45.0)**: `TasksFlowMixin` — persistence/recovery/quarantine/refresh and pause/retry/diagnose/cleanup (24 methods) |
@@ -183,7 +183,7 @@ python3 scripts/validate_catalog.py defaults/tianyi_catalog/freedeckcy_catalog.c
 
 Makefile shortcuts are also available: `make normalize-catalog`, `make validate-catalog`. **Steps 2 and 3 must be run after modifying/adding catalog data**: the CI python job runs `validate_catalog.py ... --strict` after pytest, so dirty data (duplicate game_id / invalid links / empty titles / platform names mixed into categories) turns the build red immediately.
 
-**Manual catalog CSV import / rollback (v0.50.0 / v0.56.0)**: when the server catalog is unavailable or you need to hot-fix links locally, import a local CSV from QAM Settings → Paths → Game Catalog and roll back to the previous copy at any time:
+**Manual catalog CSV import / rollback (v0.50.0 / v0.57.0)**: when the server catalog is unavailable or you need to hot-fix links locally, import a local CSV from QAM Settings → Paths → Game Catalog and roll back to the previous copy at any time:
 
 ```bash
 # QAM Settings → Paths → Game Catalog:
@@ -1144,7 +1144,7 @@ cd .. && bash scripts/doctor.sh | grep -A2 '日志'          # make doctor print
 
 **Tests**: `python -m pytest tests/test_log_path.py tests/test_diagnostics.py -q`.
 
-### 6.19 Manual Catalog Import / Rollback (v0.50.0 / v0.56.0)
+### 6.19 Manual Catalog Import / Rollback (v0.50.0 / v0.57.0)
 
 Entry: QAM Settings → Paths → Game Catalog ("Manual local catalog CSV path" + "Validate and import local catalog" / "Roll back to the previous catalog").
 
@@ -1325,7 +1325,7 @@ They cover fingerprint determinism/field sensitivity/missing-entry tolerance, le
 - **This repository is the fully maintained version**: `package.json` version 0.27.20, and features follow this repository's documentation; upstream v0.6 is only a historical reference.
 - **DroidDeck support is not verified on real devices**: the ARM64 runtime environment, FEX/ARM Proton, and Android storage mapping may all differ; when real-device testing fails, refer first to the troubleshooting and log-collection guidance in [DROIDDECK.en.md](DROIDDECK.en.md).
 - **Catalog data must stay clean**: after adding/merging catalog data you must run `make normalize-catalog` and `make validate-catalog` (CI runs `--strict` on the bundled catalog); "Emulator" is a post-cleaning fallback category, not a real game category.
-- **Catalog import/rollback (v0.50.0 / v0.56.0)**: manual import validates only structure/required columns/link domains/unique `game_id`/minimum entry count, not that resources are downloadable; rollback restores only the most recent `catalog.csv.bak-*`, and at most 5 `bak` / `before-rollback` backups are kept per kind; importing the current catalog file itself is rejected; imported catalogs live in the plugin state directory (not the repository `defaults/`) and survive plugin upgrades/reinstalls; server catalog updates only trust the built-in/configured server address and the Ed25519 signature, never arbitrary third-party URLs.
+- **Catalog import/rollback (v0.50.0 / v0.57.0)**: manual import validates only structure/required columns/link domains/unique `game_id`/minimum entry count, not that resources are downloadable; rollback restores only the most recent `catalog.csv.bak-*`, and at most 5 `bak` / `before-rollback` backups are kept per kind; importing the current catalog file itself is rejected; imported catalogs live in the plugin state directory (not the repository `defaults/`) and survive plugin upgrades/reinstalls; server catalog updates only trust the built-in/configured server address and the Ed25519 signature, never arbitrary third-party URLs.
 - **Emulator save restore/splitting (v0.16.0)**: PSP/PS3 split via PARAM.SFO and 3DS via NCSD title id, while PS1/PS2/Switch remain whole-card/whole-directory; restore targets are limited by the `restore_roots` allowlist, and cross-device 3DS may degrade to the root directory; a `*.freedeckcy-bak-<timestamp>` backup is made before overwriting, and shared-card conflicts require confirmation; automatic PS1 multi-disc m3u needs multiple `.cue/.chd` files, and an existing m3u takes priority.
 - **Emulator save upload (v0.15.0)**: PSP/PS1/PS2/3DS/PS3/Switch shared memory cards are uploaded as whole directories without per-game splitting (other games on the same card are included); GBA/FC/MD/NDS match by ROM filename, so a rename causes `game_save_not_found`; 3DS/Switch directories can be large; `cloud_save_include_emulators` defaults to on and can be turned off.
 - **3DS (Azahar) SteamOS compatibility** (v0.14.1): SteamOS 3.9.5 prefers the Flathub Flatpak (the AppImage has upstream issues #127/#953), requiring flatpak on the system with access to Flathub; if the Flatpak installation fails it falls back to the AppImage (which may still fail to open); 3DS is x86_64 only (hidden on aarch64); system files must be supplied by the user and deployed to `~/.var/app/org.azahar_emu.Azahar/data/...`; existing shortcuts are rewritten automatically, but real-device verification is still pending.

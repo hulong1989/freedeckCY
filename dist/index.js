@@ -1378,6 +1378,8 @@ const EN_BASE = {
     ", body: `已卸载：${item.title || item.game_id}` });\n                        await loadInstalled();\n                    }\n                    catch (error) {\n                        toastError(error);\n                    }\n                    finally {\n                        endBusy();\n                    }\n                })();\n            }, onCancel: () => { } }));\n    }, [beginBusy, endBusy, loadInstalled]);\n    const handleClose = SP_REACT.useCallback(() => {\n        if (onClose) {\n            try {\n                onClose();\n                return;\n            }\n            catch {\n                // onClose 失效时继续走路由返回兜底。\n            }\n        }\n        try {\n            DFL.Navigation.NavigateBack();\n        }\n        catch {\n            try {\n                DFL.Router.CloseSideMenus?.();\n            }\n            catch {\n                // 忽略关闭失败。\n            }\n        }\n    }, [onClose]);\n    const handleSteamLibrary = SP_REACT.useCallback(() => {\n        // modal 模式先关弹层；路由模式先留在插件页，导航失败再回退。\n        try {\n            onClose?.();\n        }\n        catch {\n            // 忽略关闭失败。\n        }\n        try {\n            DFL.Navigation.NavigateToLibraryTab();\n            return;\n        }\n        catch {\n            // 继续尝试旧接口。\n        }\n        try {\n            DFL.Router.NavigateToLibraryTab?.();\n            return;\n        }\n        catch {\n            // 继续尝试返回。\n        }\n        if (!onClose) {\n            try {\n                DFL.Navigation.NavigateBack();\n            }\n            catch {\n                // 忽略关闭失败。\n            }\n        }\n    }, [onClose]);\n    const onOpenDetail = SP_REACT.useCallback((item) => {\n        let modal = null;\n        try {\n            modal = DFL.showModal(SP_JSX.jsx(GameDetailModal, { item: item, installed: Boolean(item.game_id && installedGameIds.has(item.game_id)), busy: Boolean(busyKey), onInstall: (selectedItem) => {\n                    try {\n                        modal?.Close();\n                    }\n                    catch {\n                        // 忽略关闭失败。\n                    }\n                    void onPrepareInstall(selectedItem || item);\n                }, onClose: () => {\n                    try {\n                        modal?.Close();\n                    }\n                    catch {\n                        // 忽略关闭失败。\n                    }\n                } }), undefined, {\n                strTitle: ": ", body: `Uninstalled: ${item.title || item.game_id}` });\n                        await loadInstalled();\n                    }\n                    catch (error) {\n                        toastError(error);\n                    }\n                    finally {\n                        endBusy();\n                    }\n                })();\n            }, onCancel: () => { } }));\n    }, [beginBusy, endBusy, loadInstalled]);\n    const handleClose = SP_REACT.useCallback(() => {\n        if (onClose) {\n            try {\n                onClose();\n                return;\n            }\n            catch {\n                // Fall back to route navigation when onClose fails.\n            }\n        }\n        try {\n            DFL.Navigation.NavigateBack();\n        }\n        catch {\n            try {\n                DFL.Router.CloseSideMenus?.();\n            }\n            catch {\n                // Ignore close failures.\n            }\n        }\n    }, [onClose]);\n    const handleSteamLibrary = SP_REACT.useCallback(() => {\n        // Modal mode closes the overlay first; route mode stays on the plugin page and only falls back if navigation fails.\n        try {\n            onClose?.();\n        }\n        catch {\n            // Ignore close failures.\n        }\n        try {\n            DFL.Navigation.NavigateToLibraryTab();\n            return;\n        }\n        catch {\n            // Try the legacy API next.\n        }\n        try {\n            DFL.Router.NavigateToLibraryTab?.();\n            return;\n        }\n        catch {\n            // Keep trying to navigate back.\n        }\n        if (!onClose) {\n            try {\n                DFL.Navigation.NavigateBack();\n            }\n            catch {\n                // Ignore close failures.\n            }\n        }\n    }, [onClose]);\n    const onOpenDetail = SP_REACT.useCallback((item) => {\n        let modal = null;\n        try {\n            modal = DFL.showModal(SP_JSX.jsx(GameDetailModal, { item: item, installed: Boolean(item.game_id && installedGameIds.has(item.game_id)), busy: Boolean(busyKey), onInstall: (selectedItem) => {\n                    try {\n                        modal?.Close();\n                    }\n                    catch {\n                        // Ignore close failures.\n                    }\n                    void onPrepareInstall(selectedItem || item);\n                }, onClose: () => {\n                    try {\n                        modal?.Close();\n                    }\n                    catch {\n                        // Ignore close failures.\n                    }\n                } }), undefined, {\n                strTitle: ",
     "自动检查游戏更新": "Automatically check for game updates",
     "启动后及每 6 小时后台检查目录变化；旧记录首次只建立基线。": "Checks the catalog for changes after startup and every 6 hours; legacy records only get a baseline on the first check.",
+    "发现 ": "Found ",
+    " 个游戏可更新，可在「已安装」页更新": " games can be updated; open the Installed tab."
 };
 const EN = { ...EN_BASE, ...EN_MISSING };
 
@@ -2002,6 +2004,7 @@ const EMPTY_STATE = {
     library_url: "",
     steam_restart: { pending: false },
     catalog_update_notice: {},
+    installed_updates: { count: 0, checked: 0, updated_at: 0, message: "" },
 };
 function getGamepadTabClassMap() {
     const map = DFL.gamepadTabbedPageClasses;
@@ -2837,6 +2840,21 @@ function LibraryTimeBlock({ appId, title }) {
         return cached.payload;
     })();
     const [data, setData] = SP_REACT.useState(initialCached);
+    SP_REACT.useEffect(() => {
+        const notice = state.installed_updates || {};
+        const count = Number(notice.count || 0);
+        if (count <= 0)
+            return;
+        const key = `${notice.updated_at || 0}:${count}`;
+        if (installedUpdatesNoticeRef.current === key)
+            return;
+        installedUpdatesNoticeRef.current = key;
+        toaster.toast({
+            title: "freedeckCY",
+            body: `发现 ${count} 个游戏可更新，可在「已安装」页更新`,
+            duration: 6000,
+        });
+    }, [state.installed_updates]);
     SP_REACT.useEffect(() => {
         let alive = true;
         let timerId = null;
@@ -5126,6 +5144,7 @@ function Content() {
     const syncingRef = SP_REACT.useRef(false);
     const latestStateRef = SP_REACT.useRef(EMPTY_STATE);
     const catalogNoticeRef = SP_REACT.useRef("");
+    SP_REACT.useRef("");
     const dismissedSteamRestartRef = SP_REACT.useRef(new Set());
     const syncState = SP_REACT.useCallback(async (pollMode = PANEL_POLL_MODE_IDLE) => {
         if (syncingRef.current)
@@ -5150,6 +5169,7 @@ function Content() {
                 power_diagnostics: next.power_diagnostics || {},
                 steam_restart: next.steam_restart || { pending: false },
                 catalog_update_notice: next.catalog_update_notice || {},
+                installed_updates: next.installed_updates || { count: 0, checked: 0, updated_at: 0, message: "" },
             };
             if (normalized.steam_restart?.pending) {
                 const key = steamRestartKey(normalized.steam_restart);

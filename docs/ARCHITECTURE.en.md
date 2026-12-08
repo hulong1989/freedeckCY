@@ -2,7 +2,7 @@
 
 # freedeckCY Architecture
 
-This document is aimed at secondary developers and maintainers. It describes the implementation structure of **this repository (the `main` branch)** of freedeckCY, and its content is synchronized with the freedeckCY **v0.56.0** (2026-12) code. Code references use repository-relative paths; `file:line` points to the current workspace and may drift after refactoring, while function names serve as stable anchors.
+This document is aimed at secondary developers and maintainers. It describes the implementation structure of **this repository (the `main` branch)** of freedeckCY, and its content is synchronized with the freedeckCY **v0.57.0** (2026-12) code. Code references use repository-relative paths; `file:line` points to the current workspace and may drift after refactoring, while function names serve as stable anchors.
 
 ---
 

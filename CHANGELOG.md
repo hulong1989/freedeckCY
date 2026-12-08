@@ -15,6 +15,15 @@
 - 新增 `docs/CLOUD_UPLOAD_PROTOCOL.md`、`tests/test_cloud_crypto.py`、`tests/test_cloud_upload_py.py`、`tests/test_share_resolver_py.py`、`tests/test_cloud_impl_switch.py`、`tests/test_packaging_runtime.py`。
 - 2951 → **3213 tests**（Linux CI）；Node 移除的下一步是把默认 runtime/Release 切到无 node 构建。
 
+## v0.57.0
+
+### 自动更新检查结果通知
+
+- QAM 主界面轮询会读取面板新增的 `installed_updates`；后台自动检查发现可更新游戏时弹出一次 toast：「发现 N 个游戏可更新，可在『已安装』页更新」。
+- 同一 `updated_at + count` 只提示一次，避免轮询重复打扰；手动检查结果同样触发。
+- 补充英文词典条目，保持中英双语覆盖。
+- 3408 tests（本版仅 UI/通知与文案，无新增测试）。
+
 ## v0.56.0
 
 ### 后台自动检查游戏更新

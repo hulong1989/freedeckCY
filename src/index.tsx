@@ -332,6 +332,7 @@ const EMPTY_STATE = {
     library_url: "",
     steam_restart: { pending: false },
     catalog_update_notice: {},
+    installed_updates: { count: 0, checked: 0, updated_at: 0, message: "" },
 };
 function getGamepadTabClassMap() {
     const map = DFL.gamepadTabbedPageClasses;
@@ -1167,6 +1168,21 @@ function LibraryTimeBlock({ appId, title }) {
         return cached.payload;
     })();
     const [data, setData] = SP_REACT.useState(initialCached);
+    SP_REACT.useEffect(() => {
+        const notice = state.installed_updates || {};
+        const count = Number(notice.count || 0);
+        if (count <= 0)
+            return;
+        const key = `${notice.updated_at || 0}:${count}`;
+        if (installedUpdatesNoticeRef.current === key)
+            return;
+        installedUpdatesNoticeRef.current = key;
+        toaster.toast({
+            title: "freedeckCY",
+            body: `发现 ${count} 个游戏可更新，可在「已安装」页更新`,
+            duration: 6000,
+        });
+    }, [state.installed_updates]);
     SP_REACT.useEffect(() => {
         let alive = true;
         let timerId = null;
@@ -3457,6 +3473,7 @@ function Content() {
     const syncingRef = SP_REACT.useRef(false);
     const latestStateRef = SP_REACT.useRef(EMPTY_STATE);
     const catalogNoticeRef = SP_REACT.useRef("");
+    const installedUpdatesNoticeRef = SP_REACT.useRef("");
     const dismissedSteamRestartRef = SP_REACT.useRef(new Set());
     const syncState = SP_REACT.useCallback(async (pollMode = PANEL_POLL_MODE_IDLE) => {
         if (syncingRef.current)
@@ -3481,6 +3498,7 @@ function Content() {
                 power_diagnostics: next.power_diagnostics || {},
                 steam_restart: next.steam_restart || { pending: false },
                 catalog_update_notice: next.catalog_update_notice || {},
+                installed_updates: next.installed_updates || { count: 0, checked: 0, updated_at: 0, message: "" },
             };
             if (normalized.steam_restart?.pending) {
                 const key = steamRestartKey(normalized.steam_restart);

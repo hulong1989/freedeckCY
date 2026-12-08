@@ -16,6 +16,15 @@
 - New `docs/CLOUD_UPLOAD_PROTOCOL.md`, `tests/test_cloud_crypto.py`, `tests/test_cloud_upload_py.py`, `tests/test_share_resolver_py.py`, `tests/test_cloud_impl_switch.py`, `tests/test_packaging_runtime.py`.
 - 2951 → **3213 tests**; the next step is switching the default runtime/Release build to node-free.
 
+## v0.57.0
+
+### Update-check result notification
+
+- The QAM main poll now consumes the new `installed_updates` panel field; when the background check finds updates it shows one toast: "Found N games with updates — open the Installed tab."
+- The same `updated_at + count` is shown once to avoid poll spam; manual checks trigger it too.
+- Added English dictionary entries for the new copy.
+- 3408 tests (UI/notification-only release, no new tests).
+
 ## v0.56.0
 
 ### Periodic installed-game update checks
