@@ -69,6 +69,7 @@ from library_flow import LibraryFlowMixin
 from local_import_flow import LocalImportFlowMixin
 from profiles_flow import ProfilesFlowMixin
 from save_vault_flow import SaveVaultFlowMixin
+from web_account_flow import WebAccountFlowMixin
 from install_flow import (
     BATCH_INSTALL_MAX_GAMES,
     INSTALL_SPACE_ESTIMATE_FACTOR,
@@ -227,7 +228,7 @@ def _parse_version(value: str) -> Tuple[int, ...]:
 
 
 
-class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, CommunityFlowMixin, DiagnosticsFlowMixin, InstallFlowMixin, InstallPostFlowMixin, CloudSaveFlowMixin, CloudSaveRestoreFlowMixin, CloudPathFlowMixin, LoginCaptureFlowMixin, LoginFlowMixin, CatalogFlowMixin, CoverFlowMixin, PanelFlowMixin, TasksFlowMixin, InstalledFlowMixin, PlaytimeFlowMixin, LibraryFlowMixin, LocalImportFlowMixin, ProfilesFlowMixin, SaveVaultFlowMixin):
+class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, CommunityFlowMixin, DiagnosticsFlowMixin, InstallFlowMixin, InstallPostFlowMixin, CloudSaveFlowMixin, CloudSaveRestoreFlowMixin, CloudPathFlowMixin, LoginCaptureFlowMixin, LoginFlowMixin, CatalogFlowMixin, CoverFlowMixin, PanelFlowMixin, TasksFlowMixin, InstalledFlowMixin, PlaytimeFlowMixin, LibraryFlowMixin, LocalImportFlowMixin, ProfilesFlowMixin, SaveVaultFlowMixin, WebAccountFlowMixin):
     """天翼下载业务入口。"""
 
     def __init__(self, plugin: Any):

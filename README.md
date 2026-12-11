@@ -7,12 +7,26 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **关于本项目**：freedeckCY 是 [Freedeck](https://github.com/panyiwei-home/Freedeck) 的衍生分支（fork），
-> 版本号从 **0.1.0** 起步、当前 **0.57.0**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
+> 版本号从 **0.1.0** 起步、当前 **0.58.1**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
 > 与上游的差异（已对齐 / 我们更强 / 不采纳）见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §13。
 >
 > 交流 QQ 群：**1136434612**（使用交流 / 问题反馈，加群请备注 freedeckCY）
 
-Steam Deck 的 **Decky Loader 插件**：用天翼云盘 / 百度网盘资源清单，把「下载 → 解压 → 装进 Steam 库」做成 Decky 插件面板里的几个按钮，另带云存档、游玩时长、模拟器与诊断。
+freedeckCY 是面向 **Steam Deck 与 Windows** 的游戏库下载客户端：以社区维护的游戏目录为入口，把「浏览目录 → 从天翼 / 百度 / 夸克 / 迅雷网盘下载 → 解压安装 → 进 Steam 库」做成客户端里的几步操作，并整合模拟器、BIOS/固件、存档与云存档、游戏更新、社区评价和自动更新。
+
+本仓库是 **Decky Loader 插件端**；Windows 客户端与 Web 目录/云存档服务由同一套协议配套提供。
+
+## 软件简介
+
+- **双端游戏库**：Steam Deck Decky 插件 + Windows 桌面客户端，共用社区目录与云存档账号。
+- **四网盘下载**：天翼云盘、百度网盘、夸克网盘、迅雷网盘；支持分享解析、转存/直链、多源切换。
+- **游戏安装**：aria2 多连接下载、7zz 解压、自动 Steam 快捷方式、Proton 兼容映射、分卷包处理。
+- **模拟器与固件**：10 个平台（FC/GBA/MD/NDS/3DS/PS1/PS2/PSP/PS3/Switch）、BIOS/固件部署、首次启动配置。
+- **存档与社区**：Save Vault 快照、游戏级云存档、跨端同步、评分评论、共享启动配置。
+- **维护能力**：目录签名校验、游戏更新检测、客户端/插件自动更新、诊断与备份。
+
+> Web 系统：<http://171.215.30.40:8088>（目录、提交审核、账号、云存档、社区、封面与更新分发）
+> 当前版本：插件 **0.58.1** / Windows **0.12.24** / Web **1.75.0**
 
 > ⚠️ **免责声明**
 > 本项目从互联网收集游戏资源分享链接，属于**盗版资源分发**，违反云盘服务条款，也涉及版权风险。仓库中的工程补全只做依赖、打包、缺陷修复、文档与测试，**不建议也不认可**在实际设备上部署使用。请支持正版。
@@ -30,13 +44,13 @@ Steam Deck 的 **Decky Loader 插件**：用天翼云盘 / 百度网盘资源清
 
 | | 说明 |
 |---|---|
-| 当前版本 | **0.57.0**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
+| 当前版本 | **0.58.1**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
 | 代码基线 | 从上游 Freedeck 2026-02 的早期版本（0.2）fork；上游已停止维护 |
 | 测试 | **3417 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
 | CI | Python 测试 / UI 构建 / 前端 hooks 作用域检查 / x86_64 与 aarch64 运行时冒烟 |
 | 数据目录 | `~/.local/share/freedeckCY/`（`state.json` 权限 0600，目录 0700） |
-| 资源目录 | `defaults/tianyi_catalog/freedeckcy_catalog.csv`（7084 条） |
-| Web 系统 | 独立项目，不在本仓库、不进入插件包；当前 **Web 1.20.0**（公共配置发现页/API、管理审计日志与 CSV 导出、手动/每日自动数据备份、备份只读校验、存储概览）；插件只通过 `catalog_url` 拉取并验签服务器 CSV |
+| 资源目录 | `defaults/tianyi_catalog/freedeckcy_catalog.csv`（本地默认 7084 条；Web 实时目录 7753 条） |
+| Web 系统 | 独立项目，不在本仓库、不进入插件包；当前 **Web 1.75.0**（公开游戏目录、四网盘来源、账号与云存档、社区评论、封面代理、插件/Windows 更新分发）；插件只通过 `catalog_url` 拉取并验签服务器 CSV |
 
 ### 文档索引
 
@@ -63,10 +77,10 @@ Steam Deck 的 **Decky Loader 插件**：用天翼云盘 / 百度网盘资源清
 - **本地导入 / Save Vault / 备份迁移**：扫描本地游戏并导入、存档快照与只读恢复计划、状态备份包与迁移计划。
 - **环境健康 / 游玩统计 / 配置评分**：模拟器环境检查、周/月游玩统计、共享配置评分与兼容标签。
 - **本地 Mod 管理器**：游戏详情导入本地 zip/tar/7z/rar/文件夹，安装/卸载/启用/禁用、优先级冲突、备份恢复原版、每游戏 Mod Profile 导出/导入；加载器检测/安装/卸载/备份恢复、原生 Mod 启停、元数据/依赖/加载顺序、游戏更新检测；支持从 Thunderstore/直链 URL 安装（不做站内搜索）。
-- **单/双网盘资源**：
-  - 单天翼条目、单百度条目都可直接入目录。
-  - 同一游戏同时有天翼和百度时自动合并，详情页让用户选择「天翼云盘 / 百度网盘」。
-  - 卡片显示来源：`大小 · 天翼云盘 / 百度网盘`。
+- **四网盘资源**：
+  - 天翼、百度、夸克、迅雷来源均可直接入目录。
+  - 同一游戏存在多个网盘来源时自动合并，详情页让用户选择。
+  - 卡片显示来源：`大小 · 天翼云盘 / 百度网盘 / 夸克网盘 / 迅雷网盘`。
 - **下载安装链路**：aria2 多连接下载（默认 16 分片）→ 7zz 解压 → 自动写 Steam 快捷方式、Proton 兼容映射与封面。
 - **分卷/多包**：识别 `.7z.001` / `.part1.rar` / `.z01+zip` 等常见分卷，全部下完才安装，只解主卷、只注册一次 Steam。
 - **目录 CSV 手动导入（v0.57.0）**：校验、备份旧清单、原子替换；QAM 设置 → 路径可直接导入本地 CSV。
@@ -170,8 +184,8 @@ Releases 提供带运行时二进制的安装包（默认无 Node）：
 
 | 包 | 适用设备 |
 |---|---|
-| `freedeckCY-v0.57.0.zip` | Steam Deck / x86_64 Linux |
-| `freedeckCY-v0.57.0-arm64.zip` | DroidDeck / Android ARM64 |
+| `freedeckCY-v0.58.1.zip` | Steam Deck / x86_64 Linux |
+| `freedeckCY-v0.58.1-arm64.zip` | DroidDeck / Android ARM64 |
 
 下载后使用 **Decky → 开发者 → 从文件安装插件**，选择对应 zip，重启 Decky Loader。
 校验值见 Release 中的 `.sha256` 文件。
@@ -182,7 +196,7 @@ Releases 提供带运行时二进制的安装包（默认无 Node）：
 git clone <this-repo> freedeckCY && cd freedeckCY
 make runtime              # 下载 aria2c / 7zz / node 到 defaults/runtime/
 make runtime RUNTIME_ONLY=aria2,7z   # 不下载 node（纯 Python 云实现）
-make package              # 产出 dist-artifacts/freedeckCY-v0.57.0.zip
+make package              # 产出 dist-artifacts/freedeckCY-v0.58.1.zip
 ```
 
 ### 方式 C：DroidDeck / ARM64
@@ -315,7 +329,7 @@ py_modules/
   cacert.pem                内置 CA bundle
 src/index.tsx               Decky 面板（构建产物 dist/）
 scripts/check-ui-scope.mjs  前端 hooks 作用域检查
-defaults/tianyi_catalog     资源清单（7084 条）与封面索引
+defaults/tianyi_catalog     资源清单（本地默认 7084 条）与封面索引
 defaults/ludusavi           存档清单（53,549 游戏）
 submissions/                仓库游戏提交 JSON / schema
 backend/*.js                Node 回退脚本（分享解析兜底、云存档上传；默认走纯 Python）

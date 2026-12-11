@@ -32,6 +32,33 @@ from tianyi_client import build_tls_context
 logger = logging.getLogger("freedeckcy")
 
 
+WIN_CLIENT_TAG_PREFIXES = ("win-", "win_", "winclient-", "desktop-")
+
+
+def _is_windows_client_tag(tag: str) -> bool:
+    """Return True for GitHub releases that belong to the Windows client, not the plugin."""
+    normalized = str(tag or "").strip().lower()
+    if not normalized:
+        return False
+    return any(normalized.startswith(prefix) for prefix in WIN_CLIENT_TAG_PREFIXES)
+
+
+def _select_plugin_release(releases):
+    """Pick the newest non-draft, non-prerelease plugin release and skip Windows-client releases."""
+    if not isinstance(releases, list):
+        return None
+    for item in releases:
+        if not isinstance(item, dict):
+            continue
+        if item.get("draft") or item.get("prerelease"):
+            continue
+        tag = str(item.get("tag_name") or "").strip()
+        if not tag or _is_windows_client_tag(tag):
+            continue
+        return item
+    return None
+
+
 def _parse_version(value: str):
     """把 1.2.3 / 1.2.3-beta 解析成可比较元组。"""
     parts = []
@@ -139,7 +166,7 @@ class UpdateFlowMixin:
 
     async def _check_github_update(self, current: str) -> Dict[str, Any]:
         """从 GitHub Releases 读取最新插件版本。"""
-        api_url = "https://api.github.com/repos/hulong1989/freedeckCY/releases/latest"
+        api_url = "https://api.github.com/repos/hulong1989/freedeckCY/releases?per_page=30"
         headers = {
             "Accept": "application/vnd.github+json",
             "User-Agent": "freedeckCY",
@@ -161,9 +188,14 @@ class UpdateFlowMixin:
                                 "tls_insecure": bool(insecure),
                             }
                         data = await response.json(content_type=None)
-                        if not isinstance(data, dict):
-                            raise ValueError("GitHub API 返回不是 JSON 对象")
-                        payload = data
+                        selected = _select_plugin_release(data)
+                        if selected is None:
+                            return {
+                                "ok": False,
+                                "current": current,
+                                "message": "GitHub 上没有找到插件版本（已跳过 Windows 客户端发布）",
+                            }
+                        payload = selected
                         tls_insecure = insecure
                         break
             except Exception as exc:

@@ -32,7 +32,9 @@ INSTALL_FLOW_METHODS = {
     "_resolve_record_app_id", "_can_remove_compatdata_dir", "preview_uninstall",
     "uninstall_installed_game", "_uninstall_installed_game_impl", "prepare_install",
     "start_install", "batch_install_games", "create_tasks_for_game", "_build_install_plan",
-    "_compact_baidu_share_ctx", "_fetch_baidu_web_direct_url", "_fetch_baidu_direct_url",
+    "_compact_share_ctx", "_compact_baidu_share_ctx",
+    "_fetch_baidu_web_direct_url", "_fetch_baidu_direct_url", "_fetch_quark_direct_url",
+    "_fetch_xunlei_direct_url",
     "_create_tasks_from_plan", "_recover_unfinished_install_tasks", "_install_group_members",
     "_group_install_lead", "_post_process_group_key", "_post_process_backoff_active",
     "_record_post_process_failure", "_clear_post_process_failure", "_give_up_post_process",
@@ -41,7 +43,8 @@ INSTALL_FLOW_METHODS = {
 }
 INSTALL_POST_METHODS = {
     "_install_lock_for", "_resolve_install_root", "_post_process_completed_task",
-    "_cleanup_baidu_transfer_files", "_quarantine_stale_aria2_sidecars", "_wait_payload_settled",
+    "_cleanup_baidu_transfer_files", "_cleanup_quark_transfer_files",
+    "_quarantine_stale_aria2_sidecars", "_wait_payload_settled",
     "_precheck_archive_payload", "_schedule_archive_repair", "_install_payload",
     "_compute_group_size_bytes", "_finalize_group_install", "_resolve_install_target_dir",
     "_auto_register_task_to_steam", "_auto_register_emulator_to_steam",

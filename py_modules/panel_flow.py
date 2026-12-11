@@ -223,6 +223,8 @@ class PanelFlowMixin:
                 "user_account": self.store.baidu_login.user_account,
                 "message": "已登录" if self.store.baidu_login.logged_in else "未登录",
             },
+            "quark_login": self._quark_login_payload(),
+            "xunlei_login": self._xunlei_login_payload(),
             "baidu_openapi_login": self._baidu_openapi_payload(),
             "power_diagnostics": power_diagnostics,
             "steam_restart": dict(self._steam_restart_pending or {"pending": False}),

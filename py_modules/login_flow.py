@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import os
+import re
 import time
 import uuid
 from typing import Any, Dict, Tuple
@@ -32,8 +33,14 @@ from baidu_openapi_client import (
     request_baidu_device_code,
 )
 from baidu_qr import BaiduQrError, complete_login, fetch_qr_image, poll_qr, request_qr
+from quark_client import check_quark_health
 from service_common import _now_wall_ts, _safe_int
 from tianyi_client import TianyiApiError, get_user_account
+from xunlei_client import (
+    check_xunlei_health,
+    normalize_authorization,
+    normalize_cookie,
+)
 
 # 天翼扫码登录会话超时 / HTTP 超时 / Cookie 采集超时上下限（秒）。
 QR_LOGIN_SESSION_TIMEOUT_SECONDS = 300
@@ -48,6 +55,22 @@ QR_STATUS_WAITING = {-106}
 QR_STATUS_SCANNED_WAIT_CONFIRM = {-11002}
 QR_STATUS_EXPIRED = {-11001, -20099}
 QR_STATUS_NEED_EXTRA_VERIFY = {-134}
+
+# 手动粘贴的 Cookie 上限（防止把整段请求头/文件误贴进来撑爆 state.json）。
+QUARK_COOKIE_MAX_LENGTH = 32 * 1024
+# 迅雷手动填写的 Authorization / Cookie 上限。
+XUNLEI_CREDENTIAL_MAX_LENGTH = 32 * 1024
+
+
+def _normalize_quark_cookie(raw: str) -> str:
+    """归一化手动粘贴的夸克 Cookie：去掉 ``Cookie:`` 前缀，换行/分号统一为 ``; ``。"""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    if text.lower().startswith("cookie:"):
+        text = text[len("cookie:") :].strip()
+    parts = [part.strip() for part in re.split(r"[\r\n;]+", text) if part.strip()]
+    return "; ".join(parts)
 
 
 class LoginFlowMixin:
@@ -202,6 +225,155 @@ class LoginFlowMixin:
         await asyncio.to_thread(self.store.save)
         self._invalidate_panel_cache(all_data=True)
         return {"ok": True, **self._baidu_web_login_payload()}
+
+    def _quark_login_payload(self) -> Dict[str, Any]:
+        """面板用的夸克登录态载荷（不含 Cookie 值）。"""
+        state = self.store.quark_login
+        return {
+            "logged_in": state.logged_in,
+            "user_account": state.user_account,
+            "updated_at": state.updated_at,
+            "message": "已登录" if state.logged_in else "未登录",
+        }
+
+    async def save_quark_cookie(self, cookie: str, user_account: str = "") -> Dict[str, Any]:
+        """手动保存夸克网盘 Cookie（浏览器开发者工具复制；暂不提供扫码登录）。"""
+        normalized = _normalize_quark_cookie(cookie)
+        if not normalized:
+            raise TianyiApiError("夸克 Cookie 不能为空", diagnostics={"stage": "quark_login"})
+        if len(normalized) > QUARK_COOKIE_MAX_LENGTH:
+            raise TianyiApiError("夸克 Cookie 过长（上限 32KB）", diagnostics={"stage": "quark_login"})
+        state = self.store.quark_login
+        state.cookie = normalized
+        state.user_account = str(user_account or "").strip()
+        state.updated_at = _now_wall_ts()
+        await asyncio.to_thread(self.store.save)
+        self._invalidate_panel_cache(all_data=True)
+        result = {"ok": True, **self._quark_login_payload()}
+        if not state.logged_in:
+            result["warning"] = "未检测到 __pus/__puus，登录态可能不可用；请从浏览器复制完整 Cookie"
+            result["message"] = "已保存 Cookie，但可能不是有效登录态"
+        return result
+
+    async def check_quark_login_health(self) -> Dict[str, Any]:
+        """校验夸克网盘登录态（只返回账号/容量摘要，不返回 Cookie）。"""
+        cookie = str(self.store.quark_login.cookie or "").strip()
+        health = await check_quark_health(cookie)
+        ok = bool(health.get("ok"))
+        user = str(health.get("user") or "").strip()
+        if cookie and ok and user and user != self.store.quark_login.user_account:
+            self.store.quark_login.user_account = user
+            self.store.quark_login.updated_at = _now_wall_ts()
+            await asyncio.to_thread(self.store.save)
+            self._invalidate_panel_cache(all_data=True)
+        return {
+            "ok": ok,
+            "stage": str(health.get("stage") or ("ok" if ok else "error")),
+            "message": str(health.get("message") or ""),
+            "error": str(health.get("error") or ""),
+            "user": user or str(self.store.quark_login.user_account or ""),
+            "user_account": str(self.store.quark_login.user_account or ""),
+            "member_type": str(health.get("member_type") or ""),
+            "total_capacity": _safe_int(health.get("total_capacity"), 0),
+            "use_capacity": _safe_int(health.get("use_capacity"), 0),
+            "logged_in": bool(self.store.quark_login.logged_in),
+        }
+
+    async def clear_quark_login(self) -> Dict[str, Any]:
+        """清除夸克网盘登录态。"""
+        self.store.quark_login.cookie = ""
+        self.store.quark_login.user_account = ""
+        self.store.quark_login.updated_at = _now_wall_ts()
+        await asyncio.to_thread(self.store.save)
+        self._invalidate_panel_cache(all_data=True)
+        return {"ok": True, **self._quark_login_payload()}
+
+    def _xunlei_login_payload(self) -> Dict[str, Any]:
+        """面板用的迅雷登录态载荷（不含 Authorization/Cookie 值）。"""
+        state = self.store.xunlei_login
+        return {
+            "logged_in": state.logged_in,
+            "user_account": state.user_account,
+            "updated_at": state.updated_at,
+            "has_authorization": bool(str(state.authorization or "").strip()),
+            "has_cookie": bool(str(state.cookie or "").strip()),
+            "message": "已配置登录凭据" if state.logged_in else "未配置（公开分享可不登录解析）",
+        }
+
+    async def save_xunlei_credentials(
+        self,
+        authorization: str = "",
+        cookie: str = "",
+        user_account: str = "",
+    ) -> Dict[str, Any]:
+        """手动保存迅雷网盘 Authorization/Cookie（浏览器开发者工具复制，两者均可选）。
+
+        迅雷公开分享不登录即可解析，因此不强制填写；需要登录的普通分享在解析/取直链
+        遇到 401/403 时再提示补充。凭据值不会出现在返回值里。
+        """
+        normalized_auth = normalize_authorization(authorization)
+        normalized_cookie = normalize_cookie(cookie)
+        if not normalized_auth and not normalized_cookie:
+            raise TianyiApiError(
+                "迅雷 Authorization 与 Cookie 不能同时为空",
+                diagnostics={"stage": "xunlei_login"},
+            )
+        if (
+            len(normalized_auth) > XUNLEI_CREDENTIAL_MAX_LENGTH
+            or len(normalized_cookie) > XUNLEI_CREDENTIAL_MAX_LENGTH
+        ):
+            raise TianyiApiError(
+                "迅雷登录凭据过长（上限 32KB）",
+                diagnostics={"stage": "xunlei_login"},
+            )
+        state = self.store.xunlei_login
+        state.authorization = normalized_auth
+        state.cookie = normalized_cookie
+        state.user_account = str(user_account or "").strip()
+        state.updated_at = _now_wall_ts()
+        await asyncio.to_thread(self.store.save)
+        self._invalidate_panel_cache(all_data=True)
+        result = {"ok": True, **self._xunlei_login_payload()}
+        if not normalized_auth:
+            result["warning"] = "未填写 Authorization：公开分享可不登录解析，需要登录的分享可能仍会失败"
+        return result
+
+    async def check_xunlei_login_health(self) -> Dict[str, Any]:
+        """校验迅雷网盘登录凭据（只返回状态摘要，不返回 Authorization/Cookie）。"""
+        state = self.store.xunlei_login
+        health = await check_xunlei_health(
+            str(state.authorization or ""),
+            str(state.cookie or ""),
+        )
+        ok = bool(health.get("ok"))
+        user = str(health.get("user") or "").strip()
+        if ok and user and user != state.user_account:
+            state.user_account = user
+            state.updated_at = _now_wall_ts()
+            await asyncio.to_thread(self.store.save)
+            self._invalidate_panel_cache(all_data=True)
+        return {
+            "ok": ok,
+            "stage": str(health.get("stage") or ("ok" if ok else "error")),
+            "message": str(health.get("message") or ""),
+            "error": str(health.get("error") or ""),
+            "user": user or str(state.user_account or ""),
+            "user_account": str(state.user_account or ""),
+            "has_authorization": bool(str(state.authorization or "").strip()),
+            "has_cookie": bool(str(state.cookie or "").strip()),
+            "logged_in": bool(state.logged_in),
+        }
+
+    async def clear_xunlei_login(self) -> Dict[str, Any]:
+        """清除迅雷网盘登录凭据。"""
+        state = self.store.xunlei_login
+        state.authorization = ""
+        state.cookie = ""
+        state.user_account = ""
+        state.updated_at = _now_wall_ts()
+        await asyncio.to_thread(self.store.save)
+        self._invalidate_panel_cache(all_data=True)
+        return {"ok": True, **self._xunlei_login_payload()}
 
     def _baidu_openapi_payload(self) -> Dict[str, Any]:
         state = self.store.baidu_openapi

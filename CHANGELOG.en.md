@@ -1,3 +1,35 @@
+# 0.58.1
+
+- Added Xunlei Drive (pan.xunlei.com) downloads: anonymous public shares, folders/pagination, direct URLs, optional Authorization/Cookie for restricted shares.
+- Settings page adds Xunlei credential save/check/clear.
+- Catalog, submissions, install plans, tasks and diagnostics support the xunlei provider.
+
+# 0.58.0
+
+## Quark Drive install chain
+
+- Added Quark share parsing, transfer, direct URL and post-install cleanup (`quark_client.py`).
+- Settings page adds Quark manual cookie sign-in, health/capacity check and clear.
+- Catalog, submissions, install plans, task retry, diagnostics and provider fallback support `quark`.
+- Quark tasks persist a compact share_ctx (files/saved_fids) without direct URLs or cookies.
+- Transferred `/freedeckCY` files are cleaned after successful install; failures only warn.
+
+## Web account and per-game cloud saves
+
+- Added plugin sign-in/sign-out with the freedeckCY Web account.
+- Each game's Save Vault now uploads the latest snapshot to the cloud and restores cloud saves.
+- Cloud restore creates a `*.freedeckcy-bak-*` safety backup before overwriting.
+- Stable mapping from plugin game_id to the Web save-vault game_id (64-char safe ID).
+- Token stored in a separate 0600 file and never logged; backup export still strips credentials.
+
+## Covers
+
+- Bulk-filled Web catalog covers from Steam CDN, SteamGridDB, libretro GitHub proxy and generated fallbacks.
+
+## Tests
+
+- Quark client/integration, Web sync client/flow and UI i18n regressions pass.
+
 # Changelog (English)
 
 > English summary of recent releases. The full historical changelog is in [CHANGELOG.md](CHANGELOG.md).

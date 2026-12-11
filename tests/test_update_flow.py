@@ -6,7 +6,13 @@ import asyncio
 import time
 
 from tianyi_service import TianyiService
-from update_flow import UpdateFlowMixin, _default_update_download_dir, _parse_version
+from update_flow import (
+    UpdateFlowMixin,
+    _default_update_download_dir,
+    _is_windows_client_tag,
+    _parse_version,
+    _select_plugin_release,
+)
 
 
 def _service(current: str = "0.44.0") -> TianyiService:
@@ -123,3 +129,29 @@ def test_stale_server_does_not_get_cached_as_fresh(monkeypatch):
     assert service._update_cache is not None
     assert service._update_cache["latest"] == "0.36.0"
     assert time.time() - service._update_cache_at < 5
+
+
+def test_windows_client_release_tag_is_ignored():
+    assert _is_windows_client_tag("win-v0.9.7")
+    assert _is_windows_client_tag("win-v0.8.0")
+    assert not _is_windows_client_tag("v0.57.0")
+    assert not _is_windows_client_tag("0.57.0")
+
+
+def test_github_latest_selection_skips_windows_client_release():
+    releases = [
+        {"tag_name": "win-v0.9.7", "draft": False, "prerelease": False},
+        {"tag_name": "win-v0.9.6", "draft": False, "prerelease": False},
+        {"tag_name": "v0.57.0", "draft": False, "prerelease": False},
+        {"tag_name": "v0.56.0", "draft": False, "prerelease": False},
+    ]
+    selected = _select_plugin_release(releases)
+    assert selected is not None
+    assert selected["tag_name"] == "v0.57.0"
+
+
+def test_github_latest_selection_returns_none_when_only_windows_releases():
+    releases = [
+        {"tag_name": "win-v0.9.7", "draft": False, "prerelease": False},
+    ]
+    assert _select_plugin_release(releases) is None

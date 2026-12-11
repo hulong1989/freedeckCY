@@ -7,12 +7,26 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **About this project**: freedeckCY is a derivative fork of [Freedeck](https://github.com/panyiwei-home/Freedeck);
-> its version numbers start at **0.1.0** and are currently at **0.57.0**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
+> its version numbers start at **0.1.0** and are currently at **0.58.1**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
 > Differences from upstream (already aligned / stronger here / not adopted) are documented in [docs/ARCHITECTURE.en.md](docs/ARCHITECTURE.en.md) §13.
 >
 > QQ group: **1136434612** (usage discussion / issue reports; please mention freedeckCY when joining)
 
-A **Decky Loader plugin** for the Steam Deck: using resource catalogs from Tianyi Cloud Drive / Baidu Netdisk, it turns "download → extract → install into the Steam library" into a few buttons in the Decky plugin panel, and also provides cloud saves, playtime, emulators and diagnostics.
+freedeckCY is a game-library downloader for **Steam Deck and Windows**: start from a community-maintained catalog, then browse → download from Tianyi / Baidu / Quark / Xunlei Drive → extract and install → add to the Steam library, with emulators, BIOS/firmware, save vault and cloud saves, game updates, community ratings and auto-updates.
+
+This repository is the **Decky Loader plugin**. The Windows client and the Web catalog/cloud-save service share the same protocol.
+
+## Overview
+
+- **Two clients, one library**: Steam Deck Decky plugin + Windows desktop client, sharing the catalog and cloud-save account.
+- **Four cloud providers**: Tianyi, Baidu, Quark and Xunlei Drive, with share resolving, transfer/direct links and source fallback.
+- **Install pipeline**: aria2 multi-connection download, 7zz extraction, Steam shortcuts, Proton mapping and split archives.
+- **Emulators & firmware**: 10 platforms (FC/GBA/MD/NDS/3DS/PS1/PS2/PSP/PS3/Switch), BIOS/firmware setup and first-run configuration.
+- **Saves & community**: Save Vault snapshots, per-game cloud saves, cross-device sync, ratings/comments and shared launch profiles.
+- **Maintenance**: signed catalogs, game update detection, auto-update, diagnostics and backups.
+
+> Web: <http://171.215.30.40:8088> (catalog, submissions, accounts, cloud saves, community, covers and update delivery)
+> Current versions: plugin **0.58.1** / Windows **0.12.24** / Web **1.75.0**
 
 > ⚠️ **Disclaimer**
 > This project collects game resource share links from the Internet; it constitutes **distribution of pirated resources**, violates cloud-drive terms of service, and involves copyright risk. The engineering work in this repository only covers dependencies, packaging, bug fixes, documentation and tests, and does **not recommend or endorse** deploying or using it on actual devices. Please support genuine copies.
@@ -30,13 +44,13 @@ A **Decky Loader plugin** for the Steam Deck: using resource catalogs from Tiany
 
 | | Description |
 |---|---|
-| Current version | **0.57.0** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
+| Current version | **0.58.1** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
 | Code baseline | Forked from upstream Freedeck's early version (0.2) dated 2026-02; upstream is no longer maintained |
 | Tests | **3417 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
 | CI | Python tests / UI build / frontend hooks scope check / x86_64 and aarch64 runtime smoke tests |
 | Data directory | `~/.local/share/freedeckCY/` (`state.json` permissions 0600, directory 0700) |
-| Resource catalog | `defaults/tianyi_catalog/freedeckcy_catalog.csv` (7084 entries) |
-| Web system | A separate project, not in this repository and not included in the plugin package; currently **Web 1.20.0** (public discovery page/API, admin audit log with CSV export, manual/daily auto data backups, read-only backup verification, storage overview); the plugin only pulls and verifies the server CSV via `catalog_url` |
+| Resource catalog | `defaults/tianyi_catalog/freedeckcy_catalog.csv` (local default 7084 entries; Web catalog 7753 entries) |
+| Web system | A separate project, not in this repository and not included in the plugin package; currently **Web 1.75.0** (game catalog, four cloud providers, accounts and cloud saves, community comments, cover proxy, plugin/Windows update delivery); the plugin only pulls and verifies the server CSV via `catalog_url` |
 
 ### Documentation Index
 
@@ -168,8 +182,8 @@ Releases provide installation packages with bundled runtime binaries:
 
 | Package | Applicable device |
 |---|---|
-| `freedeckCY-v0.57.0.zip` | Steam Deck / x86_64 Linux |
-| `freedeckCY-v0.57.0-arm64.zip` | DroidDeck / Android ARM64 |
+| `freedeckCY-v0.58.1.zip` | Steam Deck / x86_64 Linux |
+| `freedeckCY-v0.58.1-arm64.zip` | DroidDeck / Android ARM64 |
 
 After downloading, use **Decky → Developer → Install plugin from file**, select the corresponding zip, and restart Decky Loader.
 Checksums are available in the `.sha256` files attached to the Release.
@@ -180,7 +194,7 @@ Checksums are available in the `.sha256` files attached to the Release.
 git clone <this-repo> freedeckCY && cd freedeckCY
 make runtime              # download aria2c / 7zz / node to defaults/runtime/
 make runtime RUNTIME_ONLY=aria2,7z   # skip node (pure-Python cloud)
-make package              # produces dist-artifacts/freedeckCY-v0.57.0.zip
+make package              # produces dist-artifacts/freedeckCY-v0.58.1.zip
 ```
 
 ### Option C: DroidDeck / ARM64
@@ -313,7 +327,7 @@ py_modules/
   cacert.pem                Bundled CA bundle
 src/index.tsx               Decky panel (build output in dist/)
 scripts/check-ui-scope.mjs  Frontend hooks scope check
-defaults/tianyi_catalog     Resource catalog (7084 entries) and cover index
+defaults/tianyi_catalog     Resource catalog (local default 7084 entries) and cover index
 defaults/ludusavi           Save manifest (53,549 games)
 submissions/                Repository game submission JSON / schema
 backend/*.js                Node fallback scripts (share resolver, cloud-save upload; Python is the default)

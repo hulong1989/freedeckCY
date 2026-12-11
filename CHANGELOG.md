@@ -1,3 +1,35 @@
+# 0.58.1
+
+- 新增迅雷网盘（pan.xunlei.com）下载：公开分享匿名解析、目录/分页、直链；可选 Authorization/Cookie 应对登录/风控。
+- 设置页新增「迅雷网盘」凭据保存/检查/清除。
+- 目录/提交/安装/任务/诊断支持 xunlei provider。
+
+# 0.58.0
+
+## 夸克网盘安装链路
+
+- 新增夸克网盘分享解析、转存、直链获取与安装后清理（`quark_client.py`）。
+- 设置页新增「夸克网盘」：手动 Cookie 登录、登录/容量检查、清除登录。
+- 目录、提交、安装计划、任务重试、诊断和换源均支持 `quark` provider。
+- 夸克任务持久化精简 share_ctx（文件列表/saved_fids），不写入直链与 Cookie。
+- 安装完成后尽力清理 `/freedeckCY` 转存文件，失败只告警。
+
+## Web 账号与游戏级云存档
+
+- 新增插件 Web 账号登录/退出（freedeckCY Web 账号）。
+- 每个游戏的「存档快照」新增「上传最新快照到云端」和云端「恢复此存档」。
+- 云端恢复前自动创建 `*.freedeckcy-bak-*` 安全备份；支持跨设备恢复（目标目录按本机解析）。
+- Web game_id 对插件本地 game_id 做稳定映射，符合服务端 64 字符/字符集限制。
+- token 独立文件持久化（0600），不上日志；备份导出继续脱敏。
+
+## 目录/封面
+
+- Web 目录封面批量补齐：Steam CDN / SteamGridDB / libretro GitHub 代理 / 自动生成封面。
+
+## 测试
+
+- 夸克客户端与集成测试、Web 同步客户端/流程测试、UI i18n 回归通过。
+
 # Changelog
 
 本项目从 v0.1.0 起使用独立版本号（fork 自 Freedeck，与上游 0.2–0.3 不连续）。
@@ -14,6 +46,12 @@
 - `make runtime RUNTIME_ONLY=aria2,7z` / `scripts/fetch_runtime.sh --only aria2,7z` 可跳过 node；默认打包行为仍包含 node，便于回退。
 - 新增 `docs/CLOUD_UPLOAD_PROTOCOL.md`、`tests/test_cloud_crypto.py`、`tests/test_cloud_upload_py.py`、`tests/test_share_resolver_py.py`、`tests/test_cloud_impl_switch.py`、`tests/test_packaging_runtime.py`。
 - 2951 → **3213 tests**（Linux CI）；Node 移除的下一步是把默认 runtime/Release 切到无 node 构建。
+
+## v0.57.1
+
+- 修复插件更新检查误把 GitHub Windows 客户端发布（`win-v*`）识别为插件新版本的问题。
+- GitHub 更新检查改为读取 release 列表，跳过 `win-*`、`desktop-*` 等 Windows 客户端发布，再选择最新插件版本。
+- 新增更新检查回归测试。
 
 ## v0.57.0
 

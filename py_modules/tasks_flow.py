@@ -13,11 +13,14 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import config
 from aria2_manager import Aria2Error
+from quark_client import QUARK_REFERER, QUARK_UA
+from xunlei_client import XUNLEI_REFERER, XUNLEI_UA
 from service_common import (
     _describe_exception,
     _format_size_bytes,
     _is_terminal,
     _now_wall_ts,
+    _provider_error_detail,
     _redact_text,
     _safe_int,
     _task_to_view,
@@ -158,8 +161,16 @@ class TasksFlowMixin:
         file_id = str(task.file_id or "").strip()
         share_ctx = task.share_ctx if isinstance(task.share_ctx, dict) else {}
         cookie = str(self.store.login.cookie or "").strip()
+        quark_cookie = str(self.store.quark_login.cookie or "").strip()
         if provider == "tianyi":
             if str(task.share_id or "").strip() == "" or file_id == "" or not cookie:
+                return False
+        elif provider == "quark":
+            if not file_id or not share_ctx or not quark_cookie:
+                return False
+        elif provider == "xunlei":
+            # 迅雷公开分享可匿名重取直链，不需要登录态；私有分享由取链失败后的诊断提示补充凭据。
+            if not file_id or not share_ctx:
                 return False
         elif not file_id or not share_ctx:
             return False
@@ -173,13 +184,27 @@ class TasksFlowMixin:
                 direct_url = await self._fetch_baidu_web_direct_url(share_ctx, file_id)
             elif provider == "baidu_openapi":
                 direct_url = await self._fetch_baidu_direct_url(share_ctx, file_id)
+            elif provider == "quark":
+                direct_url = await self._fetch_quark_direct_url(
+                    share_ctx, file_id, str(task.file_name or "")
+                )
+            elif provider == "xunlei":
+                direct_url = await self._fetch_xunlei_direct_url(
+                    share_ctx, file_id, str(task.file_name or "")
+                )
             else:
                 access_token = await fetch_access_token(cookie)
                 direct_url = await fetch_download_url(
                     cookie, access_token, str(task.share_id or ""), file_id
                 )
         except Exception as exc:
-            config.logger.warning("重新获取直链失败 task=%s: %s", task.task_id, exc)
+            # 记录结构化错误（code/stage/脱敏文案）供面板任务诊断展示。
+            detail = _provider_error_detail(exc)
+            if detail and isinstance(task.share_ctx, dict):
+                detail.setdefault("provider", provider)
+                task.share_ctx["last_error"] = detail
+                task.updated_at = _now_wall_ts()
+            config.logger.warning("重新获取直链失败 task=%s: %s", task.task_id, _redact_text(str(exc))[:300])
             return False
 
         # 恢复/换链前先探测 Range 支持：不支持时不做无效续传，直接清掉半成品重下。
@@ -202,6 +227,18 @@ class TasksFlowMixin:
                 }
             elif provider == "baidu_openapi":
                 probe_headers = {"Referer": "https://pan.baidu.com/disk/home"}
+            elif provider == "quark":
+                probe_headers = {
+                    "Cookie": quark_cookie,
+                    "Referer": QUARK_REFERER,
+                    "User-Agent": QUARK_UA,
+                }
+            elif provider == "xunlei":
+                # 迅雷签名直链不依赖 Cookie，下载探测只需 UA/Referer。
+                probe_headers = {
+                    "Referer": XUNLEI_REFERER,
+                    "User-Agent": XUNLEI_UA,
+                }
             else:
                 probe_headers = {"Cookie": cookie}
             resume_ok, resume_detail = await probe_resume_support(direct_url, probe_headers)
@@ -231,13 +268,19 @@ class TasksFlowMixin:
 
         # 2) 重新加入下载
         split = max(1, min(64, int(self.store.settings.split_count or 16)))
+        if provider == "baidu":
+            provider_cookie = str(self.store.baidu_login.cookie or "").strip()
+        elif provider == "baidu_openapi":
+            provider_cookie = ""
+        elif provider == "quark":
+            provider_cookie = quark_cookie
+        elif provider == "xunlei":
+            provider_cookie = ""
+        else:
+            provider_cookie = cookie
         add_kwargs = {
             "direct_url": direct_url,
-            "cookie": (
-                str(self.store.baidu_login.cookie or "").strip()
-                if provider == "baidu"
-                else ("" if provider == "baidu_openapi" else cookie)
-            ),
+            "cookie": provider_cookie,
             "download_dir": str(task.download_dir or "").strip(),
             "out_name": str(task.file_name or "").strip(),
             "split": split,
@@ -245,6 +288,12 @@ class TasksFlowMixin:
         if provider in {"baidu", "baidu_openapi"}:
             add_kwargs["referer"] = "https://pan.baidu.com/disk/home"
             add_kwargs["user_agent"] = "pan.baidu.com"
+        elif provider == "quark":
+            add_kwargs["referer"] = QUARK_REFERER
+            add_kwargs["user_agent"] = QUARK_UA
+        elif provider == "xunlei":
+            add_kwargs["referer"] = XUNLEI_REFERER
+            add_kwargs["user_agent"] = XUNLEI_UA
         if not resume_ok:
             # 线路不支持 Range：隔离半成品，让 aria2 从 0 开始，避免续传卡死。
             quarantined = self._quarantine_download_file(task, "noresume")
@@ -597,6 +646,18 @@ class TasksFlowMixin:
         reason = str(task.error_reason or task.install_message or "").strip()
         status = str(task.status or "").strip()
         install_status = str(task.install_status or "").strip()
+        provider = str(getattr(task, "provider", "tianyi") or "tianyi").strip() or "tianyi"
+        # 网盘接口失败时记录的结构化错误（code/stage），供面板展示 quark/baidu 错误码。
+        last_error: Dict[str, Any] = {}
+        raw_ctx = getattr(task, "share_ctx", None)
+        if isinstance(raw_ctx, dict):
+            raw_last = raw_ctx.get("last_error")
+            if isinstance(raw_last, dict):
+                last_error = {
+                    key: raw_last.get(key)
+                    for key in ("provider", "code", "stage", "message")
+                    if raw_last.get(key) not in (None, "")
+                }
         stage = "download"
         if any(word in reason for word in ("解压", "7z", "archive", "压缩包")):
             stage = "extract"
@@ -622,10 +683,14 @@ class TasksFlowMixin:
         return {
             "task_id": str(task.task_id or ""),
             "title": str(task.game_title or task.file_name or ""),
+            "provider": provider,
             "stage": stage,
             "status": status,
             "install_status": install_status,
             "reason": reason or "未记录具体错误",
+            "error_code": last_error.get("code"),
+            "error_stage": last_error.get("stage"),
+            "last_error": last_error,
             "suggestions": suggestions,
             "can_retry": bool(can_retry),
             "can_fallback": bool(can_fallback),
@@ -633,13 +698,17 @@ class TasksFlowMixin:
 
     @staticmethod
     def _catalog_provider_key(entry: Any) -> str:
-        """把 catalog 条目归一成 tianyi/baidu/other，用于换源比较。"""
+        """把 catalog 条目归一成 tianyi/baidu/quark/xunlei/other，用于换源比较。"""
         server = str(getattr(entry, "server", "") or "").strip().lower()
         url = str(getattr(entry, "down_url", "") or "").lower()
         if server in {"t", "tianyi", "189", "cloud189"} or "189.cn" in url:
             return "tianyi"
         if server in {"b", "baidu", "pan", "yun"} or "baidu.com" in url:
             return "baidu"
+        if server in {"q", "quark"} or "quark.cn" in url:
+            return "quark"
+        if server in {"x", "xunlei"} or "xunlei.com" in url:
+            return "xunlei"
         return "other"
 
     async def retry_task_with_fallback(self, task_id: str) -> Dict[str, Any]:

@@ -39,6 +39,8 @@ _SHARE_CODE_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _ABSOLUTE_PATH_RE = re.compile(r"^(?:[A-Za-z]:/|//)")
 TIANYI_HOSTS = ("cloud.189.cn", "www.cloud.189.cn", "189.cn", "h5.cloud.189.cn")
 BAIDU_HOSTS = ("pan.baidu.com", "www.pan.baidu.com", "yun.baidu.com", "eyun.baidu.com")
+QUARK_HOSTS = ("pan.quark.cn", "www.pan.quark.cn", "quark.cn")
+XUNLEI_HOSTS = ("pan.xunlei.com", "www.pan.xunlei.com")
 PLATFORM_ALIASES = {
     "windows": "pc",
     "win": "pc",
@@ -133,6 +135,15 @@ def _is_baidu_host(host: str) -> bool:
     return str(host or "").strip().lower().rstrip(".") in BAIDU_HOSTS
 
 
+def _is_quark_host(host: str) -> bool:
+    value = str(host or "").strip().lower().rstrip(".")
+    return value in QUARK_HOSTS or value.endswith(".pan.quark.cn")
+
+
+def _is_xunlei_host(host: str) -> bool:
+    return str(host or "").strip().lower().rstrip(".") in XUNLEI_HOSTS
+
+
 def _share_provider(share_url: str) -> str:
     try:
         host = _url_host(urlparse(str(share_url or "").strip()))
@@ -142,6 +153,10 @@ def _share_provider(share_url: str) -> str:
         return "tianyi"
     if _is_baidu_host(host):
         return "baidu"
+    if _is_quark_host(host):
+        return "quark"
+    if _is_xunlei_host(host):
+        return "xunlei"
     return ""
 
 
@@ -177,7 +192,19 @@ def _parse_share_url(share_url: str) -> Tuple[str, str]:
         if surl:
             return _validate_share_code(surl), pwd
         raise ShareUrlError("百度链接缺少 shareCode/surl")
-    raise ShareUrlError("仅支持 cloud.189.cn 或 pan.baidu.com 分享链接")
+    if _is_quark_host(host):
+        if "s" in parts:
+            index = parts.index("s")
+            if index + 1 < len(parts) and parts[index + 1]:
+                return _validate_share_code(parts[index + 1]), pwd
+        raise ShareUrlError("夸克链接缺少 shareCode（应为 /s/<pwd_id>）")
+    if _is_xunlei_host(host):
+        if "s" in parts:
+            index = parts.index("s")
+            if index + 1 < len(parts) and parts[index + 1]:
+                return _validate_share_code(parts[index + 1]), pwd
+        raise ShareUrlError("迅雷链接缺少 shareCode（应为 /s/<share_id>）")
+    raise ShareUrlError("仅支持 cloud.189.cn、pan.baidu.com、pan.quark.cn 或 pan.xunlei.com 分享链接")
 
 
 def _share_code(share_url: str) -> str:
@@ -282,7 +309,7 @@ def validate_submission(
     if not platform:
         errors.append(f"platform 无效，可选：{', '.join(ALLOWED_PLATFORMS)}")
     if not share_url:
-        errors.append("缺少 share_url（天翼云盘或百度网盘分享链接）")
+        errors.append("缺少 share_url（天翼云盘、百度网盘、夸克网盘或迅雷网盘分享链接）")
     elif _has_control_chars(share_url) or re.search(r"\s", share_url):
         errors.append("share_url 不能包含空白或控制字符（换行/空格等）")
     else:
@@ -452,7 +479,7 @@ def build_catalog_row(data: Dict[str, Any], game_id: str) -> Dict[str, str]:
             "category_parent": _normalize_text(data.get("category_parent")) or "5",
             "categories": normalize_categories(data.get("categories", ""), platform) or "未分类",
             "package_name": "",
-            "server": "b" if _share_provider(share_url) == "baidu" else "t",
+            "server": {"baidu": "b", "quark": "q", "xunlei": "x"}.get(_share_provider(share_url), "t"),
             "down_url": share_url,
             "shorturl": share_code,
             "pwd": _clean_multiline_text(pwd),

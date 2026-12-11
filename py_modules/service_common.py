@@ -141,6 +141,40 @@ def _describe_exception(exc: BaseException) -> str:
     return f"{name}: {text}" if text else name
 
 
+def _provider_error_detail(exc: BaseException) -> Dict[str, Any]:
+    """提取网盘接口异常的结构化 code/stage（文案已脱敏），供任务诊断展示。
+
+    兼容两类异常：带 ``diagnostics`` 的 service 异常（TianyiApiError）与
+    带 ``code``/``stage`` 属性的客户端异常（QuarkApiError / BaiduApiError /
+    XunleiApiError）。
+    """
+    diagnostics = getattr(exc, "diagnostics", None)
+    diag = dict(diagnostics) if isinstance(diagnostics, dict) else {}
+    raw_code = getattr(exc, "code", None)
+    if raw_code is None:
+        raw_code = diag.get("code")
+    if raw_code is None:
+        raw_code = diag.get("errno")
+    code: Optional[Any]
+    if isinstance(raw_code, bool) or raw_code is None:
+        code = None
+    elif isinstance(raw_code, (int, str)):
+        code = raw_code
+    else:
+        code = str(raw_code)
+
+    stage = str(getattr(exc, "stage", "") or diag.get("stage") or "").strip()
+    detail: Dict[str, Any] = {"message": _redact_text(str(exc))[:300]}
+    if code is not None:
+        detail["code"] = code
+    if stage:
+        detail["stage"] = stage
+    provider = str(diag.get("provider") or "").strip()
+    if provider:
+        detail["provider"] = provider
+    return detail
+
+
 def _now_wall_ts() -> int:
     """返回当前 wall-clock 秒级时间戳。"""
     return int(time.time())
@@ -179,11 +213,50 @@ def _is_baidu_share_url(url: str) -> bool:
     return any(host == candidate or host.endswith("." + candidate) for candidate in _BAIDU_SHARE_HOSTS)
 
 
+_QUARK_SHARE_HOSTS = {"pan.quark.cn", "www.pan.quark.cn", "quark.cn", "www.quark.cn"}
+
+
+def _is_quark_share_url(url: str) -> bool:
+    """只接受夸克网盘分享链接（pan.quark.cn/s/<pwd_id>）。"""
+    try:
+        parsed = urlparse(str(url or "").strip())
+    except Exception:
+        return False
+    if parsed.scheme not in {"http", "https"}:
+        return False
+    host = str(parsed.hostname or "").strip().lower()
+    if not host:
+        return False
+    return host in _QUARK_SHARE_HOSTS or host.endswith(".pan.quark.cn")
+
+
+_XUNLEI_SHARE_HOSTS = {"pan.xunlei.com", "www.pan.xunlei.com"}
+
+
+def _is_xunlei_share_url(url: str) -> bool:
+    """只接受迅雷网盘分享链接（pan.xunlei.com/s/<share_id>）。"""
+    try:
+        parsed = urlparse(str(url or "").strip())
+    except Exception:
+        return False
+    if parsed.scheme not in {"http", "https"}:
+        return False
+    host = str(parsed.hostname or "").strip().lower()
+    if host not in _XUNLEI_SHARE_HOSTS:
+        return False
+    parts = [part for part in (parsed.path or "").split("/") if part.strip()]
+    return len(parts) >= 2 and parts[0].lower() == "s"
+
+
 def _share_provider(url: str) -> str:
     if _is_tianyi_share_url(url):
         return "tianyi"
     if _is_baidu_share_url(url):
         return "baidu"
+    if _is_quark_share_url(url):
+        return "quark"
+    if _is_xunlei_share_url(url):
+        return "xunlei"
     return ""
 
 

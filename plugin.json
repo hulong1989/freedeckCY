@@ -9,7 +9,7 @@
             "cloud",
             "utility"
         ],
-        "description": "通过天翼云盘下载、安装游戏并同步云存档到 Steam Deck",
+        "description": "Windows 与 Steam Deck 游戏库：天翼/百度/夸克/迅雷网盘下载、模拟器、BIOS、云存档、社区评价与自动更新。",
         "image": ""
     }
 }

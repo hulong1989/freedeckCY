@@ -35,6 +35,7 @@ from emulator_manager import (
     get_spec,
 )
 from emulator_setup import setup_emulator
+from quark_client import cleanup_quark_transfer
 from service_common import (
     ArchiveRepairScheduled,
     InstallRetryable,
@@ -158,6 +159,7 @@ class InstallPostFlowMixin:
                     # 用整组（含此前已装好的分卷）计算体积/写记录，避免部分修复后体积只剩一个包
                     await self._finalize_group_install(lead=lead, members=all_members, target_dir=target_dir)
                     await self._cleanup_baidu_transfer_files(all_members)
+                    await self._cleanup_quark_transfer_files(all_members)
                 elif repaired_members:
                     title = str(lead.game_title or lead.file_name or "游戏")
                     lead.install_message = "归档校验失败，正在重新下载，完成后会自动安装"
@@ -238,6 +240,55 @@ class InstallPostFlowMixin:
                     )
             except Exception as exc:
                 config.logger.warning("清理百度转存文件失败 task=%s: %s", member.task_id, exc)
+
+    async def _cleanup_quark_transfer_files(self, members: Sequence[TianyiTaskRecord]) -> None:
+        """安装结束后清理夸克网盘转存文件（尽力而为，失败不影响安装结果）。
+
+        同一分享的分卷任务各自持久化了一份 share_ctx 快照，这里合并 saved_fids
+        后只调用一次 clean，避免重复删除同一批转存文件。
+        """
+        quark_members = [member for member in members if str(member.provider or "") == "quark"]
+        if not quark_members:
+            return
+        cookie = str(self.store.quark_login.cookie or "").strip()
+        if not cookie:
+            return
+        contexts = [
+            member.share_ctx
+            for member in quark_members
+            if isinstance(member.share_ctx, dict) and member.share_ctx
+        ]
+        if not contexts:
+            return
+        merged_fids: Dict[str, Any] = {}
+        for share_ctx in contexts:
+            raw_saved = share_ctx.get("saved_fids")
+            if isinstance(raw_saved, dict):
+                for key, value in raw_saved.items():
+                    if str(value or "").strip():
+                        merged_fids[str(key)] = value
+            elif isinstance(raw_saved, list):
+                for index, value in enumerate(raw_saved):
+                    if str(value or "").strip():
+                        merged_fids[f"f{index}"] = value
+        if not merged_fids:
+            return
+        cleanup_ctx = dict(contexts[0])
+        cleanup_ctx["saved_fids"] = merged_fids
+        try:
+            result = await cleanup_quark_transfer(cookie, cleanup_ctx)
+        except Exception as exc:  # cleanup_quark_transfer 本身不抛，这里只兜底
+            config.logger.warning("清理夸克转存文件异常: %s", _redact_text(str(exc))[:300])
+            return
+        if not bool(result.get("ok")):
+            config.logger.warning(
+                "清理夸克转存文件失败: %s", _redact_text(str(result.get("error") or ""))[:300]
+            )
+            return
+        for member in quark_members:
+            if isinstance(member.share_ctx, dict):
+                member.share_ctx["saved_fids"] = {}
+        config.logger.info("已清理夸克转存文件 %s 个", _safe_int(result.get("deleted"), 0))
 
     def _quarantine_stale_aria2_sidecars(self, paths: Sequence[str]) -> bool:
         """把已完成文件旁残留的 .aria2 控制文件改名隔离，返回是否处理过。"""

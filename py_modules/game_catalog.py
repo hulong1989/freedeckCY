@@ -136,8 +136,38 @@ def _is_valid_baidu_url(url: str) -> bool:
     return host in {"pan.baidu.com", "yun.baidu.com", "eyun.baidu.com"} or host.endswith(".pan.baidu.com")
 
 
+def _is_valid_quark_url(url: str) -> bool:
+    """判断是否是夸克网盘分享链接（pan.quark.cn/s/<pwd_id>）。"""
+    try:
+        parsed = urlparse(str(url or "").strip())
+    except Exception:
+        return False
+    if parsed.scheme not in {"http", "https"}:
+        return False
+    host = str(parsed.hostname or "").strip().lower()
+    if not (host in {"pan.quark.cn", "www.pan.quark.cn"} or host.endswith(".pan.quark.cn")):
+        return False
+    parts = [part for part in (parsed.path or "").split("/") if part.strip()]
+    return len(parts) >= 2 and parts[0].lower() == "s"
+
+
+def _is_valid_xunlei_url(url: str) -> bool:
+    """判断是否是迅雷网盘分享链接（pan.xunlei.com/s/<share_id>）。"""
+    try:
+        parsed = urlparse(str(url or "").strip())
+    except Exception:
+        return False
+    if parsed.scheme not in {"http", "https"}:
+        return False
+    host = str(parsed.hostname or "").strip().lower()
+    if host not in {"pan.xunlei.com", "www.pan.xunlei.com"}:
+        return False
+    parts = [part for part in (parsed.path or "").split("/") if part.strip()]
+    return len(parts) >= 2 and parts[0].lower() == "s"
+
+
 def _is_valid_share_url(url: str) -> bool:
-    return _is_valid_tianyi_url(url) or _is_valid_baidu_url(url)
+    return _is_valid_tianyi_url(url) or _is_valid_baidu_url(url) or _is_valid_quark_url(url) or _is_valid_xunlei_url(url)
 
 
 def _is_valid_tianyi_url(url: str) -> bool:
@@ -153,19 +183,29 @@ def _is_valid_tianyi_url(url: str) -> bool:
 PROVIDER_LABELS = {
     "tianyi": "天翼云盘",
     "baidu": "百度网盘",
+    "quark": "夸克网盘",
+    "xunlei": "迅雷网盘",
     "other": "其他网盘",
 }
 
 
 def _provider_for(server: str, down_url: str) -> str:
-    """把 CSV server 字段/分享链接归一为 tianyi / baidu。"""
+    """把 CSV server 字段/分享链接归一为 tianyi / baidu / quark / xunlei。"""
     raw = str(server or "").strip().lower()
     if raw in {"t", "tianyi", "189", "cloud189", "cloud.189.cn"}:
         return "tianyi"
     if raw in {"b", "baidu", "pan", "yun", "pan.baidu.com"}:
         return "baidu"
+    if raw in {"q", "quark", "quark.cn", "pan.quark.cn"}:
+        return "quark"
+    if raw in {"x", "xunlei", "xunlei.com", "pan.xunlei.com"}:
+        return "xunlei"
     if _is_valid_baidu_url(down_url):
         return "baidu"
+    if _is_valid_quark_url(down_url):
+        return "quark"
+    if _is_valid_xunlei_url(down_url):
+        return "xunlei"
     if _is_valid_tianyi_url(down_url):
         return "tianyi"
     return "other"

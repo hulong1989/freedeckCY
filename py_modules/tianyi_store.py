@@ -147,6 +147,41 @@ class BaiduOpenApiLoginState:
         return bool(self.access_token.strip() and self.refresh_token.strip())
 
 
+# 夸克网页登录 Cookie 关键字段：__pus / __puus（可能被服务端轮换）。
+_QUARK_LOGIN_COOKIE_RE = re.compile(r"(?i)__pu{1,2}s\s*=")
+
+
+@dataclass
+class QuarkLoginState:
+    """夸克网盘网页登录（Cookie）。"""
+
+    cookie: str = ""
+    user_account: str = ""
+    updated_at: int = 0
+
+    @property
+    def logged_in(self) -> bool:
+        return bool(_QUARK_LOGIN_COOKIE_RE.search(str(self.cookie or "")))
+
+
+@dataclass
+class XunleiLoginState:
+    """迅雷网盘手动登录凭据（Authorization + Cookie，均为可选）。
+
+    迅雷公开分享不登录即可解析；Authorization/Cookie 只在 401/403 或需要登录的
+    普通分享时使用，因此 logged_in 只表示“已配置凭据”。
+    """
+
+    authorization: str = ""
+    cookie: str = ""
+    user_account: str = ""
+    updated_at: int = 0
+
+    @property
+    def logged_in(self) -> bool:
+        return bool(str(self.authorization or "").strip() or str(self.cookie or "").strip())
+
+
 @dataclass
 class TianyiSettings:
     """下载相关设置。"""
@@ -227,7 +262,7 @@ class TianyiTaskRecord:
     group_total: int = 0
     # 目录平台（PC / gba / ...），安装完成后据此选择模拟器注册方式
     platform: str = "pc"
-    # 下载来源：tianyi / baidu_openapi
+    # 下载来源：tianyi / baidu / baidu_openapi / quark / xunlei
     provider: str = "tianyi"
     share_url: str = ""
     share_ctx: Dict[str, Any] = field(default_factory=dict)
@@ -331,6 +366,8 @@ class TianyiStateStore:
         self.login = TianyiLoginState()
         self.baidu_login = BaiduLoginState()
         self.baidu_openapi = BaiduOpenApiLoginState()
+        self.quark_login = QuarkLoginState()
+        self.xunlei_login = XunleiLoginState()
         self.settings = TianyiSettings()
         self.tasks: List[TianyiTaskRecord] = []
         self.installed_games: List[TianyiInstalledGame] = []
@@ -368,6 +405,8 @@ class TianyiStateStore:
             login_raw = raw.get("login") if isinstance(raw, dict) else {}
             baidu_raw = raw.get("baidu_openapi") if isinstance(raw, dict) else {}
             baidu_web_raw = raw.get("baidu_login") if isinstance(raw, dict) else {}
+            quark_raw = raw.get("quark_login") if isinstance(raw, dict) else {}
+            xunlei_raw = raw.get("xunlei_login") if isinstance(raw, dict) else {}
             settings_raw = raw.get("settings") if isinstance(raw, dict) else {}
             tasks_raw = raw.get("tasks") if isinstance(raw, dict) else []
             installed_raw = raw.get("installed_games") if isinstance(raw, dict) else []
@@ -398,6 +437,21 @@ class TianyiStateStore:
                     expires_at=_to_int(baidu_raw.get("expires_at", 0), 0),
                     user_account=str(baidu_raw.get("user_account", "") or ""),
                     updated_at=_to_int(baidu_raw.get("updated_at", 0), 0),
+                )
+
+            if isinstance(quark_raw, dict):
+                self.quark_login = QuarkLoginState(
+                    cookie=str(quark_raw.get("cookie", "") or ""),
+                    user_account=str(quark_raw.get("user_account", "") or ""),
+                    updated_at=_to_int(quark_raw.get("updated_at", 0), 0),
+                )
+
+            if isinstance(xunlei_raw, dict):
+                self.xunlei_login = XunleiLoginState(
+                    authorization=str(xunlei_raw.get("authorization", "") or ""),
+                    cookie=str(xunlei_raw.get("cookie", "") or ""),
+                    user_account=str(xunlei_raw.get("user_account", "") or ""),
+                    updated_at=_to_int(xunlei_raw.get("updated_at", 0), 0),
                 )
 
             if isinstance(fingerprints_raw, dict):
@@ -458,6 +512,8 @@ class TianyiStateStore:
                 "login": asdict(self.login),
                 "baidu_login": asdict(self.baidu_login),
                 "baidu_openapi": asdict(self.baidu_openapi),
+                "quark_login": asdict(self.quark_login),
+                "xunlei_login": asdict(self.xunlei_login),
                 "settings": asdict(self.settings),
                 "tasks": [asdict(t) for t in self.tasks],
                 "installed_games": [asdict(g) for g in self.installed_games],

@@ -16,7 +16,7 @@ import shutil
 import ssl
 import subprocess
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse
@@ -101,6 +101,7 @@ class ResolvedShare:
     share_id: str
     pwd: str
     files: List[ResolvedFile]
+    diagnostics: Dict[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, object]:
         """转字典给前端使用。"""
@@ -109,6 +110,7 @@ class ResolvedShare:
             "share_id": self.share_id,
             "pwd": self.pwd,
             "files": [f.to_dict() for f in self.files],
+            "diagnostics": self.diagnostics,
         }
 
 
@@ -1221,8 +1223,6 @@ async def resolve_share(
                     checked_share_id = _get_json_value(payload, "shareId", "shareID", "shareid")
                     if checked_share_id:
                         share_id = checked_share_id
-                        if not root_file_id:
-                            root_file_id = checked_share_id
                     detail = _extract_api_error(payload)
                     ok = bool(checked_share_id)
                     _append_attempt(
@@ -1279,7 +1279,7 @@ async def resolve_share(
         )
 
         for step_name, req_params in info_param_sets:
-            if share_id:
+            if share_id and root_file_id:
                 break
             for profile in _SHARE_INFO_PROFILES:
                 try:
@@ -1387,8 +1387,6 @@ async def resolve_share(
                     checked_share_id = _get_json_value(payload, "shareId", "shareID", "shareid")
                     if checked_share_id:
                         share_id = checked_share_id
-                        if not root_file_id:
-                            root_file_id = checked_share_id
                     detail = _extract_api_error(payload)
                     ok = bool(checked_share_id)
                     _append_attempt(
@@ -1439,6 +1437,7 @@ async def resolve_share(
                     method="LOCAL_FALLBACK",
                     profile="gamebox_like_js",
                 )
+                js_resolved.diagnostics = {"fallback": True, "reason": last_share_error}
                 return js_resolved
             except TianyiApiError as exc:
                 js_error = str(exc)
@@ -1486,8 +1485,8 @@ async def resolve_share(
         if is_folder:
             params.update(
                 {
-                    "fileId": share_id or root_file_id,
-                    "shareDirFileId": share_id or root_file_id,
+                    "fileId": root_file_id or share_id,
+                    "shareDirFileId": root_file_id or share_id,
                     "isFolder": "true",
                     "orderBy": "lastOpTime",
                     "descending": "true",
@@ -1580,6 +1579,7 @@ async def resolve_share(
                             profile="gamebox_like_js",
                             message=f"python_list_failed: {second_error}",
                         )
+                        js_resolved.diagnostics = {"fallback": True, "reason": f"python_list_failed: {second_error}"}
                         return js_resolved
                     except TianyiApiError as js_exc:
                         js_list_error = str(js_exc)
@@ -1620,6 +1620,7 @@ async def resolve_share(
                         profile="gamebox_like_js",
                         message=f"python_list_failed: {first_error}",
                     )
+                    js_resolved.diagnostics = {"fallback": True, "reason": f"python_list_failed: {first_error}", "attempts": (getattr(first_error, "diagnostics", {}) or {}).get("attempts", []), "root_file_id": root_file_id, "share_id": share_id, "info_keys": list(info_payload.keys())[:40], "info_preview": json.dumps(info_payload, ensure_ascii=False)[:800]}
                     return js_resolved
                 except TianyiApiError as js_exc:
                     js_list_error = str(js_exc)
@@ -1668,6 +1669,64 @@ async def resolve_share(
 
         files = _parse_files(list_payload)
 
+        wanted_name = os.path.basename(str(target_name or "").replace("\\", "/")).strip().lower()
+        seen_file_ids = {file_item.file_id for file_item in files}
+        def _looks_like_folder(file_item: ResolvedFile) -> bool:
+            if file_item.is_folder:
+                return True
+            name = str(file_item.name or "")
+            return int(file_item.size or 0) <= 0 and not os.path.splitext(name)[1]
+
+        pending_folders = [file_item for file_item in files if _looks_like_folder(file_item)]
+        if not wanted_name and any(not _looks_like_folder(file_item) for file_item in files):
+            pending_folders = []
+        visited_folders = set()
+        listed_dirs = 0
+        found_target = False
+        folder_errors: List[str] = []
+        while pending_folders and listed_dirs < 120 and not found_target:
+            folder = pending_folders.pop(0)
+            if folder.file_id in visited_folders:
+                continue
+            visited_folders.add(folder.file_id)
+            listed_dirs += 1
+            page_num = 1
+            while page_num <= max(1, int(max_pages)):
+                folder_params = dict(params)
+                root_listing = listed_dirs == 1
+                folder_params.update(
+                    {
+                        "fileId": (root_file_id or share_id) if root_listing else folder.file_id,
+                        "shareDirFileId": (root_file_id or share_id) if root_listing else folder.file_id,
+                        "isFolder": "true",
+                        "pageNum": str(page_num),
+                        "pageSize": "60",
+                        "orderBy": "lastOpTime",
+                        "descending": "true",
+                    }
+                )
+                try:
+                    folder_payload = await _request_list_payload(folder_params, step_name=f"list_folder_{listed_dirs}_page_{page_num}")
+                except TianyiApiError as folder_error:
+                    folder_errors.append(f"{folder.name}: {folder_error}")
+                    break
+                children = _parse_files(folder_payload)
+                if not children:
+                    break
+                fresh = [child for child in children if child.file_id not in seen_file_ids]
+                if not fresh:
+                    break
+                for child in fresh:
+                    files.append(child)
+                    seen_file_ids.add(child.file_id)
+                    if _looks_like_folder(child):
+                        pending_folders.append(child)
+                    elif wanted_name and os.path.basename(str(child.name or "")).lower() == wanted_name:
+                        found_target = True
+                if found_target or len(children) < 60:
+                    break
+                page_num += 1
+
         if not files and root_file_id:
             files.append(
                 ResolvedFile(
@@ -1708,7 +1767,18 @@ async def resolve_share(
                 seen_ids.update(file_item.file_id for file_item in fresh)
                 page_num += 1
 
-    return ResolvedShare(share_code=share_code, share_id=share_id, pwd=pwd, files=files)
+    return ResolvedShare(
+        share_code=share_code,
+        share_id=share_id,
+        pwd=pwd,
+        files=files,
+        diagnostics={
+            "listed_dirs": listed_dirs,
+            "pending_folders": len(pending_folders),
+            "wanted": wanted_name,
+            "folder_errors": folder_errors[:5],
+        },
+    )
 
 
 async def fetch_access_token(cookie: str) -> str:

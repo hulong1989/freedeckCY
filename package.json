@@ -1,7 +1,7 @@
 {
   "name": "freedeckcy",
-  "version": "0.57.0",
-  "description": "Steam Deck 天翼云盘游戏下载/安装/云存档（Decky 插件）",
+  "version": "0.58.1",
+  "description": "freedeckCY 游戏库 / 云存档 Decky 插件：四网盘下载、模拟器、BIOS、云存档与社区。",
   "type": "module",
   "scripts": {
     "build": "rollup -c",

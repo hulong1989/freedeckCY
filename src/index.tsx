@@ -147,6 +147,16 @@ const startBaiduQrLogin = callable("start_baidu_qr_login");
 const pollBaiduQrLogin = callable("poll_baidu_qr_login");
 const cancelBaiduQrLogin = callable("cancel_baidu_qr_login");
 const clearBaiduLogin = callable("clear_baidu_login");
+const getQuarkLoginStatus = callable("get_quark_login_status");
+const getXunleiLoginStatus = callable("get_xunlei_login_status");
+const saveXunleiCredentials = callable("save_xunlei_credentials");
+const checkXunleiLoginHealth = callable("check_xunlei_login_health");
+const clearXunleiLogin = callable("clear_xunlei_login");
+
+const saveQuarkCookie = callable("save_quark_cookie");
+const checkQuarkLoginHealth = callable("check_quark_login_health");
+const clearQuarkLogin = callable("clear_quark_login");
+
 const checkBaiduWebHealth = callable("check_baidu_web_health");
 const getBaiduOpenapiAuthorizeUrl = callable("get_baidu_openapi_authorize_url");
 const setBaiduOpenapiApp = callable("set_baidu_openapi_app");
@@ -195,6 +205,14 @@ const createTianyiSaveVaultSnapshot = callable("create_tianyi_save_vault_snapsho
 const listTianyiSaveVault = callable("list_tianyi_save_vault");
 const deleteTianyiSaveVaultSnapshot = callable("delete_tianyi_save_vault_snapshot");
 const buildTianyiSaveVaultRestorePlan = callable("build_tianyi_save_vault_restore_plan");
+const getWebAccountStatus = callable("get_web_account_status");
+const loginWebAccount = callable("login_web_account");
+const logoutWebAccount = callable("logout_web_account");
+const listWebSaveVault = callable("list_web_save_vault");
+const uploadWebSaveVaultSnapshot = callable("upload_web_save_vault_snapshot");
+const restoreWebSaveVaultSnapshot = callable("restore_web_save_vault_snapshot");
+const deleteWebSaveVault = callable("delete_web_save_vault");
+
 const exportTianyiBackup = callable("export_tianyi_backup");
 const inspectTianyiBackup = callable("inspect_tianyi_backup");
 const buildTianyiBackupRestorePlan = callable("build_tianyi_backup_restore_plan");
@@ -3195,7 +3213,7 @@ function SettingsPage() {
         {
             id: "account",
             title: "账号",
-            content: (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs(DFL.PanelSection, { title: "社区", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "社区昵称", description: "发表评论时显示；留空使用匿名玩家", placeholder: "匿名玩家（留空）", value: communityNickname, onChange: (event) => setCommunityNickname(getTextFieldValue(event)) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => void onSaveCommunityNickname(), disabled: savingNickname || saving, children: savingNickname ? "保存中..." : "保存昵称" }) })] }), SP_JSX.jsxs(DFL.PanelSection, { title: "\u5929\u7FFC\u4E91\u8D26\u53F7", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: login.logged_in
+            content: (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(QuarkLoginSection, {}), SP_JSX.jsx(XunleiLoginSection, {}), SP_JSX.jsxs(DFL.PanelSection, { title: "社区", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "社区昵称", description: "发表评论时显示；留空使用匿名玩家", placeholder: "匿名玩家（留空）", value: communityNickname, onChange: (event) => setCommunityNickname(getTextFieldValue(event)) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => void onSaveCommunityNickname(), disabled: savingNickname || saving, children: savingNickname ? "保存中..." : "保存昵称" }) })] }), SP_JSX.jsxs(DFL.PanelSection, { title: "\u5929\u7FFC\u4E91\u8D26\u53F7", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: login.logged_in
                                         ? `当前已登录：${login.user_account || "未知账号"}`
                                         : "当前未登录" }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: onClearLogin, disabled: clearingLogin || saving || !login.logged_in, children: clearingLogin ? "注销中..." : "注销天翼云账号" }) })] }), SP_JSX.jsxs(DFL.PanelSection, { title: "\u767E\u5EA6\u7F51\u76D8\uFF08\u626B\u7801\u767B\u5F55\uFF09", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: baiduWebLogin.logged_in
                                         ? `已登录：${baiduWebLogin.user_account || "百度账号"}`
@@ -4571,6 +4589,369 @@ function SaveVaultRestorePlanModal(props) {
                 SP_JSX.jsx(DFL.Focusable, { className: "fdc-vault-plan-actions", "flow-children": "row", style: { display: "flex", gap: "8px", justifyContent: "flex-end", width: "100%" }, children: SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, children: "关闭" }) }),
             ] }) }));
 }
+function XunleiLoginSection() {
+    const [status, setStatus] = SP_REACT.useState(null);
+    const [authorization, setAuthorization] = SP_REACT.useState("");
+    const [cookie, setCookie] = SP_REACT.useState("");
+    const [health, setHealth] = SP_REACT.useState(null);
+    const [busy, setBusy] = SP_REACT.useState("");
+    const [error, setError] = SP_REACT.useState("");
+    const load = SP_REACT.useCallback(async () => {
+        try {
+            const result = await withTimeout(getXunleiLoginStatus({}), 15000, "读取迅雷登录态超时");
+            if (result && result.status === "success") {
+                setStatus(result.data || {});
+                setError("");
+            }
+            else {
+                setError(String((result && result.message) || "读取迅雷登录态失败"));
+            }
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+    }, []);
+    SP_REACT.useEffect(() => {
+        void load();
+    }, [load]);
+    const save = SP_REACT.useCallback(async () => {
+        if (busy)
+            return;
+        setBusy("save");
+        setError("");
+        try {
+            const result = await withTimeout(saveXunleiCredentials({ authorization: authorization.trim(), cookie: cookie.trim() }), 20000, "保存迅雷凭据超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "保存失败");
+            setAuthorization("");
+            setCookie("");
+            await load();
+            toaster.toast({ title: "freedeckCY", body: "迅雷网盘凭据已保存" });
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setBusy("");
+        }
+    }, [busy, authorization, cookie, load]);
+    const check = SP_REACT.useCallback(async () => {
+        if (busy)
+            return;
+        setBusy("check");
+        setError("");
+        try {
+            const result = await withTimeout(checkXunleiLoginHealth({}), 30000, "检查迅雷凭据超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "检查失败");
+            setHealth(result.data || {});
+            await load();
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setBusy("");
+        }
+    }, [busy, load]);
+    const clear = SP_REACT.useCallback(async () => {
+        if (busy)
+            return;
+        setBusy("clear");
+        setError("");
+        try {
+            const result = await withTimeout(clearXunleiLogin({}), 15000, "清除迅雷凭据超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "清除失败");
+            setHealth(null);
+            await load();
+            toaster.toast({ title: "freedeckCY", body: "已清除迅雷网盘凭据" });
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setBusy("");
+        }
+    }, [busy, load]);
+    const configured = Boolean(status && status.logged_in);
+    return (SP_JSX.jsx(DFL.PanelSection, { title: "迅雷网盘", children: SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+                SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "迅雷网盘分享可先在未登录状态解析；遇到登录/风控限制时，可粘贴浏览器请求里的 Authorization 和 Cookie。两项都可选。" }) }),
+                SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: configured ? `已配置：${status.user_account || "迅雷账号"}` : "未配置（公开分享通常可直接解析）" }) }),
+                SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "Authorization", bIsPassword: true, value: authorization, disabled: Boolean(busy), placeholder: "Bearer ...（可选）", onChange: (event) => setAuthorization(getTextFieldValue(event)) }) }),
+                SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "Cookie", bIsPassword: true, value: cookie, disabled: Boolean(busy), placeholder: "浏览器 Cookie（可选）", onChange: (event) => setCookie(getTextFieldValue(event)) }) }),
+                SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", flexWrap: "wrap" }, children: [
+                            SP_JSX.jsx(DFL.DialogButton, { onClick: () => void save(), disabled: Boolean(busy), style: { width: "auto", minWidth: "90px" }, children: busy === "save" ? "保存中..." : "保存凭据" }),
+                            SP_JSX.jsx(DFL.DialogButton, { onClick: () => void check(), disabled: Boolean(busy), style: { width: "auto", minWidth: "90px" }, children: busy === "check" ? "检查中..." : "检查凭据" }),
+                            SP_JSX.jsx(DFL.DialogButton, { onClick: () => void clear(), disabled: Boolean(busy) || !configured, style: { width: "auto", minWidth: "80px" }, children: busy === "clear" ? "清除中..." : "清除凭据" }),
+                        ] }) }),
+                health ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { fontSize: "11px", lineHeight: 1.5, color: health.ok ? "#9fe6a8" : "#ffb4a8", wordBreak: "break-word" }, children: [
+                            health.ok ? "凭据可用/公开分享可解析" : `检查结果：${health.message || health.error || "不可用"}`,
+                        ] }) }) ) : null,
+                error ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", color: "#ffb4a8", wordBreak: "break-word" }, children: error }) })) : null,
+            ] }) }));
+}
+
+function QuarkLoginSection() {
+    const [status, setStatus] = SP_REACT.useState(null);
+    const [cookie, setCookie] = SP_REACT.useState("");
+    const [health, setHealth] = SP_REACT.useState(null);
+    const [busy, setBusy] = SP_REACT.useState("");
+    const [error, setError] = SP_REACT.useState("");
+    const load = SP_REACT.useCallback(async () => {
+        try {
+            const result = await withTimeout(getQuarkLoginStatus({}), 15000, "读取夸克登录态超时");
+            if (result && result.status === "success") {
+                setStatus(result.data || {});
+                setError("");
+            }
+            else {
+                setError(String((result && result.message) || "读取夸克登录态失败"));
+            }
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+    }, []);
+    SP_REACT.useEffect(() => {
+        void load();
+    }, [load]);
+    const save = SP_REACT.useCallback(async () => {
+        if (busy || !cookie.trim())
+            return;
+        setBusy("save");
+        setError("");
+        try {
+            const result = await withTimeout(saveQuarkCookie({ cookie: cookie.trim() }), 20000, "保存夸克 Cookie 超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "保存失败");
+            setCookie("");
+            await load();
+            toaster.toast({ title: "freedeckCY", body: "夸克 Cookie 已保存" });
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setBusy("");
+        }
+    }, [busy, cookie, load]);
+    const check = SP_REACT.useCallback(async () => {
+        if (busy)
+            return;
+        setBusy("check");
+        setError("");
+        try {
+            const result = await withTimeout(checkQuarkLoginHealth({}), 30000, "检查夸克登录状态超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "检查失败");
+            setHealth(result.data || {});
+            await load();
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setBusy("");
+        }
+    }, [busy, load]);
+    const clear = SP_REACT.useCallback(async () => {
+        if (busy)
+            return;
+        setBusy("clear");
+        setError("");
+        try {
+            const result = await withTimeout(clearQuarkLogin({}), 15000, "清除夸克登录超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "清除失败");
+            setHealth(null);
+            await load();
+            toaster.toast({ title: "freedeckCY", body: "已清除夸克登录" });
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setBusy("");
+        }
+    }, [busy, load]);
+    const loggedIn = Boolean(status && status.logged_in);
+    return (SP_JSX.jsx(DFL.PanelSection, { title: "夸克网盘", children: SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+                SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "夸克网盘暂用手动 Cookie 登录：在浏览器登录 pan.quark.cn 后，从开发者工具复制 Cookie 粘贴到下方。" }) }),
+                SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: loggedIn ? `已登录：${status.user_account || "夸克账号"}` : "未登录" }) }),
+                SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "夸克 Cookie", bIsPassword: true, value: cookie, disabled: Boolean(busy), placeholder: "__pus=...; __puus=...", onChange: (event) => setCookie(getTextFieldValue(event)) }) }),
+                SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", flexWrap: "wrap" }, children: [
+                            SP_JSX.jsx(DFL.DialogButton, { onClick: () => void save(), disabled: Boolean(busy) || !cookie.trim(), style: { width: "auto", minWidth: "90px" }, children: busy === "save" ? "保存中..." : "保存 Cookie" }),
+                            SP_JSX.jsx(DFL.DialogButton, { onClick: () => void check(), disabled: Boolean(busy) || !loggedIn, style: { width: "auto", minWidth: "90px" }, children: busy === "check" ? "检查中..." : "检查登录" }),
+                            SP_JSX.jsx(DFL.DialogButton, { onClick: () => void clear(), disabled: Boolean(busy) || !loggedIn, style: { width: "auto", minWidth: "80px" }, children: busy === "clear" ? "清除中..." : "清除登录" }),
+                        ] }) }),
+                health ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { fontSize: "11px", lineHeight: 1.5, color: health.ok ? "#9fe6a8" : "#ffb4a8", wordBreak: "break-word" }, children: [
+                            health.ok ? `登录有效${health.user ? `：${health.user}` : ""}` : `登录无效：${health.message || health.error || "未知错误"}`,
+                            health.total_capacity ? ` · 容量 ${health.use_capacity || 0}/${health.total_capacity}` : "",
+                        ] }) }) ) : null,
+                error ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", color: "#ffb4a8", wordBreak: "break-word" }, children: error }) })) : null,
+            ] }) }));
+}
+
+function WebSaveVaultPanel({ gameId, snapshots }) {
+    const [account, setAccount] = SP_REACT.useState(null);
+    const [username, setUsername] = SP_REACT.useState("");
+    const [password, setPassword] = SP_REACT.useState("");
+    const [remote, setRemote] = SP_REACT.useState([]);
+    const [busy, setBusy] = SP_REACT.useState("");
+    const [error, setError] = SP_REACT.useState("");
+    const latestSnapshotId = String((snapshots && snapshots[0] && snapshots[0].id) || "");
+    const load = SP_REACT.useCallback(async () => {
+        setError("");
+        try {
+            const statusResult = await withTimeout(getWebAccountStatus({}), 15000, "读取账号状态超时");
+            const statusData = (statusResult && statusResult.status === "success" && statusResult.data) ? statusResult.data : {};
+            setAccount(statusData);
+            if (statusData.logged_in && gameId) {
+                const listResult = await withTimeout(listWebSaveVault({ game_id: gameId }), 20000, "读取云存档超时");
+                const listData = (listResult && listResult.status === "success" && listResult.data) ? listResult.data : {};
+                setRemote(Array.isArray(listData.items) ? listData.items : []);
+            }
+            else {
+                setRemote([]);
+            }
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+    }, [gameId]);
+    SP_REACT.useEffect(() => {
+        void load();
+    }, [load]);
+    const login = SP_REACT.useCallback(async () => {
+        if (busy)
+            return;
+        setBusy("login");
+        setError("");
+        try {
+            const result = await withTimeout(loginWebAccount({ username: username.trim(), password: password }), 20000, "登录超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "登录失败");
+            setPassword("");
+            toaster.toast({ title: "freedeckCY", body: "已登录 freedeckCY 账号" });
+            await load();
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setBusy("");
+        }
+    }, [busy, load, password, username]);
+    const logout = SP_REACT.useCallback(async () => {
+        if (busy)
+            return;
+        setBusy("logout");
+        try {
+            await withTimeout(logoutWebAccount({}), 15000, "退出超时");
+            setAccount(null);
+            setRemote([]);
+            toaster.toast({ title: "freedeckCY", body: "已退出 freedeckCY 账号" });
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setBusy("");
+        }
+    }, [busy]);
+    const upload = SP_REACT.useCallback(async () => {
+        if (busy || !latestSnapshotId)
+            return;
+        setBusy("upload");
+        setError("");
+        try {
+            const result = await withTimeout(uploadWebSaveVaultSnapshot({ game_id: gameId, snapshot_id: latestSnapshotId }), 120000, "上传云存档超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "上传失败");
+            toaster.toast({ title: "freedeckCY", body: "存档已上传到云端" });
+            await load();
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setBusy("");
+        }
+    }, [busy, gameId, latestSnapshotId, load]);
+    const restore = SP_REACT.useCallback((save) => {
+        if (busy || !save || !save.id)
+            return;
+        let modal = null;
+        modal = DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+            strTitle: "恢复云存档",
+            strDescription: "将下载云端存档并覆盖当前游戏存档，覆盖前会自动创建本地安全备份。确定继续？",
+            strOKButtonText: "恢复",
+            strCancelButtonText: "取消",
+            onOK: async () => {
+                try {
+                    setBusy("restore");
+                    const result = await withTimeout(restoreWebSaveVaultSnapshot({ game_id: gameId, save_id: String(save.id) }), 120000, "恢复云存档超时");
+                    if (!result || result.status !== "success")
+                        throw new Error((result && result.message) || "恢复失败");
+                    const data = (result.data && typeof result.data === "object") ? result.data : {};
+                    toaster.toast({ title: "freedeckCY", body: `已恢复 ${Number(data.restored || 0)} 个存档文件` });
+                }
+                catch (err) {
+                    toastError(err);
+                }
+                finally {
+                    setBusy("");
+                    try {
+                        modal?.Close();
+                    }
+                    catch {
+                    }
+                }
+            },
+            onCancel: () => {
+                try {
+                    modal?.Close();
+                }
+                catch {
+                }
+            },
+        }));
+    }, [busy, gameId]);
+    const rows = [];
+    rows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "登录 freedeckCY 账号后，可把本游戏存档上传到云端，在其他设备恢复。" }) }, "web_save_intro"));
+    if (!account || !account.logged_in) {
+        rows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "账号用户名", value: username, disabled: Boolean(busy), onChange: (event) => setUsername(getTextFieldValue(event)) }) }, "web_save_user"));
+        rows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "密码", value: password, disabled: Boolean(busy), onChange: (event) => setPassword(getTextFieldValue(event)) }) }, "web_save_pass"));
+        rows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.DialogButton, { onClick: () => void login(), disabled: Boolean(busy) || !username.trim() || !password, style: { width: "auto", minWidth: "100px" }, children: busy === "login" ? "登录中..." : "登录账号" }) }, "web_save_login"));
+    }
+    else {
+        rows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }, children: [
+                    SP_JSX.jsx("span", { style: { fontSize: "12px", opacity: 0.86 }, children: `已登录：${account.username || ""}` }),
+                    SP_JSX.jsx(DFL.DialogButton, { onClick: () => void logout(), disabled: Boolean(busy), style: { width: "auto", minWidth: "80px" }, children: busy === "logout" ? "退出中..." : "退出账号" }),
+                ] }) }, "web_save_account"));
+        rows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.DialogButton, { onClick: () => void upload(), disabled: Boolean(busy) || !latestSnapshotId, style: { width: "auto", minWidth: "130px" }, children: busy === "upload" ? "上传中..." : "上传最新快照到云端" }) }, "web_save_upload"));
+        if (!latestSnapshotId) {
+            rows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", opacity: 0.75 }, children: "请先创建本地存档快照，再上传云端。" }) }, "web_save_no_snapshot"));
+        }
+        if (remote.length === 0) {
+            rows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", opacity: 0.75 }, children: "云端暂无该游戏存档。" }) }, "web_save_empty"));
+        }
+        remote.forEach((save, index) => {
+            const createdText = formatVaultTimestamp(Number(save.created_at || 0)) || "-";
+            const sizeText = formatBytesText(Number(save.size || 0));
+            rows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "4px", width: "100%" }, children: [
+                        SP_JSX.jsx("div", { style: { fontSize: "11px", color: "#9eacbb" }, children: `${createdText} · ${sizeText} · ${String(save.device_name || "未知设备")}` }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void restore(save), disabled: Boolean(busy), style: { width: "auto", minWidth: "90px" }, children: busy === "restore" ? "恢复中..." : "恢复此存档" }),
+                    ] }) }, `web_save_${save.id || index}`));
+        });
+    }
+    if (error) {
+        rows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", color: "#ffb4a8", wordBreak: "break-word" }, children: error }) }, "web_save_error"));
+    }
+    return SP_JSX.jsx(SP_REACT.Fragment, { children: rows });
+}
+
 function GameSaveVaultSection({ item }) {
     const gameId = String(item?.game_id || "").trim();
     const [loading, setLoading] = SP_REACT.useState(true);
@@ -4755,6 +5136,7 @@ function GameSaveVaultSection({ item }) {
                     loading ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.8 }, children: "读取存档快照中..." }) })) : null,
                     !loading && !error && gameId && snapshots.length === 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75 }, children: "暂无存档快照" }) })) : null,
                     !loading && !error ? snapshotRows : null,
+                    gameId ? (SP_JSX.jsx(WebSaveVaultPanel, { gameId: gameId, snapshots: snapshots }, "web_save_vault_panel")) : null,
                 ] }) }));
 }
 function GameLaunchProfileSection({ item, installed }) {

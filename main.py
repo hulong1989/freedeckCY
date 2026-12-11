@@ -1396,6 +1396,172 @@ class Plugin:
         except Exception as exc:
             return self._feature_error(exc)
 
+    async def get_xunlei_login_status(self, payload=None) -> dict:
+        """读取迅雷网盘登录态（不返回 Authorization/Cookie）。"""
+        try:
+            service = self._get_tianyi_service()
+            data = service._xunlei_login_payload()
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def save_xunlei_credentials(self, payload=None, authorization: str = "", cookie: str = "", user_account: str = "") -> dict:
+        """保存迅雷网盘 Authorization / Cookie（均可选）。"""
+        try:
+            if isinstance(payload, dict):
+                authorization = str(payload.get("authorization", authorization) or "")
+                cookie = str(payload.get("cookie", cookie) or "")
+                user_account = str(payload.get("user_account", user_account) or "")
+            data = await self._get_tianyi_service().save_xunlei_credentials(authorization=authorization, cookie=cookie, user_account=user_account)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def check_xunlei_login_health(self, payload=None) -> dict:
+        """检查迅雷网盘分享解析/凭据可用性。"""
+        try:
+            data = await self._get_tianyi_service().check_xunlei_login_health()
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def clear_xunlei_login(self, payload=None) -> dict:
+        """清除迅雷网盘凭据。"""
+        try:
+            data = await self._get_tianyi_service().clear_xunlei_login()
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def get_quark_login_status(self, payload=None) -> dict:
+        """读取夸克网盘登录态（不返回 Cookie）。"""
+        try:
+            service = self._get_tianyi_service()
+            data = service._quark_login_payload()
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def save_quark_cookie(self, payload=None, cookie: str = "", user_account: str = "") -> dict:
+        """保存夸克网盘手动 Cookie。"""
+        try:
+            if isinstance(payload, dict):
+                cookie = str(payload.get("cookie", cookie) or "")
+                user_account = str(payload.get("user_account", user_account) or "")
+            data = await self._get_tianyi_service().save_quark_cookie(cookie, user_account=user_account)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def check_quark_login_health(self, payload=None) -> dict:
+        """检查夸克网盘登录/账号/容量。"""
+        try:
+            data = await self._get_tianyi_service().check_quark_login_health()
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def clear_quark_login(self, payload=None) -> dict:
+        """清除夸克网盘登录态。"""
+        try:
+            data = await self._get_tianyi_service().clear_quark_login()
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def get_web_account_status(self, payload=None) -> dict:
+        """获取 freedeckCY Web 账号登录状态（联网校验 token）。"""
+        try:
+            data = await self._get_tianyi_service().get_web_account_status()
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def login_web_account(self, payload=None, username: str = "", password: str = "") -> dict:
+        """登录 freedeckCY Web 账号。"""
+        try:
+            if isinstance(payload, dict):
+                username = str(payload.get("username", username) or "")
+                password = str(payload.get("password", password) or "")
+            data = await self._get_tianyi_service().login_web_account(username=username, password=password)
+            return self._feature_ok(data) if data.get("ok") else self._feature_error(data.get("message", "登录失败"))
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def logout_web_account(self, payload=None) -> dict:
+        """退出 freedeckCY Web 账号。"""
+        try:
+            data = await self._get_tianyi_service().logout_web_account()
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def list_web_save_vault(self, payload=None, game_id: str = "") -> dict:
+        """列出 Web 云存档库中某游戏的存档。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+            data = await self._get_tianyi_service().list_web_save_vault(game_id)
+            return self._feature_ok(data) if data.get("ok") else self._feature_error(data.get("message", "读取失败"))
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def upload_web_save_vault(self, payload=None, game_id: str = "", platform: str = "pc", zip_path: str = "") -> dict:
+        """上传 zip 存档到 Web 云存档库。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                platform = str(payload.get("platform", platform) or "pc")
+                zip_path = str(payload.get("zip_path", zip_path) or "")
+            data = await self._get_tianyi_service().upload_web_save_vault(game_id=game_id, platform=platform, zip_path=zip_path)
+            return self._feature_ok(data) if data.get("ok") else self._feature_error(data.get("message", "上传失败"))
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def download_web_save_vault(self, payload=None, save_id: str = "", target_path: str = "") -> dict:
+        """下载 Web 云存档到指定路径。"""
+        try:
+            if isinstance(payload, dict):
+                save_id = str(payload.get("save_id", save_id) or "")
+                target_path = str(payload.get("target_path", target_path) or "")
+            data = await self._get_tianyi_service().download_web_save_vault(save_id=save_id, target_path=target_path)
+            return self._feature_ok(data) if data.get("ok") else self._feature_error(data.get("message", "下载失败"))
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def delete_web_save_vault(self, payload=None, save_id: str = "") -> dict:
+        """删除 Web 云存档库中的一条存档。"""
+        try:
+            if isinstance(payload, dict):
+                save_id = str(payload.get("save_id", save_id) or "")
+            data = await self._get_tianyi_service().delete_web_save_vault(save_id=save_id)
+            return self._feature_ok(data) if data.get("ok") else self._feature_error(data.get("message", "删除失败"))
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def upload_web_save_vault_snapshot(self, payload=None, game_id: str = "", snapshot_id: str = "") -> dict:
+        """把本地 Save Vault 快照导出为 zip 并上传到 Web 云存档库。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                snapshot_id = str(payload.get("snapshot_id", snapshot_id) or "")
+            data = await self._get_tianyi_service().upload_web_save_vault_snapshot(game_id=game_id, snapshot_id=snapshot_id)
+            return self._feature_ok(data) if data.get("ok") else self._feature_error(data.get("message", "上传失败"))
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def restore_web_save_vault_snapshot(self, payload=None, game_id: str = "", save_id: str = "", target_root: str = "") -> dict:
+        """下载 Web 云存档 zip 并恢复到游戏目录。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                save_id = str(payload.get("save_id", save_id) or "")
+                target_root = str(payload.get("target_root", target_root) or "")
+            data = await self._get_tianyi_service().restore_web_save_vault(game_id=game_id, save_id=save_id, target_root=target_root)
+            return self._feature_ok(data) if data.get("ok") else self._feature_error(data.get("message", "恢复失败"))
+        except Exception as exc:
+            return self._feature_error(exc)
+
     async def create_tianyi_save_vault_snapshot(
         self,
         payload=None,

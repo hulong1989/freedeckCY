@@ -34,6 +34,8 @@ import download_queue
 import emulator_health
 from baidu_qr import request_qr
 from emulator_manager import emulator_status, supported_platforms
+from quark_client import check_quark_health
+from xunlei_client import check_xunlei_health
 from service_common import (
     _redact_text,
     _runtime_arch_name,
@@ -234,6 +236,15 @@ class DiagnosticsFlowMixin:
         for key, value in asdict(self.store.settings).items():
             settings[key] = _redact_text(value) if isinstance(value, str) else value
 
+        # 各网盘登录态只输出布尔值，绝不输出 Cookie/Token/Authorization。
+        logins = {
+            "tianyi": bool(str(self.store.login.cookie or "").strip()),
+            "baidu_web": bool(self.store.baidu_login.logged_in),
+            "baidu_openapi": bool(self.store.baidu_openapi.logged_in),
+            "quark": bool(self.store.quark_login.logged_in),
+            "xunlei": bool(self.store.xunlei_login.logged_in),
+        }
+
         return {
             "generated_at": int(time.time()),
             "version": self._plugin_version(),
@@ -284,6 +295,7 @@ class DiagnosticsFlowMixin:
                 "missing_paths": installed_missing,
             },
             "settings": settings,
+            "logins": logins,
             "emulators": {
                 name: emulator_status(name, root) for name in supported_platforms()
             },
@@ -510,8 +522,63 @@ class DiagnosticsFlowMixin:
                     f"{type(exc).__name__}: {exc}",
                     "检查 passport.baidu.com 连通性/证书；v0.19.2+ 已内置 TLS 回退",
                 )
+
+            quark_cookie = str(self.store.quark_login.cookie or "").strip()
+            if quark_cookie:
+                try:
+                    quark_health = await check_quark_health(quark_cookie)
+                except Exception as exc:  # check_quark_health 对调用方不抛异常，兜底防御
+                    quark_health = {"ok": False, "stage": "error", "error": f"{type(exc).__name__}: {exc}"}
+                quark_ok = bool(quark_health.get("ok"))
+                quark_user = str(quark_health.get("user") or "").strip()
+                quark_detail = (
+                    f"账号 {quark_user}；{quark_health.get('message', '')}"
+                    if quark_user
+                    else str(quark_health.get("message") or quark_health.get("error") or "")
+                )
+                add(
+                    "quark_login",
+                    "夸克网盘登录",
+                    "ok" if quark_ok else "warn",
+                    quark_detail,
+                    "在设置 → 夸克网盘重新粘贴 Cookie" if not quark_ok else "",
+                )
+            else:
+                add("quark_login", "夸克网盘登录", "skip", "未配置夸克 Cookie", "使用夸克源安装时在设置中粘贴 Cookie")
+
+            xunlei_authorization = str(self.store.xunlei_login.authorization or "").strip()
+            xunlei_cookie = str(self.store.xunlei_login.cookie or "").strip()
+            if xunlei_authorization or xunlei_cookie:
+                try:
+                    xunlei_health = await check_xunlei_health(xunlei_authorization, xunlei_cookie)
+                except Exception as exc:  # check_xunlei_health 对调用方不抛异常，兜底防御
+                    xunlei_health = {"ok": False, "stage": "error", "error": f"{type(exc).__name__}: {exc}"}
+                xunlei_ok = bool(xunlei_health.get("ok"))
+                xunlei_user = str(xunlei_health.get("user") or "").strip()
+                xunlei_detail = (
+                    f"账号 {xunlei_user}；{xunlei_health.get('message', '')}"
+                    if xunlei_user
+                    else str(xunlei_health.get("message") or xunlei_health.get("error") or "")
+                )
+                add(
+                    "xunlei_login",
+                    "迅雷网盘登录",
+                    "ok" if xunlei_ok else "warn",
+                    xunlei_detail,
+                    "在设置 → 迅雷网盘重新粘贴 Authorization/Cookie" if not xunlei_ok else "",
+                )
+            else:
+                add(
+                    "xunlei_login",
+                    "迅雷网盘登录",
+                    "skip",
+                    "未配置迅雷 Authorization/Cookie（公开分享可不登录解析）",
+                    "使用需要登录的迅雷分享时，在设置中粘贴 Authorization/Cookie",
+                )
         else:
             add("baidu_qr", "百度扫码接口", "skip", "未执行网络检查", "")
+            add("quark_login", "夸克网盘登录", "skip", "未执行网络检查", "")
+            add("xunlei_login", "迅雷网盘登录", "skip", "未执行网络检查", "")
 
         # 任务/已安装
         failed_tasks = sum(1 for task in self.store.tasks if str(getattr(task, "status", "")).lower() in {"failed", "error"})

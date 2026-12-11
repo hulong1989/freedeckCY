@@ -29,6 +29,23 @@ from baidu_openapi_client import (
     resolve_baidu_openapi_share_url,
 )
 from emulator_manager import emulator_name_for_platform, emulator_status
+from quark_client import (
+    QUARK_REFERER,
+    QUARK_UA,
+    QuarkApiError,
+    fetch_quark_download_url,
+    resolve_quark_share,
+)
+from xunlei_client import (
+    XUNLEI_REFERER,
+    XUNLEI_UA,
+    XunleiApiError,
+    fetch_xunlei_download_url,
+    is_xunlei_auth_error,
+    normalize_authorization,
+    normalize_cookie,
+    resolve_xunlei_share,
+)
 from service_common import (
     _describe_exception,
     _dir_size_bytes,
@@ -466,7 +483,10 @@ class InstallFlowMixin:
         else:
             normalized_share_url = str(share_url or "").strip()
             if not _share_provider(normalized_share_url):
-                raise ValueError("只支持天翼云盘（cloud.189.cn）或百度网盘（pan.baidu.com）分享链接")
+                raise ValueError(
+                    "只支持天翼云盘（cloud.189.cn）、百度网盘（pan.baidu.com）、"
+                    "夸克网盘（pan.quark.cn）或迅雷网盘（pan.xunlei.com）分享链接"
+                )
             matched_item = None
             for entry in self.catalog.entries:
                 if game_id and str(entry.game_id) != str(game_id):
@@ -558,6 +578,63 @@ class InstallFlowMixin:
                 diagnostics = dict(getattr(exc, "diagnostics", {}) or {})
                 diagnostics.setdefault("stage", "baidu_resolve_share")
                 raise TianyiApiError(f"百度网盘解析失败：{exc}", diagnostics=diagnostics) from exc
+        elif provider == "quark":
+            quark_cookie = str(self.store.quark_login.cookie or "").strip()
+            if not quark_cookie:
+                raise TianyiApiError(
+                    "请先登录夸克网盘（设置 → 夸克网盘 Cookie 登录）",
+                    diagnostics={"stage": "quark_login", "provider": "quark"},
+                )
+            if not self.store.quark_login.logged_in:
+                raise TianyiApiError(
+                    "夸克网盘 Cookie 缺少 __pus/__puus，请重新复制完整 Cookie",
+                    diagnostics={"stage": "quark_login", "provider": "quark"},
+                )
+            try:
+                resolved, share_ctx = await resolve_quark_share(share_url, quark_cookie)
+            except QuarkApiError as exc:
+                diagnostics = dict(getattr(exc, "diagnostics", {}) or {})
+                diagnostics.setdefault("stage", "quark_resolve_share")
+                diagnostics.setdefault("provider", "quark")
+                if exc.code is not None:
+                    diagnostics.setdefault("code", exc.code)
+                raise TianyiApiError(f"夸克网盘解析失败：{exc}", diagnostics=diagnostics) from exc
+        elif provider == "xunlei":
+            # 迅雷公开分享无需登录即可解析；Authorization/Cookie 是可选凭据，遇到 401/403 才需要。
+            xunlei_authorization = normalize_authorization(
+                str(self.store.xunlei_login.authorization or "")
+            )
+            xunlei_cookie = normalize_cookie(str(self.store.xunlei_login.cookie or ""))
+            # device_id 的持久化由调用方负责：优先复用历史迅雷任务 ctx 里的值，保持设备指纹稳定。
+            xunlei_device_id = ""
+            for _history_task in reversed(list(self.store.tasks)):
+                if str(getattr(_history_task, "provider", "") or "").strip() != "xunlei":
+                    continue
+                _history_ctx = getattr(_history_task, "share_ctx", None)
+                if isinstance(_history_ctx, dict):
+                    candidate = str(_history_ctx.get("device_id") or "").strip()
+                    if candidate:
+                        xunlei_device_id = candidate
+                        break
+            try:
+                resolved, share_ctx = await resolve_xunlei_share(
+                    share_url,
+                    xunlei_authorization,
+                    xunlei_cookie,
+                    device_id=xunlei_device_id,
+                )
+            except XunleiApiError as exc:
+                diagnostics = dict(getattr(exc, "diagnostics", {}) or {})
+                diagnostics.setdefault("stage", "xunlei_resolve_share")
+                diagnostics.setdefault("provider", "xunlei")
+                if exc.code is not None:
+                    diagnostics.setdefault("code", exc.code)
+                if is_xunlei_auth_error(exc):
+                    raise TianyiApiError(
+                        f"迅雷网盘解析失败：{exc}（请在设置 → 迅雷网盘 填写 Authorization/Cookie 后重试）",
+                        diagnostics=diagnostics,
+                    ) from exc
+                raise TianyiApiError(f"迅雷网盘解析失败：{exc}", diagnostics=diagnostics) from exc
         else:
             try:
                 await self._ensure_baidu_openapi_access_token()
@@ -660,28 +737,47 @@ class InstallFlowMixin:
             "files": plan_files,
         }
 
-    def _compact_baidu_share_ctx(self, share_ctx: Dict[str, Any]) -> Dict[str, Any]:
-        """持久化任务时去掉 dlink（内含 access_token），只保留重新取链所需字段。"""
+    def _compact_share_ctx(self, share_ctx: Dict[str, Any]) -> Dict[str, Any]:
+        """持久化任务时去掉直链类字段（dlink 内含 access_token），只保留重新取链所需字段。
+
+        兼容百度（files 为 fid->meta 字典）、夸克（files 为条目列表）与
+        迅雷（files 为条目列表，含 download_url）三种 share_ctx。
+        """
         if not isinstance(share_ctx, dict):
             return {}
+
+        dropped_keys = {"files", "dlink", "download_url"}
         result = {
             key: value
             for key, value in share_ctx.items()
-            if key not in {"files", "dlink"} and not str(key).startswith("_")
+            if key not in dropped_keys and not str(key).startswith("_")
         }
-        files: Dict[str, Any] = {}
+
+        def _compact_meta(meta: Dict[str, Any]) -> Dict[str, Any]:
+            return {
+                key: value
+                for key, value in meta.items()
+                if key not in {"dlink", "download_url"} and not str(key).startswith("_")
+            }
+
+        files: Any
         raw_files = share_ctx.get("files")
         if isinstance(raw_files, dict):
-            for file_id, meta in raw_files.items():
-                if not isinstance(meta, dict):
-                    continue
-                files[str(file_id)] = {
-                    key: value
-                    for key, value in meta.items()
-                    if key not in {"dlink"} and not str(key).startswith("_")
-                }
+            files = {
+                str(file_id): _compact_meta(meta)
+                for file_id, meta in raw_files.items()
+                if isinstance(meta, dict)
+            }
+        elif isinstance(raw_files, list):
+            files = [_compact_meta(meta) for meta in raw_files if isinstance(meta, dict)]
+        else:
+            files = {}
         result["files"] = files
         return result
+
+    def _compact_baidu_share_ctx(self, share_ctx: Dict[str, Any]) -> Dict[str, Any]:
+        """兼容旧调用：百度 share_ctx 压缩，等价于通用 ``_compact_share_ctx``。"""
+        return self._compact_share_ctx(share_ctx)
 
     async def _fetch_baidu_web_direct_url(self, share_ctx: Dict[str, Any], file_id: str, file_name: str = "") -> str:
         cookie = str(self.store.baidu_login.cookie or "").strip()
@@ -706,6 +802,45 @@ class InstallFlowMixin:
                 share_ctx=share_ctx,
                 file_id=file_id,
             )
+
+    async def _fetch_quark_direct_url(self, share_ctx: Dict[str, Any], file_id: str, file_name: str = "") -> str:
+        """获取夸克直链（按需转存）；错误统一带 provider/code/stage 诊断。"""
+        cookie = str(self.store.quark_login.cookie or "").strip()
+        if not cookie or not self.store.quark_login.logged_in:
+            raise TianyiApiError(
+                "请先登录夸克网盘（设置 → 夸克网盘 Cookie 登录）",
+                diagnostics={"stage": "quark_login", "provider": "quark"},
+            )
+        try:
+            return await fetch_quark_download_url(cookie, share_ctx, file_id, file_name)
+        except QuarkApiError as exc:
+            diagnostics = dict(getattr(exc, "diagnostics", {}) or {})
+            diagnostics.setdefault("stage", exc.stage or "quark_direct_url")
+            diagnostics.setdefault("provider", "quark")
+            if exc.code is not None:
+                diagnostics.setdefault("code", exc.code)
+            raise TianyiApiError(f"夸克网盘直链获取失败：{exc}", diagnostics=diagnostics) from exc
+
+    async def _fetch_xunlei_direct_url(self, share_ctx: Dict[str, Any], file_id: str, file_name: str = "") -> str:
+        """获取迅雷直链（公开分享可匿名；私有凭据从登录态注入，不持久化到任务里）。"""
+        login_state = self.store.xunlei_login
+        ctx = dict(share_ctx) if isinstance(share_ctx, dict) else {}
+        ctx["_authorization"] = normalize_authorization(str(login_state.authorization or ""))
+        ctx["_cookie"] = normalize_cookie(str(login_state.cookie or ""))
+        try:
+            return await fetch_xunlei_download_url(ctx, file_id, file_name=file_name)
+        except XunleiApiError as exc:
+            diagnostics = dict(getattr(exc, "diagnostics", {}) or {})
+            diagnostics.setdefault("stage", exc.stage or "xunlei_direct_url")
+            diagnostics.setdefault("provider", "xunlei")
+            if exc.code is not None:
+                diagnostics.setdefault("code", exc.code)
+            hint = (
+                "（请检查 Authorization/Cookie 是否有效）"
+                if is_xunlei_auth_error(exc)
+                else ""
+            )
+            raise TianyiApiError(f"迅雷网盘直链获取失败：{exc}{hint}", diagnostics=diagnostics) from exc
 
     async def _create_tasks_from_plan(self, *, plan: Dict[str, Any], split: int) -> List[TianyiTaskRecord]:
         """根据安装计划创建 aria2 下载任务。"""
@@ -764,6 +899,29 @@ class InstallFlowMixin:
                         referer="https://pan.baidu.com/disk/home",
                         user_agent="pan.baidu.com",
                     )
+                elif provider == "quark":
+                    direct_url = await self._fetch_quark_direct_url(share_ctx, file_id, name)
+                    gid = await self.aria2.add_uri(
+                        direct_url=direct_url,
+                        cookie=str(self.store.quark_login.cookie or "").strip(),
+                        download_dir=target_dir,
+                        out_name=name,
+                        split=split,
+                        referer=QUARK_REFERER,
+                        user_agent=QUARK_UA,
+                    )
+                elif provider == "xunlei":
+                    direct_url = await self._fetch_xunlei_direct_url(share_ctx, file_id, name)
+                    # 迅雷签名 CDN 直链不依赖 Cookie：带网页 UA + Referer 即可下载。
+                    gid = await self.aria2.add_uri(
+                        direct_url=direct_url,
+                        cookie="",
+                        download_dir=target_dir,
+                        out_name=name,
+                        split=split,
+                        referer=XUNLEI_REFERER,
+                        user_agent=XUNLEI_UA,
+                    )
                 else:
                     direct_url = await fetch_download_url(
                         self.store.login.cookie,
@@ -802,7 +960,7 @@ class InstallFlowMixin:
                         platform=str(plan.get("platform", "pc") or "pc"),
                         provider=provider,
                         share_url=share_url,
-                        share_ctx=self._compact_baidu_share_ctx(share_ctx) if provider in {"baidu", "baidu_openapi"} else {},
+                        share_ctx=self._compact_share_ctx(share_ctx) if share_ctx else {},
                         created_at=now,
                         updated_at=now,
                     )

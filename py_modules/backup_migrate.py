@@ -131,7 +131,7 @@ _EXCLUDED_DIR_NAMES = frozenset(
 )
 
 # 登录态整段丢弃（即使未来 state.json 增加了新的凭据字段也先按整段处理）。
-_LOGIN_SECTIONS = ("login", "baidu_login", "baidu_openapi")
+_LOGIN_SECTIONS = ("login", "baidu_login", "baidu_openapi", "quark_login", "xunlei_login")
 
 _TEXT_EXTENSIONS = frozenset(
     {".json", ".txt", ".ini", ".toml", ".yaml", ".yml", ".csv", ".conf", ".cfg", ".md"}
