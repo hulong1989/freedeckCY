@@ -49,7 +49,7 @@ freedeckCY 是面向 **Steam Deck 与 Windows** 的游戏库下载客户端：�
 | 测试 | **3417 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
 | CI | Python 测试 / UI 构建 / 前端 hooks 作用域检查 / x86_64 与 aarch64 运行时冒烟 |
 | 数据目录 | `~/.local/share/freedeckCY/`（`state.json` 权限 0600，目录 0700） |
-| 资源目录 | `defaults/tianyi_catalog/freedeckcy_catalog.csv`（本地默认 7084 条；Web 实时目录 7753 条） |
+| 游戏库数据 | **CSV 不再随仓库同步**；客户端/插件首次从 Web 目录拉取（线上 7753 条） |
 | Web 系统 | 独立项目，不在本仓库、不进入插件包；当前 **Web 1.76.0**（公开游戏目录、四网盘来源、账号与云存档、社区评论、封面代理、插件/Windows 更新分发）；插件只通过 `catalog_url` 拉取并验签服务器 CSV |
 
 ### 文档索引
@@ -331,7 +331,7 @@ py_modules/
   cacert.pem                内置 CA bundle
 src/index.tsx               Decky 面板（构建产物 dist/）
 scripts/check-ui-scope.mjs  前端 hooks 作用域检查
-defaults/tianyi_catalog     资源清单（本地默认 7084 条）与封面索引
+defaults/tianyi_catalog     运行时目录缓存（CSV 不入库，首次从 Web 拉取）
 defaults/ludusavi           存档清单（53,549 游戏）
 submissions/                仓库游戏提交 JSON / schema
 backend/*.js                Node 回退脚本（分享解析兜底、云存档上传；默认走纯 Python）

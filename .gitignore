@@ -27,3 +27,7 @@ dist-artifacts/
 
 # Ludusavi 清单：只提交 gzip（避免 GitHub push protection 对 14MB JSON 的误报）
 defaults/ludusavi/manifest.json
+
+# 游戏库 CSV 数据不再同步进仓库（运行时从 Web 拉取）
+defaults/tianyi_catalog/*.csv
+gl/*.csv

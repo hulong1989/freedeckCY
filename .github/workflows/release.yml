@@ -72,14 +72,9 @@ jobs:
         # 覆盖 tests/test_check_release.py 等全部离线用例（conftest 注入假 decky）
         run: python -m pytest -q
 
-      - name: Validate catalog data
-        # 重复 game_id / 非法链接 / 分类混入平台名 会直接失败
-        run: |
-          python scripts/validate_catalog.py defaults/tianyi_catalog/freedeckcy_catalog.csv \
-            --cover-index defaults/tianyi_catalog/cover_index.csv --strict
-
       - name: Validate game submissions
-        run: python scripts/validate_submissions.py --catalog defaults/tianyi_catalog/freedeckcy_catalog.csv
+        # CSV 游戏库不再随仓库同步。
+        run: python scripts/validate_submissions.py
 
       - name: Package smoke
         # 不下载运行时也要能出结构正确的 zip（发布包的结构检查在 package job）

@@ -7,6 +7,7 @@ import os
 import stat
 from pathlib import Path
 
+import pytest
 
 import tianyi_service as svc_module
 from game_catalog import GameCatalog, GameCatalogEntry
@@ -210,8 +211,11 @@ def test_default_catalog_loads_merged_file_with_platforms():
     """仓库自带的合并目录应包含多平台与封面索引。"""
     from game_catalog import resolve_default_catalog_path, resolve_default_cover_index_path
 
+    default_path = resolve_default_catalog_path()
+    if not default_path:
+        pytest.skip("CSV 游戏库不再随仓库同步，默认目录由 Web 运行时拉取")
     catalog = GameCatalog(
-        resolve_default_catalog_path(),
+        default_path,
         cover_index_path=resolve_default_cover_index_path(),
     )
     catalog.load()
@@ -251,7 +255,10 @@ def test_normalize_categories():
 def test_default_catalog_categories_are_clean():
     from game_catalog import PLATFORM_TOKENS, resolve_default_catalog_path
 
-    catalog = GameCatalog(resolve_default_catalog_path())
+    default_path = resolve_default_catalog_path()
+    if not default_path:
+        pytest.skip("CSV 游戏库不再随仓库同步，默认目录由 Web 运行时拉取")
+    catalog = GameCatalog(default_path)
     catalog.load()
 
     assert catalog.entries

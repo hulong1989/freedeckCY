@@ -49,7 +49,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 | Tests | **3417 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
 | CI | Python tests / UI build / frontend hooks scope check / x86_64 and aarch64 runtime smoke tests |
 | Data directory | `~/.local/share/freedeckCY/` (`state.json` permissions 0600, directory 0700) |
-| Resource catalog | `defaults/tianyi_catalog/freedeckcy_catalog.csv` (local default 7084 entries; Web catalog 7753 entries) |
+| Game catalog data | **CSV is no longer synced to this repository**; clients/plugin fetch the Web catalog on first run (7753 live entries) |
 | Web system | A separate project, not in this repository and not included in the plugin package; currently **Web 1.76.0** (game catalog, four cloud providers, accounts and cloud saves, community comments, cover proxy, plugin/Windows update delivery); the plugin only pulls and verifies the server CSV via `catalog_url` |
 
 ### Documentation Index
@@ -329,7 +329,7 @@ py_modules/
   cacert.pem                Bundled CA bundle
 src/index.tsx               Decky panel (build output in dist/)
 scripts/check-ui-scope.mjs  Frontend hooks scope check
-defaults/tianyi_catalog     Resource catalog (local default 7084 entries) and cover index
+defaults/tianyi_catalog     Runtime catalog cache (CSV not committed; fetched from Web on first run)
 defaults/ludusavi           Save manifest (53,549 games)
 submissions/                Repository game submission JSON / schema
 backend/*.js                Node fallback scripts (share resolver, cloud-save upload; Python is the default)

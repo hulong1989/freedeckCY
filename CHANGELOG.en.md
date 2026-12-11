@@ -1,10 +1,10 @@
-# 0.58.1
+## v0.58.1
 
 - Added Xunlei Drive (pan.xunlei.com) downloads: anonymous public shares, folders/pagination, direct URLs, optional Authorization/Cookie for restricted shares.
 - Settings page adds Xunlei credential save/check/clear.
 - Catalog, submissions, install plans, tasks and diagnostics support the xunlei provider.
 
-# 0.58.0
+## v0.58.0
 
 ## Quark Drive install chain
 
