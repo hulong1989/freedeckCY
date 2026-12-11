@@ -60,6 +60,8 @@ freedeckCY 是面向 **Steam Deck 与 Windows** 的游戏库下载客户端：�
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 本地开发、真机 CEF 调试、测试、故障排查、提交清单 |
 | [docs/DROIDDECK.md](docs/DROIDDECK.md) | Android/ARM64 安装、功能支持、输入与排障 |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | 后续方向与已落地状态 |
+| [docs/WINDOWS_CLIENT.md](docs/WINDOWS_CLIENT.md) | Windows 客户端说明、功能、架构与数据目录 |
+| [docs/WEB_SYSTEM.md](docs/WEB_SYSTEM.md) | Web 系统说明、目录/账号/云存档/更新分发与部署 |
 | [docs/UPSTREAM_SERVER.md](docs/UPSTREAM_SERVER.md) | 上游服务器依赖分析（freedeckCY 不依赖） |
 | [CHANGELOG.md](CHANGELOG.md) | 逐版本变更记录 |
 

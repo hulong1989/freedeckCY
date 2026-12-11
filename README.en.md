@@ -56,6 +56,8 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 
 | Document | Contents |
 |---|---|
+| [docs/WINDOWS_CLIENT.md](docs/WINDOWS_CLIENT.md) | Windows client overview, features, architecture and data paths |
+| [docs/WEB_SYSTEM.md](docs/WEB_SYSTEM.md) | Web system overview, catalog/accounts/cloud saves/update delivery and deployment |
 | [docs/ARCHITECTURE.en.md](docs/ARCHITECTURE.en.md) | Implementation structure, native game library/input model, protocols, data and boundaries |
 | [docs/DEVELOPMENT.en.md](docs/DEVELOPMENT.en.md) | Local development, on-device CEF debugging, testing, troubleshooting, submission checklist |
 | [docs/DROIDDECK.en.md](docs/DROIDDECK.en.md) | Android/ARM64 installation, feature support, input and troubleshooting |
