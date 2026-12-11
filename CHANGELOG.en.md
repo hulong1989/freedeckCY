@@ -4,6 +4,8 @@
 - Settings page adds Xunlei credential save/check/clear.
 - Catalog, submissions, install plans, tasks and diagnostics support the xunlei provider.
 
+- The repository no longer syncs CSV game catalogs; runtime fetches the Web catalog, and CI/Release no longer validate a local CSV.
+
 ## v0.58.0
 
 ## Quark Drive install chain
