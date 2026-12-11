@@ -26,7 +26,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 - **Maintenance**: signed catalogs, game update detection, auto-update, diagnostics and backups.
 
 > Web: <http://171.215.30.40:8088> (catalog, submissions, accounts, cloud saves, community, covers and update delivery)
-> Current versions: plugin **0.58.1** / Windows **0.12.24** / Web **1.75.0**
+> Current versions: plugin **0.58.1** / Windows **0.12.24** / Web **1.76.0**
 
 > ⚠️ **Disclaimer**
 > This project collects game resource share links from the Internet; it constitutes **distribution of pirated resources**, violates cloud-drive terms of service, and involves copyright risk. The engineering work in this repository only covers dependencies, packaging, bug fixes, documentation and tests, and does **not recommend or endorse** deploying or using it on actual devices. Please support genuine copies.
@@ -50,7 +50,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 | CI | Python tests / UI build / frontend hooks scope check / x86_64 and aarch64 runtime smoke tests |
 | Data directory | `~/.local/share/freedeckCY/` (`state.json` permissions 0600, directory 0700) |
 | Resource catalog | `defaults/tianyi_catalog/freedeckcy_catalog.csv` (local default 7084 entries; Web catalog 7753 entries) |
-| Web system | A separate project, not in this repository and not included in the plugin package; currently **Web 1.75.0** (game catalog, four cloud providers, accounts and cloud saves, community comments, cover proxy, plugin/Windows update delivery); the plugin only pulls and verifies the server CSV via `catalog_url` |
+| Web system | A separate project, not in this repository and not included in the plugin package; currently **Web 1.76.0** (game catalog, four cloud providers, accounts and cloud saves, community comments, cover proxy, plugin/Windows update delivery); the plugin only pulls and verifies the server CSV via `catalog_url` |
 
 ### Documentation Index
 
