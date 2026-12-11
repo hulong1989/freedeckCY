@@ -27,7 +27,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 - **Maintenance**: signed catalogs, game update detection, auto-update, diagnostics and backups.
 
 > Web: <http://171.215.30.40:8088> (catalog, submissions, accounts, cloud saves, community, covers and update delivery)
-> Current versions: plugin **0.58.2** / Windows **0.12.24** / Web **1.76.0**
+> Current versions: plugin **0.58.2** / Windows **0.12.25** / Web **1.76.0**
 
 > ⚠️ **Disclaimer**
 > This project collects game resource share links from the Internet; it constitutes **distribution of pirated resources**, violates cloud-drive terms of service, and involves copyright risk. The engineering work in this repository only covers dependencies, packaging, bug fixes, documentation and tests, and does **not recommend or endorse** deploying or using it on actual devices. Please support genuine copies.
