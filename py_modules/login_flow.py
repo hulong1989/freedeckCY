@@ -17,7 +17,7 @@ import os
 import re
 import time
 import uuid
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Mapping, Tuple
 from urllib.parse import quote
 
 import aiohttp
@@ -33,6 +33,7 @@ from baidu_openapi_client import (
     request_baidu_device_code,
 )
 from baidu_qr import BaiduQrError, complete_login, fetch_qr_image, poll_qr, request_qr
+from qr_login import PROVIDER_QUARK, PROVIDER_XUNLEI, QuarkQrSession, XunleiQrSession
 from quark_client import check_quark_health
 from service_common import _now_wall_ts, _safe_int
 from tianyi_client import TianyiApiError, get_user_account
@@ -71,6 +72,47 @@ def _normalize_quark_cookie(raw: str) -> str:
         text = text[len("cookie:") :].strip()
     parts = [part.strip() for part in re.split(r"[\r\n;]+", text) if part.strip()]
     return "; ".join(parts)
+
+
+def _qr_lock(service: Any, name: str) -> asyncio.Lock:
+    """取扫码登录锁；测试里用 __new__ 装配的服务没有锁时惰性补一个。"""
+    lock = getattr(service, name, None)
+    if not isinstance(lock, asyncio.Lock):
+        lock = asyncio.Lock()
+        setattr(service, name, lock)
+    return lock
+
+
+def _get_quark_qr_session(service: Any) -> QuarkQrSession:
+    """惰性创建并复用夸克扫码会话（同一时间只保留一个内存会话）。"""
+    session = getattr(service, "_quark_qr_session", None)
+    if not isinstance(session, QuarkQrSession):
+        session = QuarkQrSession()
+        service._quark_qr_session = session
+    return session
+
+
+def _get_xunlei_qr_session(service: Any) -> XunleiQrSession:
+    """惰性创建并复用迅雷扫码会话（同一时间只保留一个内存会话）。"""
+    session = getattr(service, "_xunlei_qr_session", None)
+    if not isinstance(session, XunleiQrSession):
+        session = XunleiQrSession()
+        service._xunlei_qr_session = session
+    return session
+
+
+def _qr_public_payload(result: Mapping[str, Any]) -> Dict[str, Any]:
+    """扫码状态白名单：只回传 QAM 需要的字段，确保不会带出 token/cookie。"""
+    data = result if isinstance(result, Mapping) else {}
+    return {
+        "provider": str(data.get("provider") or ""),
+        "stage": str(data.get("stage") or "idle"),
+        "message": str(data.get("message") or ""),
+        "qr_svg": str(data.get("qr_svg") or ""),
+        "account": str(data.get("account") or ""),
+        "expires_at": _safe_int(data.get("expires_at"), 0),
+        "poll_interval": 1.8,
+    }
 
 
 class LoginFlowMixin:
@@ -280,13 +322,68 @@ class LoginFlowMixin:
         }
 
     async def clear_quark_login(self) -> Dict[str, Any]:
-        """清除夸克网盘登录态。"""
+        """清除夸克网盘登录态（同时取消未完成的扫码会话）。"""
+        await self.cancel_quark_qr_login()
         self.store.quark_login.cookie = ""
         self.store.quark_login.user_account = ""
         self.store.quark_login.updated_at = _now_wall_ts()
         await asyncio.to_thread(self.store.save)
         self._invalidate_panel_cache(all_data=True)
         return {"ok": True, **self._quark_login_payload()}
+
+    async def start_quark_qr_login(self) -> Dict[str, Any]:
+        """夸克网盘原生扫码：返回 SVG data URI 二维码（不返回 token）。"""
+        async with _qr_lock(self, "_quark_qr_lock"):
+            session = _get_quark_qr_session(self)
+            result = await session.start()
+            config.logger.info("Quark QR start stage=%s", result.get("stage"))
+            return {**self._quark_login_payload(), **_qr_public_payload(result)}
+
+    async def poll_quark_qr_login(self) -> Dict[str, Any]:
+        """轮询夸克扫码状态；成功时把 Cookie/昵称写入 store.quark_login。"""
+        async with _qr_lock(self, "_quark_qr_lock"):
+            session = getattr(self, "_quark_qr_session", None)
+            if not isinstance(session, QuarkQrSession) or not session.started:
+                return {
+                    **self._quark_login_payload(),
+                    "provider": PROVIDER_QUARK,
+                    "stage": "idle",
+                    "message": "未开始夸克扫码登录",
+                    "qr_svg": "",
+                    "account": "",
+                    "expires_at": 0,
+                    "poll_interval": 1.8,
+                }
+            result = _qr_public_payload(await session.poll())
+            if result["stage"] == "success":
+                credentials = session.take_credentials()
+                state = self.store.quark_login
+                state.cookie = str(credentials.get("cookie") or "").strip()
+                state.user_account = str(credentials.get("user_account") or "").strip()
+                state.updated_at = _now_wall_ts()
+                await asyncio.to_thread(self.store.save)
+                self._invalidate_panel_cache(all_data=True)
+                result["account"] = state.user_account
+                config.logger.info("Quark QR login saved cookie_len=%s", len(state.cookie))
+                await session.close()
+            return {**self._quark_login_payload(), **result}
+
+    async def cancel_quark_qr_login(self) -> Dict[str, Any]:
+        """取消夸克扫码会话（幂等，不修改已保存的登录态）。"""
+        async with _qr_lock(self, "_quark_qr_lock"):
+            session = getattr(self, "_quark_qr_session", None)
+            if isinstance(session, QuarkQrSession):
+                await session.cancel()
+            return {
+                **self._quark_login_payload(),
+                "provider": PROVIDER_QUARK,
+                "stage": "idle",
+                "message": "已取消夸克扫码登录",
+                "qr_svg": "",
+                "account": "",
+                "expires_at": 0,
+                "poll_interval": 1.8,
+            }
 
     def _xunlei_login_payload(self) -> Dict[str, Any]:
         """面板用的迅雷登录态载荷（不含 Authorization/Cookie 值）。"""
@@ -365,15 +462,76 @@ class LoginFlowMixin:
         }
 
     async def clear_xunlei_login(self) -> Dict[str, Any]:
-        """清除迅雷网盘登录凭据。"""
+        """清除迅雷网盘登录凭据（同时取消未完成的扫码会话）。"""
+        await self.cancel_xunlei_qr_login()
         state = self.store.xunlei_login
         state.authorization = ""
         state.cookie = ""
+        state.refresh_token = ""
         state.user_account = ""
         state.updated_at = _now_wall_ts()
         await asyncio.to_thread(self.store.save)
         self._invalidate_panel_cache(all_data=True)
         return {"ok": True, **self._xunlei_login_payload()}
+
+    async def start_xunlei_qr_login(self) -> Dict[str, Any]:
+        """迅雷网盘原生扫码（OAuth device code）：返回 SVG data URI 二维码。"""
+        async with _qr_lock(self, "_xunlei_qr_lock"):
+            session = _get_xunlei_qr_session(self)
+            result = await session.start()
+            config.logger.info("Xunlei QR start stage=%s", result.get("stage"))
+            return {**self._xunlei_login_payload(), **_qr_public_payload(result)}
+
+    async def poll_xunlei_qr_login(self) -> Dict[str, Any]:
+        """轮询迅雷扫码状态；成功时把 Authorization/refresh_token 写入 store。"""
+        async with _qr_lock(self, "_xunlei_qr_lock"):
+            session = getattr(self, "_xunlei_qr_session", None)
+            if not isinstance(session, XunleiQrSession) or not session.started:
+                return {
+                    **self._xunlei_login_payload(),
+                    "provider": PROVIDER_XUNLEI,
+                    "stage": "idle",
+                    "message": "未开始迅雷扫码登录",
+                    "qr_svg": "",
+                    "account": "",
+                    "expires_at": 0,
+                    "poll_interval": 1.8,
+                }
+            result = _qr_public_payload(await session.poll())
+            if result["stage"] == "success":
+                credentials = session.take_credentials()
+                state = self.store.xunlei_login
+                state.authorization = str(credentials.get("authorization") or "").strip()
+                state.refresh_token = str(credentials.get("refresh_token") or "").strip()
+                state.user_account = str(credentials.get("user_account") or "").strip()
+                state.updated_at = _now_wall_ts()
+                await asyncio.to_thread(self.store.save)
+                self._invalidate_panel_cache(all_data=True)
+                result["account"] = state.user_account
+                config.logger.info(
+                    "Xunlei QR login saved auth_len=%s refresh=%s",
+                    len(state.authorization),
+                    bool(state.refresh_token),
+                )
+                await session.close()
+            return {**self._xunlei_login_payload(), **result}
+
+    async def cancel_xunlei_qr_login(self) -> Dict[str, Any]:
+        """取消迅雷扫码会话（幂等，不修改已保存的登录态）。"""
+        async with _qr_lock(self, "_xunlei_qr_lock"):
+            session = getattr(self, "_xunlei_qr_session", None)
+            if isinstance(session, XunleiQrSession):
+                await session.cancel()
+            return {
+                **self._xunlei_login_payload(),
+                "provider": PROVIDER_XUNLEI,
+                "stage": "idle",
+                "message": "已取消迅雷扫码登录",
+                "qr_svg": "",
+                "account": "",
+                "expires_at": 0,
+                "poll_interval": 1.8,
+            }
 
     def _baidu_openapi_payload(self) -> Dict[str, Any]:
         state = self.store.baidu_openapi

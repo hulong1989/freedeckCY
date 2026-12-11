@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **About this project**: freedeckCY is a derivative fork of [Freedeck](https://github.com/panyiwei-home/Freedeck);
-> its version numbers start at **0.1.0** and are currently at **0.58.1**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
+> its version numbers start at **0.1.0** and are currently at **0.58.2**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
 > Differences from upstream (already aligned / stronger here / not adopted) are documented in [docs/ARCHITECTURE.en.md](docs/ARCHITECTURE.en.md) §13.
 >
 > QQ group: **1136434612** (usage discussion / issue reports; please mention freedeckCY when joining)
@@ -20,13 +20,14 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 
 - **Two clients, one library**: Steam Deck Decky plugin + Windows desktop client, sharing the catalog and cloud-save account.
 - **Four cloud providers**: Tianyi, Baidu, Quark and Xunlei Drive, with share resolving, transfer/direct links and source fallback.
+- **QR sign-in**: native Quark / Xunlei QR login in QAM, saving Cookie/Authorization automatically; Tianyi QR and Baidu web login.
 - **Install pipeline**: aria2 multi-connection download, 7zz extraction, Steam shortcuts, Proton mapping and split archives.
 - **Emulators & firmware**: 10 platforms (FC/GBA/MD/NDS/3DS/PS1/PS2/PSP/PS3/Switch), BIOS/firmware setup and first-run configuration.
 - **Saves & community**: Save Vault snapshots, per-game cloud saves, cross-device sync, ratings/comments and shared launch profiles.
 - **Maintenance**: signed catalogs, game update detection, auto-update, diagnostics and backups.
 
 > Web: <http://171.215.30.40:8088> (catalog, submissions, accounts, cloud saves, community, covers and update delivery)
-> Current versions: plugin **0.58.1** / Windows **0.12.24** / Web **1.76.0**
+> Current versions: plugin **0.58.2** / Windows **0.12.24** / Web **1.76.0**
 
 > ⚠️ **Disclaimer**
 > This project collects game resource share links from the Internet; it constitutes **distribution of pirated resources**, violates cloud-drive terms of service, and involves copyright risk. The engineering work in this repository only covers dependencies, packaging, bug fixes, documentation and tests, and does **not recommend or endorse** deploying or using it on actual devices. Please support genuine copies.
@@ -44,7 +45,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 
 | | Description |
 |---|---|
-| Current version | **0.58.1** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
+| Current version | **0.58.2** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
 | Code baseline | Forked from upstream Freedeck's early version (0.2) dated 2026-02; upstream is no longer maintained |
 | Tests | **3417 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
 | CI | Python tests / UI build / frontend hooks scope check / x86_64 and aarch64 runtime smoke tests |

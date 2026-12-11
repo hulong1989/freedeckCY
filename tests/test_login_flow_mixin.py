@@ -1,6 +1,6 @@
 """登录域拆分契约（P0 阶段 3B）。
 
-校验 LoginFlowMixin 进入 MRO、33 个登录方法可达、主文件不再重复定义、
+校验 LoginFlowMixin 进入 MRO、39 个登录方法可达、主文件不再重复定义、
 10 个登录常量归属新模块且取值不变，并保证新模块不反向 import 主模块。
 """
 
@@ -24,8 +24,10 @@ METHODS = {
     "clear_baidu_login",
     "_quark_login_payload", "save_quark_cookie", "check_quark_login_health",
     "clear_quark_login",
+    "start_quark_qr_login", "poll_quark_qr_login", "cancel_quark_qr_login",
     "_xunlei_login_payload", "save_xunlei_credentials", "check_xunlei_login_health",
     "clear_xunlei_login",
+    "start_xunlei_qr_login", "poll_xunlei_qr_login", "cancel_xunlei_qr_login",
     "_baidu_openapi_payload", "_baidu_openapi_credentials",
     "get_baidu_openapi_authorize_url", "start_baidu_openapi_device_login",
     "poll_baidu_openapi_device_login", "cancel_baidu_openapi_device_login",

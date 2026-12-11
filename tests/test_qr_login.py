@@ -1,0 +1,688 @@
+"""夸克 / 迅雷原生扫码登录（QAM）离线单测。
+
+覆盖：
+- 纯 Python qrcode（vendored，不依赖 Pillow）生成 SVG data URI；
+- 夸克协议：token → 二维码内容 → service_ticket 轮询 → account/info 换 Cookie；
+- 迅雷协议：device code → 二维码内容 → token 轮询（pending/slow_down/成功/过期/拒绝）；
+- 成功保存、过期、失败、取消、网络错误脱敏；
+- 对外状态不泄露 token / cookie / authorization / device_code；
+- login_flow 的 start/poll/cancel 写 store 契约。
+
+全部离线：HTTP 用内存假对象，不联网、不碰真实 state 目录。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import login_flow
+import qr_login
+from qr_login import (
+    QrLoginError,
+    QuarkQrSession,
+    XunleiQrSession,
+    build_qr_svg_data_uri,
+    build_quark_qr_content,
+    build_xunlei_qr_content,
+    parse_quark_ticket_payload,
+    parse_quark_token_payload,
+    parse_xunlei_device_code_payload,
+    parse_xunlei_token_payload,
+)
+from tianyi_service import TianyiService
+from tianyi_store import TianyiSettings, TianyiStateStore
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PY_MODULES = REPO_ROOT / "py_modules"
+
+
+# ---------------------------------------------------------------------------
+# 假 HTTP：session 直接注入，完全不联网
+# ---------------------------------------------------------------------------
+
+
+class FakeHttp:
+    """按顺序消费 (status, payload, text) 或异常；记录调用供断言。"""
+
+    def __init__(self, responses=None, cookies: str = ""):
+        self.responses = list(responses or [])
+        self.cookies = cookies
+        self.calls: list[dict] = []
+        self.closed = False
+
+    async def request_json(self, method, url, *, params=None, payload=None, headers=None):
+        self.calls.append(
+            {
+                "method": method,
+                "url": url,
+                "params": dict(params or {}),
+                "payload": dict(payload or {}) if payload is not None else None,
+                "headers": dict(headers or {}),
+            }
+        )
+        if not self.responses:
+            raise AssertionError(f"FakeHttp 没有预设响应：{method} {url}")
+        item = self.responses.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    def cookie_header(self, url):
+        self.calls.append({"method": "COOKIE", "url": url})
+        return self.cookies
+
+    async def close(self):
+        self.closed = True
+
+
+def _service(tmp_path) -> TianyiService:
+    """只装配扫码登录需要的服务字段（不初始化插件/网络）。"""
+    service = TianyiService.__new__(TianyiService)
+    service.store = TianyiStateStore(str(tmp_path / "state.json"))
+    service.store.settings = TianyiSettings(
+        download_dir=str(tmp_path / "dl"),
+        install_dir=str(tmp_path / "in"),
+    )
+    service._invalidate_panel_cache = lambda **kwargs: None
+    service._quark_qr_lock = asyncio.Lock()
+    service._quark_qr_session = None
+    service._xunlei_qr_lock = asyncio.Lock()
+    service._xunlei_qr_session = None
+    return service
+
+
+# ---------------------------------------------------------------------------
+# 二维码生成：SVG data URI + 纯 Python（无 Pillow）
+# ---------------------------------------------------------------------------
+
+
+def test_qr_svg_data_uri_is_valid_svg():
+    uri = build_qr_svg_data_uri("https://example.com/login?token=abc")
+    assert uri.startswith("data:image/svg+xml;base64,")
+    payload = base64.b64decode(uri.split(",", 1)[1])
+    assert payload.startswith(b"<?xml")
+    assert b"<svg" in payload
+    assert b"xmlns" in payload
+    # 重复生成应稳定（相同内容 → 相同 data URI）
+    assert uri == build_qr_svg_data_uri("https://example.com/login?token=abc")
+
+
+def test_qr_svg_rejects_empty_content():
+    with pytest.raises(QrLoginError):
+        build_qr_svg_data_uri("  ")
+
+
+def test_vendored_qrcode_is_used_and_has_no_pillow_backend():
+    import qrcode
+
+    assert Path(qrcode.__file__).resolve().parent == PY_MODULES / "qrcode"
+    # vendored 子集明确不包含 Pillow 图像后端（只保留 SVG/纯 Python 后端）
+    assert not (PY_MODULES / "qrcode" / "image" / "pil.py").exists()
+    assert not (PY_MODULES / "qrcode" / "image" / "styles" / "moduledrawers" / "pil.py").exists()
+
+
+def test_qr_http_cookie_header_only_returns_matching_domain():
+    """夸克换 Cookie：同一 aiohttp session 的 CookieJar 按 pan.quark.cn 过滤拼 header。"""
+    import aiohttp
+    from yarl import URL
+
+    async def scenario():
+        jar = aiohttp.CookieJar(unsafe=True)
+        jar.update_cookies(
+            {"__pus": "pus-value", "__puus": "puus-value"},
+            response_url=URL("https://pan.quark.cn/"),
+        )
+        jar.update_cookies({"unrelated": "nope"}, response_url=URL("https://example.com/"))
+        http = qr_login.QrHttp(SimpleNamespace(cookie_jar=jar))
+        return http.cookie_header("https://pan.quark.cn/")
+
+    header = asyncio.run(scenario())
+    assert "__pus=pus-value" in header
+    assert "__puus=puus-value" in header
+    assert "unrelated" not in header
+
+
+# ---------------------------------------------------------------------------
+# 夸克：二维码内容 / 响应解析
+# ---------------------------------------------------------------------------
+
+
+def test_build_quark_qr_content_follows_protocol():
+    token = "TOKEN/with+special=chars"
+    content = build_quark_qr_content(token)
+    assert content.startswith("https://su.quark.cn/4_eMHBJ?token=")
+    assert "TOKEN%2Fwith%2Bspecial%3Dchars" in content
+    assert "client_id=532" in content
+    assert "ssb=weblogin" in content
+    assert "uc_param_str=" in content
+    assert content.endswith(
+        "uc_biz_str=S:custom|OPT:SAREA@0|OPT:IMMERSIVE@1|OPT:BACK_BTN_STYLE@0"
+    )
+
+
+def test_build_quark_qr_content_rejects_empty_token():
+    with pytest.raises(QrLoginError):
+        build_quark_qr_content("")
+
+
+def test_parse_quark_token_payload_success_and_failure():
+    token = parse_quark_token_payload(
+        {"status": 2000000, "data": {"members": {"token": "token-1"}}}
+    )
+    assert token == "token-1"
+    with pytest.raises(QrLoginError) as excinfo:
+        parse_quark_token_payload({"status": 500000, "message": "token=SECRET"})
+    assert "SECRET" not in str(excinfo.value)
+    assert "<redacted>" in str(excinfo.value)
+    with pytest.raises(QrLoginError):
+        parse_quark_token_payload({"status": 2000000, "data": {"members": {}}})
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (50004001, "waiting"),
+        (2000000, "success"),
+        (50004002, "failed"),
+        (50004003, "failed"),
+        (50004004, "failed"),
+    ],
+)
+def test_parse_quark_ticket_payload_statuses(status: int, expected: str):
+    payload = {"status": status}
+    if status == 2000000:
+        payload["data"] = {"members": {"service_ticket": "ticket-1"}}
+    result = parse_quark_ticket_payload(payload)
+    assert result["status"] == expected
+    if expected == "success":
+        assert result["service_ticket"] == "ticket-1"
+    if expected == "failed":
+        assert result["message"]
+
+
+def test_parse_quark_ticket_success_requires_service_ticket():
+    result = parse_quark_ticket_payload({"status": 2000000, "data": {"members": {}}})
+    assert result["status"] == "failed"
+
+
+def test_parse_quark_ticket_unknown_status_is_failed_and_redacted():
+    result = parse_quark_ticket_payload({"status": 123, "message": "ServiceTicket=SECRET"})
+    assert result["status"] == "failed"
+    assert "SECRET" not in result["message"]
+
+
+# ---------------------------------------------------------------------------
+# 夸克：会话状态机
+# ---------------------------------------------------------------------------
+
+
+def _quark_http(*, token="token/1", ticket_status=50004001, ticket="ticket-1", account="Alice"):
+    responses = [
+        (200, {"status": 2000000, "data": {"members": {"token": token}}}, ""),
+    ]
+    responses.append((200, {"status": ticket_status, "data": {"members": {"service_ticket": ticket}}}, ""))
+    responses.append((200, {"data": {"nickname": account}}, ""))
+    return FakeHttp(responses, cookies="__pus=pus-secret; __puus=puus-secret")
+
+
+def test_quark_session_start_returns_svg_and_no_token_leak():
+    http = _quark_http()
+    session = QuarkQrSession(http=http, clock=lambda: 1000.0)
+    status = asyncio.run(session.start())
+    assert status["provider"] == "quark"
+    assert status["stage"] == "waiting"
+    assert status["qr_svg"].startswith("data:image/svg+xml;base64,")
+    assert status["expires_at"] == 1180
+    assert 1.5 <= status["poll_interval"] <= 2.0
+    dumped = json.dumps(status, ensure_ascii=False)
+    assert "token/1" not in dumped
+    # start 请求参数符合协议
+    call = http.calls[0]
+    assert call["method"] == "GET"
+    assert call["url"] == qr_login.QUARK_TOKEN_URL
+    assert call["params"]["client_id"] == "532"
+    assert call["params"]["v"] == "1.2"
+    assert call["params"]["request_id"]
+
+
+def test_quark_session_waiting_then_success_saves_credentials_once():
+    http = _quark_http(ticket_status=2000000, ticket="ticket-1")
+    session = QuarkQrSession(http=http, clock=lambda: 1000.0)
+    asyncio.run(session.start())
+    # 第一次轮询仍在等待（模拟用户还没确认）
+    http.responses.insert(0, (200, {"status": 50004001}, ""))
+    waiting = asyncio.run(session.poll())
+    assert waiting["stage"] == "waiting"
+    # 第二次轮询成功，随后用同一 session 换 Cookie
+    success = asyncio.run(session.poll())
+    assert success["stage"] == "success"
+    assert success["account"] == "Alice"
+    assert "cookie" not in json.dumps(success, ensure_ascii=False)
+    credentials = session.take_credentials()
+    assert credentials["cookie"] == "__pus=pus-secret; __puus=puus-secret"
+    assert credentials["user_account"] == "Alice"
+    # 一次性：再次取走为空
+    assert session.take_credentials() == {}
+    # 换 Cookie 走同一个 aiohttp session（假对象）的 cookie_header
+    assert any(call["method"] == "COOKIE" for call in http.calls)
+
+
+def test_quark_session_expiry_does_not_poll():
+    http = _quark_http()
+    clock = {"now": 1000.0}
+    session = QuarkQrSession(http=http, clock=lambda: clock["now"])
+    asyncio.run(session.start())
+    clock["now"] = 1200.0
+    result = asyncio.run(session.poll())
+    assert result["stage"] == "expired"
+    assert "过期" in result["message"]
+    # 只发生过取 token 与 cookie 无关的请求：轮询请求数为 1（start）
+    assert len([call for call in http.calls if call["method"] == "GET"]) == 1
+
+
+def test_quark_session_failure_code_redacts_token():
+    http = FakeHttp(
+        [
+            (200, {"status": 2000000, "data": {"members": {"token": "TOKEN-XYZ"}}}, ""),
+            (200, {"status": 50004002, "message": "token=TOKEN-XYZ"}, ""),
+        ]
+    )
+    session = QuarkQrSession(http=http, clock=lambda: 1000.0)
+    asyncio.run(session.start())
+    result = asyncio.run(session.poll())
+    assert result["stage"] == "failed"
+    assert "TOKEN-XYZ" not in json.dumps(result, ensure_ascii=False)
+
+
+def test_quark_session_network_error_is_redacted(caplog):
+    http = FakeHttp([RuntimeError("boom token=SECRET-TOKEN cookie=SECRET-COOKIE")])
+    session = QuarkQrSession(http=http, clock=lambda: 1000.0)
+    with caplog.at_level(logging.WARNING, logger="freedeckcy"):
+        result = asyncio.run(session.start())
+    assert result["stage"] == "failed"
+    assert "qr_svg" in result and result["qr_svg"] == ""
+    message = json.dumps(result, ensure_ascii=False)
+    assert "SECRET-TOKEN" not in message
+    assert "SECRET-COOKIE" not in message
+    assert "SECRET-TOKEN" not in caplog.text
+    assert "<redacted>" in result["message"]
+
+
+def test_quark_session_missing_cookie_is_failure():
+    http = FakeHttp(
+        [
+            (200, {"status": 2000000, "data": {"members": {"token": "tok"}}}, ""),
+            (200, {"status": 2000000, "data": {"members": {"service_ticket": "tk"}}}, ""),
+            (200, {"data": {"nickname": "Alice"}}, ""),
+        ],
+        cookies="",
+    )
+    session = QuarkQrSession(http=http, clock=lambda: 1000.0)
+    asyncio.run(session.start())
+    result = asyncio.run(session.poll())
+    assert result["stage"] == "failed"
+    assert "Cookie" in result["message"]
+    assert session.take_credentials() == {}
+
+
+def test_quark_session_cancel_closes_http():
+    http = _quark_http()
+    session = QuarkQrSession(http=http, clock=lambda: 1000.0)
+    asyncio.run(session.start())
+    result = asyncio.run(session.cancel())
+    assert result["stage"] == "idle"
+    assert http.closed is True
+    assert session.take_credentials() == {}
+    # 取消后可重新扫码
+    http.responses.insert(0, (200, {"status": 2000000, "data": {"members": {"token": "tok2"}}}, ""))
+    again = asyncio.run(session.start())
+    assert again["stage"] == "waiting"
+
+
+# ---------------------------------------------------------------------------
+# 迅雷：二维码内容 / 响应解析
+# ---------------------------------------------------------------------------
+
+
+def test_build_xunlei_qr_content_urlencodes_redirect():
+    content = build_xunlei_qr_content("https://pan.xunlei.com/qr?a=1&b=2")
+    assert content.startswith("https://xluser-ssl.xunlei.com/xluser.core.login/v3/qrlogin?redirect_uri=")
+    assert "https%3A%2F%2Fpan.xunlei.com%2Fqr%3Fa%3D1%26b%3D2" in content
+    with pytest.raises(QrLoginError):
+        build_xunlei_qr_content("")
+
+
+def test_parse_xunlei_device_code_payload_and_ttl_bounds():
+    info = parse_xunlei_device_code_payload(
+        {
+            "device_code": "dev-1",
+            "verification_uri_complete": "https://pan.xunlei.com/qr?code=1",
+            "expires_in": 300,
+            "interval": 5,
+        }
+    )
+    assert info["device_code"] == "dev-1"
+    assert info["expires_in"] == 300.0
+    assert info["interval"] == 5.0
+    # 越界 TTL 收敛到 [30, 900]
+    assert parse_xunlei_device_code_payload(
+        {"device_code": "d", "verification_uri_complete": "u", "expires_in": 1}
+    )["expires_in"] == 30.0
+    assert parse_xunlei_device_code_payload(
+        {"device_code": "d", "verification_uri_complete": "u", "expires_in": 999999}
+    )["expires_in"] == 900.0
+    with pytest.raises(QrLoginError):
+        parse_xunlei_device_code_payload({"verification_uri_complete": "u"})
+    with pytest.raises(QrLoginError):
+        parse_xunlei_device_code_payload({"device_code": "d"})
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"error": "authorization_pending"}, "waiting"),
+        ({"error": "slow_down"}, "slow_down"),
+        ({"error": "expired_token"}, "expired"),
+        ({"error": "access_denied"}, "denied"),
+        ({"error": "unknown_error"}, "failed"),
+        ({}, "failed"),
+    ],
+)
+def test_parse_xunlei_token_payload_statuses(payload: dict, expected: str):
+    assert parse_xunlei_token_payload(payload)["status"] == expected
+
+
+def test_parse_xunlei_token_success_extracts_credentials():
+    result = parse_xunlei_token_payload(
+        {
+            "access_token": "AT-SECRET",
+            "refresh_token": "RT-SECRET",
+            "user_name": "Bob",
+            "expires_in": 3600,
+        }
+    )
+    assert result["status"] == "success"
+    assert result["access_token"] == "AT-SECRET"
+    assert result["refresh_token"] == "RT-SECRET"
+    assert result["user_account"] == "Bob"
+
+
+# ---------------------------------------------------------------------------
+# 迅雷：会话状态机
+# ---------------------------------------------------------------------------
+
+
+def _xunlei_http(*, token_payload=None, extra=None):
+    responses = [
+        (
+            200,
+            {
+                "device_code": "dev/secret",
+                "verification_uri_complete": "https://pan.xunlei.com/qr?code=abc",
+                "expires_in": 300,
+                "interval": 2,
+            },
+            "",
+        )
+    ]
+    responses.append((200, token_payload or {"error": "authorization_pending"}, ""))
+    responses.extend(extra or [])
+    return FakeHttp(responses)
+
+
+def test_xunlei_session_start_returns_svg_and_no_device_code_leak():
+    http = _xunlei_http()
+    session = XunleiQrSession(http=http, clock=lambda: 2000.0)
+    status = asyncio.run(session.start())
+    assert status["provider"] == "xunlei"
+    assert status["stage"] == "waiting"
+    assert status["qr_svg"].startswith("data:image/svg+xml;base64,")
+    assert status["expires_at"] == 2300
+    assert "dev/secret" not in json.dumps(status, ensure_ascii=False)
+    call = http.calls[0]
+    assert call["method"] == "POST"
+    assert call["url"] == qr_login.XUNLEI_DEVICE_CODE_URL
+    assert call["payload"] == {"client_id": "XW5SkOhLDjnOZP7J"}
+    assert call["headers"]["Origin"] == "https://pan.xunlei.com"
+    assert call["headers"]["Referer"] == "https://pan.xunlei.com/"
+
+
+def test_xunlei_session_pending_then_success_saves_bearer_and_refresh():
+    http = _xunlei_http(
+        token_payload={
+            "access_token": "AT-1",
+            "refresh_token": "RT-1",
+            "user_name": "Bob",
+        }
+    )
+    session = XunleiQrSession(http=http, clock=lambda: 2000.0)
+    asyncio.run(session.start())
+    success = asyncio.run(session.poll())
+    assert success["stage"] == "success"
+    assert success["account"] == "Bob"
+    dumped = json.dumps(success, ensure_ascii=False)
+    assert "AT-1" not in dumped and "RT-1" not in dumped
+    credentials = session.take_credentials()
+    assert credentials == {
+        "authorization": "Bearer AT-1",
+        "refresh_token": "RT-1",
+        "user_account": "Bob",
+    }
+    assert session.take_credentials() == {}
+    # 轮询请求体符合 device code 协议
+    poll_call = http.calls[1]
+    assert poll_call["url"] == qr_login.XUNLEI_TOKEN_URL
+    assert poll_call["payload"]["grant_type"] == "urn:ietf:params:oauth:grant-type:device_code"
+    assert poll_call["payload"]["device_code"] == "dev/secret"
+
+
+def test_xunlei_session_profile_fallback_for_account():
+    http = _xunlei_http(
+        token_payload={"access_token": "AT-2", "refresh_token": ""},
+        extra=[(200, {"data": {"nickname": "Profile Bob"}}, "")],
+    )
+    session = XunleiQrSession(http=http, clock=lambda: 2000.0)
+    asyncio.run(session.start())
+    result = asyncio.run(session.poll())
+    assert result["stage"] == "success"
+    assert result["account"] == "Profile Bob"
+    assert session.take_credentials()["authorization"] == "Bearer AT-2"
+
+
+@pytest.mark.parametrize(
+    ("error", "stage"),
+    [("expired_token", "expired"), ("access_denied", "denied")],
+)
+def test_xunlei_session_terminal_errors(error: str, stage: str):
+    http = _xunlei_http(token_payload={"error": error})
+    session = XunleiQrSession(http=http, clock=lambda: 2000.0)
+    asyncio.run(session.start())
+    result = asyncio.run(session.poll())
+    assert result["stage"] == stage
+    assert http.closed is True
+
+
+def test_xunlei_session_expiry_does_not_poll():
+    http = _xunlei_http()
+    clock = {"now": 3000.0}
+    session = XunleiQrSession(http=http, clock=lambda: clock["now"])
+    asyncio.run(session.start())
+    clock["now"] = 3400.0
+    result = asyncio.run(session.poll())
+    assert result["stage"] == "expired"
+
+
+def test_xunlei_session_error_is_redacted(caplog):
+    http = FakeHttp(
+        [
+            RuntimeError("POST failed device_code=DEV-SECRET access_token=AT-SECRET"),
+        ]
+    )
+    session = XunleiQrSession(http=http, clock=lambda: 2000.0)
+    with caplog.at_level(logging.WARNING, logger="freedeckcy"):
+        result = asyncio.run(session.start())
+    assert result["stage"] == "failed"
+    dumped = json.dumps(result, ensure_ascii=False)
+    assert "DEV-SECRET" not in dumped and "AT-SECRET" not in dumped
+    assert "DEV-SECRET" not in caplog.text
+    assert "<redacted>" in result["message"]
+
+
+# ---------------------------------------------------------------------------
+# login_flow：RPC 方法写 store（用假 session 覆盖网络层）
+# ---------------------------------------------------------------------------
+
+
+class _FakeQuarkSession:
+    def __init__(self):
+        self.started = False
+        self.closed = False
+        self.cancelled = False
+        self.start_result = {
+            "provider": "quark",
+            "stage": "waiting",
+            "message": "请使用手机夸克 App 扫码登录",
+            "qr_svg": "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+            "account": "",
+            "expires_at": 12345,
+            "poll_interval": 1.8,
+        }
+        self.poll_result = dict(self.start_result)
+        self.credentials: dict = {}
+
+    async def start(self):
+        self.started = True
+        return dict(self.start_result)
+
+    async def poll(self):
+        return dict(self.poll_result)
+
+    def take_credentials(self):
+        credentials = dict(self.credentials)
+        self.credentials = {}
+        return credentials
+
+    async def cancel(self):
+        self.cancelled = True
+        self.started = False
+
+    async def close(self):
+        self.closed = True
+        self.started = False
+
+
+class _FakeXunleiSession(_FakeQuarkSession):
+    def __init__(self):
+        super().__init__()
+        self.start_result = dict(self.start_result, provider="xunlei")
+        self.poll_result = dict(self.start_result)
+
+
+def test_login_flow_quark_qr_success_saves_store(tmp_path, monkeypatch):
+    monkeypatch.setattr(login_flow, "QuarkQrSession", _FakeQuarkSession)
+    service = _service(tmp_path)
+    started = asyncio.run(service.start_quark_qr_login())
+    assert started["stage"] == "waiting"
+    assert started["qr_svg"].startswith("data:image/svg+xml;base64,")
+    session = service._quark_qr_session
+    session.poll_result = dict(session.start_result, stage="success", message="夸克网盘登录成功", account="Alice")
+    session.credentials = {"cookie": "__pus=a; __puus=b", "user_account": "Alice"}
+    result = asyncio.run(service.poll_quark_qr_login())
+    assert result["stage"] == "success"
+    assert service.store.quark_login.cookie == "__pus=a; __puus=b"
+    assert service.store.quark_login.user_account == "Alice"
+    assert session.closed is True
+    dumped = json.dumps(result, ensure_ascii=False)
+    assert "__puus" not in dumped
+    # store 已落盘
+    reloaded = TianyiStateStore(str(tmp_path / "state.json"))
+    reloaded.load()
+    assert reloaded.quark_login.user_account == "Alice"
+
+
+def test_login_flow_quark_qr_idle_and_cancel(tmp_path, monkeypatch):
+    monkeypatch.setattr(login_flow, "QuarkQrSession", _FakeQuarkSession)
+    service = _service(tmp_path)
+    idle = asyncio.run(service.poll_quark_qr_login())
+    assert idle["stage"] == "idle"
+    assert idle["qr_svg"] == ""
+    asyncio.run(service.start_quark_qr_login())
+    session = service._quark_qr_session
+    cancelled = asyncio.run(service.cancel_quark_qr_login())
+    assert cancelled["stage"] == "idle"
+    assert session.cancelled is True
+    # 取消不写 store
+    assert service.store.quark_login.cookie == ""
+
+
+def test_login_flow_xunlei_qr_success_saves_store(tmp_path, monkeypatch):
+    monkeypatch.setattr(login_flow, "XunleiQrSession", _FakeXunleiSession)
+    service = _service(tmp_path)
+    started = asyncio.run(service.start_xunlei_qr_login())
+    assert started["provider"] == "xunlei"
+    session = service._xunlei_qr_session
+    session.poll_result = dict(session.start_result, stage="success", message="迅雷网盘登录成功", account="Bob")
+    session.credentials = {
+        "authorization": "Bearer AT-SECRET",
+        "refresh_token": "RT-SECRET",
+        "user_account": "Bob",
+    }
+    result = asyncio.run(service.poll_xunlei_qr_login())
+    assert result["stage"] == "success"
+    assert service.store.xunlei_login.authorization == "Bearer AT-SECRET"
+    assert service.store.xunlei_login.refresh_token == "RT-SECRET"
+    assert service.store.xunlei_login.user_account == "Bob"
+    assert "AT-SECRET" not in json.dumps(result, ensure_ascii=False)
+    reloaded = TianyiStateStore(str(tmp_path / "state.json"))
+    reloaded.load()
+    assert reloaded.xunlei_login.refresh_token == "RT-SECRET"
+
+
+def test_login_flow_xunlei_qr_idle_and_cancel(tmp_path, monkeypatch):
+    monkeypatch.setattr(login_flow, "XunleiQrSession", _FakeXunleiSession)
+    service = _service(tmp_path)
+    idle = asyncio.run(service.poll_xunlei_qr_login())
+    assert idle["stage"] == "idle"
+    asyncio.run(service.start_xunlei_qr_login())
+    session = service._xunlei_qr_session
+    cancelled = asyncio.run(service.cancel_xunlei_qr_login())
+    assert cancelled["stage"] == "idle"
+    assert session.cancelled is True
+
+
+def test_login_flow_clear_cancels_pending_qr_sessions(tmp_path, monkeypatch):
+    monkeypatch.setattr(login_flow, "QuarkQrSession", _FakeQuarkSession)
+    monkeypatch.setattr(login_flow, "XunleiQrSession", _FakeXunleiSession)
+    service = _service(tmp_path)
+    asyncio.run(service.start_quark_qr_login())
+    asyncio.run(service.start_xunlei_qr_login())
+    quark_session = service._quark_qr_session
+    xunlei_session = service._xunlei_qr_session
+    asyncio.run(service.clear_quark_login())
+    asyncio.run(service.clear_xunlei_login())
+    assert quark_session.cancelled is True
+    assert xunlei_session.cancelled is True
+    assert service.store.quark_login.cookie == ""
+    assert service.store.xunlei_login.authorization == ""
+
+
+def test_main_rpc_exposes_qr_login_methods():
+    """main.Plugin 上存在 6 个新 RPC（不实例化插件，不联网）。"""
+    import main
+
+    for name in (
+        "start_quark_qr_login",
+        "poll_quark_qr_login",
+        "cancel_quark_qr_login",
+        "start_xunlei_qr_login",
+        "poll_xunlei_qr_login",
+        "cancel_xunlei_qr_login",
+    ):
+        assert callable(getattr(main.Plugin, name, None)), name

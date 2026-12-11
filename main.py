@@ -1469,6 +1469,54 @@ class Plugin:
         except Exception as exc:
             return self._feature_error(exc)
 
+    async def start_quark_qr_login(self, payload=None) -> dict:
+        """夸克网盘扫码登录：获取 SVG 二维码（不返回 token/Cookie）。"""
+        try:
+            data = await self._get_tianyi_service().start_quark_qr_login()
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def poll_quark_qr_login(self, payload=None) -> dict:
+        """轮询夸克网盘扫码状态；成功后 Cookie 已写入 state。"""
+        try:
+            data = await self._get_tianyi_service().poll_quark_qr_login()
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def cancel_quark_qr_login(self, payload=None) -> dict:
+        """取消夸克网盘扫码登录会话。"""
+        try:
+            data = await self._get_tianyi_service().cancel_quark_qr_login()
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def start_xunlei_qr_login(self, payload=None) -> dict:
+        """迅雷网盘扫码登录：获取 SVG 二维码（不返回 device_code/token）。"""
+        try:
+            data = await self._get_tianyi_service().start_xunlei_qr_login()
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def poll_xunlei_qr_login(self, payload=None) -> dict:
+        """轮询迅雷网盘扫码状态；成功后 Authorization 已写入 state。"""
+        try:
+            data = await self._get_tianyi_service().poll_xunlei_qr_login()
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def cancel_xunlei_qr_login(self, payload=None) -> dict:
+        """取消迅雷网盘扫码登录会话。"""
+        try:
+            data = await self._get_tianyi_service().cancel_xunlei_qr_login()
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
     async def get_web_account_status(self, payload=None) -> dict:
         """获取 freedeckCY Web 账号登录状态（联网校验 token）。"""
         try:

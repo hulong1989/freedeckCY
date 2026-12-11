@@ -1,3 +1,8 @@
+## v0.58.2
+
+- Added Quark and Xunlei QR sign-in: QAM shows the QR code, polls scan status, and stores Cookie/Authorization on success; manual credentials remain available.
+- Bundled pure-Python SVG QR generation (no Pillow dependency).
+
 ## v0.58.1
 
 - Added Xunlei Drive (pan.xunlei.com) downloads: anonymous public shares, folders/pagination, direct URLs, optional Authorization/Cookie for restricted shares.

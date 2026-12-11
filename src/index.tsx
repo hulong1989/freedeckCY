@@ -156,6 +156,12 @@ const clearXunleiLogin = callable("clear_xunlei_login");
 const saveQuarkCookie = callable("save_quark_cookie");
 const checkQuarkLoginHealth = callable("check_quark_login_health");
 const clearQuarkLogin = callable("clear_quark_login");
+const startQuarkQrLogin = callable("start_quark_qr_login");
+const pollQuarkQrLogin = callable("poll_quark_qr_login");
+const cancelQuarkQrLogin = callable("cancel_quark_qr_login");
+const startXunleiQrLogin = callable("start_xunlei_qr_login");
+const pollXunleiQrLogin = callable("poll_xunlei_qr_login");
+const cancelXunleiQrLogin = callable("cancel_xunlei_qr_login");
 
 const checkBaiduWebHealth = callable("check_baidu_web_health");
 const getBaiduOpenapiAuthorizeUrl = callable("get_baidu_openapi_authorize_url");
@@ -4589,6 +4595,124 @@ function SaveVaultRestorePlanModal(props) {
                 SP_JSX.jsx(DFL.Focusable, { className: "fdc-vault-plan-actions", "flow-children": "row", style: { display: "flex", gap: "8px", justifyContent: "flex-end", width: "100%" }, children: SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, children: "关闭" }) }),
             ] }) }));
 }
+function QrLoginPanel({ appLabel, startCall, pollCall, cancelCall, onSuccess }) {
+    const [qr, setQr] = SP_REACT.useState({ stage: "idle" });
+    const [starting, setStarting] = SP_REACT.useState(false);
+    const [pollTick, setPollTick] = SP_REACT.useState(0);
+    const pollBusyRef = SP_REACT.useRef(false);
+    const pollSeqRef = SP_REACT.useRef(0);
+    const timerRef = SP_REACT.useRef(null);
+    const mountedRef = SP_REACT.useRef(true);
+    const stopPoll = SP_REACT.useCallback(() => {
+        if (timerRef.current) {
+            clearTimeout(timerRef.current);
+            timerRef.current = null;
+        }
+    }, []);
+    SP_REACT.useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            stopPoll();
+        };
+    }, [stopPoll]);
+    const start = SP_REACT.useCallback(async () => {
+        if (starting)
+            return;
+        setStarting(true);
+        stopPoll();
+        pollSeqRef.current += 1;
+        setQr({ stage: "starting", message: "正在获取二维码..." });
+        try {
+            const result = await withTimeout(startCall({}), 25000, "获取二维码超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "获取二维码失败");
+            const data = (result.data && typeof result.data === "object") ? result.data : {};
+            if (!mountedRef.current)
+                return;
+            setQr({ ...data, stage: data.stage || "waiting" });
+        }
+        catch (err) {
+            if (!mountedRef.current)
+                return;
+            setQr({ stage: "failed", message: errorText(err), qr_svg: "", account: "", expires_at: 0 });
+        }
+        finally {
+            if (mountedRef.current)
+                setStarting(false);
+        }
+    }, [starting, startCall, stopPoll]);
+    const poll = SP_REACT.useCallback(async () => {
+        if (pollBusyRef.current)
+            return;
+        pollBusyRef.current = true;
+        const seq = pollSeqRef.current;
+        let next = null;
+        try {
+            const result = await withTimeout(pollCall({}), 15000, "轮询扫码状态超时");
+            if (result && result.status === "success" && result.data && typeof result.data === "object")
+                next = result.data;
+        }
+        catch {
+            next = null;
+        }
+        pollBusyRef.current = false;
+        if (!mountedRef.current || seq !== pollSeqRef.current)
+            return;
+        if (!next) {
+            setQr((current) => ({ ...current, stage: "failed", message: "扫码状态轮询失败，请重试", qr_svg: "" }));
+            setPollTick((value) => value + 1);
+            return;
+        }
+        setQr(next);
+        setPollTick((value) => value + 1);
+        if (next.stage === "success")
+            void onSuccess();
+    }, [onSuccess, pollCall]);
+    const cancel = SP_REACT.useCallback(async () => {
+        stopPoll();
+        pollSeqRef.current += 1;
+        try {
+            await withTimeout(cancelCall({}), 10000, "取消扫码登录超时");
+        }
+        catch {
+            // 取消 RPC 失败时本地状态仍然复位，避免卡在二维码弹层。
+        }
+        if (!mountedRef.current)
+            return;
+        setQr({ stage: "idle" });
+    }, [cancelCall, stopPoll]);
+    SP_REACT.useEffect(() => {
+        if (qr.stage !== "waiting")
+            return undefined;
+        timerRef.current = setTimeout(() => {
+            void poll();
+        }, 1800);
+        return () => {
+            if (timerRef.current) {
+                clearTimeout(timerRef.current);
+                timerRef.current = null;
+            }
+        };
+    }, [qr.stage, pollTick, poll]);
+    const showQr = qr.stage === "waiting" || qr.stage === "starting";
+    const active = qr.stage === "waiting" || qr.stage === "starting" || qr.stage === "success";
+    return (SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", flexWrap: "wrap" }, children: [
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void start(), disabled: starting, style: { width: "auto", minWidth: "100px" }, children: starting ? "获取中..." : "扫码登录" }),
+                        active ? SP_JSX.jsx(DFL.DialogButton, { onClick: () => void cancel(), disabled: starting, style: { width: "auto", minWidth: "80px" }, children: "取消扫码登录" }) : null,
+                    ] }) }),
+            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.78 }, children: `使用手机${appLabel}扫描二维码登录；扫码失败时仍可手动填写下方登录凭据。` }) }),
+            showQr ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", alignItems: "center", gap: "8px", width: "100%" }, children: [
+                        qr.qr_svg ? (SP_JSX.jsx("img", { src: qr.qr_svg, alt: "扫码登录二维码", style: { width: "200px", height: "200px", background: "#fff", padding: "8px", borderRadius: "8px" } })) : (SP_JSX.jsx("div", { style: { fontSize: "12px", color: "#ffb4a8" }, children: "二维码生成失败，请重试" })),
+                        SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, textAlign: "center" }, children: qr.message || "请使用手机 App 扫码登录" }),
+                        qr.expires_at ? (SP_JSX.jsx("div", { style: { fontSize: "11px", opacity: 0.7 }, children: `有效期至 ${formatDateTimeText(new Date(Number(qr.expires_at) * 1000))}` })) : null,
+                    ] }) })) : null,
+            qr.stage === "success" ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#9fe6a8", wordBreak: "break-word" }, children: qr.message || "扫码登录成功" }) })) : null,
+            qr.stage === "expired" || qr.stage === "denied" || qr.stage === "failed" ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: qr.message || "扫码登录失败，请重试" }) })) : null,
+        ] }));
+}
+
 function XunleiLoginSection() {
     const [status, setStatus] = SP_REACT.useState(null);
     const [authorization, setAuthorization] = SP_REACT.useState("");
@@ -4674,10 +4798,15 @@ function XunleiLoginSection() {
             setBusy("");
         }
     }, [busy, load]);
+    const onQrSuccess = SP_REACT.useCallback(async () => {
+        await load();
+        toaster.toast({ title: "freedeckCY", body: "扫码登录成功" });
+    }, [load]);
     const configured = Boolean(status && status.logged_in);
     return (SP_JSX.jsx(DFL.PanelSection, { title: "迅雷网盘", children: SP_JSX.jsxs(SP_JSX.Fragment, { children: [
-                SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "迅雷网盘分享可先在未登录状态解析；遇到登录/风控限制时，可粘贴浏览器请求里的 Authorization 和 Cookie。两项都可选。" }) }),
+                SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "迅雷网盘支持手机迅雷 App 扫码登录；公开分享无需登录也可解析，扫码失败时仍可手动填写 Authorization/Cookie。" }) }),
                 SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: configured ? `已配置：${status.user_account || "迅雷账号"}` : "未配置（公开分享通常可直接解析）" }) }),
+                SP_JSX.jsx(QrLoginPanel, { appLabel: "迅雷 App", startCall: startXunleiQrLogin, pollCall: pollXunleiQrLogin, cancelCall: cancelXunleiQrLogin, onSuccess: onQrSuccess }),
                 SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "Authorization", bIsPassword: true, value: authorization, disabled: Boolean(busy), placeholder: "Bearer ...（可选）", onChange: (event) => setAuthorization(getTextFieldValue(event)) }) }),
                 SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "Cookie", bIsPassword: true, value: cookie, disabled: Boolean(busy), placeholder: "浏览器 Cookie（可选）", onChange: (event) => setCookie(getTextFieldValue(event)) }) }),
                 SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", flexWrap: "wrap" }, children: [
@@ -4775,10 +4904,15 @@ function QuarkLoginSection() {
             setBusy("");
         }
     }, [busy, load]);
+    const onQrSuccess = SP_REACT.useCallback(async () => {
+        await load();
+        toaster.toast({ title: "freedeckCY", body: "扫码登录成功" });
+    }, [load]);
     const loggedIn = Boolean(status && status.logged_in);
     return (SP_JSX.jsx(DFL.PanelSection, { title: "夸克网盘", children: SP_JSX.jsxs(SP_JSX.Fragment, { children: [
-                SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "夸克网盘暂用手动 Cookie 登录：在浏览器登录 pan.quark.cn 后，从开发者工具复制 Cookie 粘贴到下方。" }) }),
+                SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "夸克网盘支持手机夸克 App 扫码登录；扫码失败时仍可手动粘贴浏览器 Cookie。" }) }),
                 SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: loggedIn ? `已登录：${status.user_account || "夸克账号"}` : "未登录" }) }),
+                SP_JSX.jsx(QrLoginPanel, { appLabel: "夸克 App", startCall: startQuarkQrLogin, pollCall: pollQuarkQrLogin, cancelCall: cancelQuarkQrLogin, onSuccess: onQrSuccess }),
                 SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "夸克 Cookie", bIsPassword: true, value: cookie, disabled: Boolean(busy), placeholder: "__pus=...; __puus=...", onChange: (event) => setCookie(getTextFieldValue(event)) }) }),
                 SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", flexWrap: "wrap" }, children: [
                             SP_JSX.jsx(DFL.DialogButton, { onClick: () => void save(), disabled: Boolean(busy) || !cookie.trim(), style: { width: "auto", minWidth: "90px" }, children: busy === "save" ? "保存中..." : "保存 Cookie" }),

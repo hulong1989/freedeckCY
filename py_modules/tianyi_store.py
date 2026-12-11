@@ -166,14 +166,16 @@ class QuarkLoginState:
 
 @dataclass
 class XunleiLoginState:
-    """迅雷网盘手动登录凭据（Authorization + Cookie，均为可选）。
+    """迅雷网盘登录凭据（Authorization + Cookie + 扫码得到的 refresh_token，均可选）。
 
     迅雷公开分享不登录即可解析；Authorization/Cookie 只在 401/403 或需要登录的
     普通分享时使用，因此 logged_in 只表示“已配置凭据”。
+    refresh_token 来自原生扫码登录（OAuth device code），用于后续刷新 access_token。
     """
 
     authorization: str = ""
     cookie: str = ""
+    refresh_token: str = ""
     user_account: str = ""
     updated_at: int = 0
 
@@ -450,6 +452,7 @@ class TianyiStateStore:
                 self.xunlei_login = XunleiLoginState(
                     authorization=str(xunlei_raw.get("authorization", "") or ""),
                     cookie=str(xunlei_raw.get("cookie", "") or ""),
+                    refresh_token=str(xunlei_raw.get("refresh_token", "") or ""),
                     user_account=str(xunlei_raw.get("user_account", "") or ""),
                     updated_at=_to_int(xunlei_raw.get("updated_at", 0), 0),
                 )

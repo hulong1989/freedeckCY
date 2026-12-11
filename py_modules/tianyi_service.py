@@ -271,6 +271,11 @@ class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProf
         self._baidu_device_login: Dict[str, Any] = {}
         self._baidu_qr_lock = asyncio.Lock()
         self._baidu_qr_session: Dict[str, Any] = {}
+        # 夸克/迅雷原生扫码登录会话（内存态；start/poll/cancel 由 login_flow 驱动）。
+        self._quark_qr_lock = asyncio.Lock()
+        self._quark_qr_session: Any = None
+        self._xunlei_qr_lock = asyncio.Lock()
+        self._xunlei_qr_session: Any = None
         # 后台维护（不依赖前端轮询）与安装互斥。
         self._maintenance_lock = asyncio.Lock()
         self._install_locks: Dict[str, asyncio.Lock] = {}
@@ -411,6 +416,16 @@ class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProf
             self._capture_task = None
         async with self._qr_login_lock:
             await self._close_qr_login_context_locked()
+        # 关闭夸克/迅雷扫码会话（释放 aiohttp session，丢弃内存中的扫码 token）。
+        for lock, attr in ((self._quark_qr_lock, "_quark_qr_session"), (self._xunlei_qr_lock, "_xunlei_qr_session")):
+            async with lock:
+                qr_session = getattr(self, attr, None)
+                setattr(self, attr, None)
+            if qr_session is not None:
+                try:
+                    await qr_session.close()
+                except BaseException:
+                    pass
         await self._finalize_active_playtime_sessions(reason="service_shutdown")
         if self._installed_update_check_task and not self._installed_update_check_task.done():
             self._installed_update_check_task.cancel()

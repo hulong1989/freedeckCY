@@ -1,3 +1,8 @@
+## v0.58.2
+
+- 新增夸克网盘、迅雷网盘扫码登录：QAM 显示二维码、轮询扫码状态、成功后保存 Cookie/Authorization；手动凭据入口保留。
+- 内置纯 Python 二维码生成（SVG），不依赖 Pillow。
+
 ## v0.58.1
 
 - 新增迅雷网盘（pan.xunlei.com）下载：公开分享匿名解析、目录/分页、直链；可选 Authorization/Cookie 应对登录/风控。
