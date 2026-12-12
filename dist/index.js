@@ -1141,6 +1141,46 @@ const EN_MISSING = {
     "输入游戏名称 / 域名": "Enter game name / domain",
     "需要 N 网 Premium": "Nexus Premium required",
     "（尾号 ": " (ends with ",
+    "Key 无效": "Key invalid",
+    "Steam AppID 必须是数字": "Steam AppID must be a number",
+    "Steam Web API Key 已保存": "Steam Web API Key saved",
+    "Steam 创意工坊浏览需要免费的 Steam Web API Key。Key 只保存在本机插件设置目录（权限 0600），不会上传；本插件只做浏览与跳转，不覆盖游戏文件，订阅 / 下载由 Steam 客户端处理。": "Browsing the Steam Workshop requires a free Steam Web API Key. The key is stored only in this plugin's local settings directory (mode 0600) and is never uploaded; this plugin only browses and links, it never overwrites game files, and subscribing / downloading is handled by the Steam client.",
+    "Steam 工坊": "Steam Workshop",
+    "Steam 工坊：": "Steam Workshop: ",
+    "保存 Steam Web API Key 失败": "Failed to save Steam Web API Key",
+    "保存 Steam Web API Key 超时": "Saving Steam Web API Key timed out",
+    "合集": "Collection",
+    "在 Steam 中打开": "Open in Steam",
+    "尚未配置 Steam Web API Key，可先打开工坊网页浏览": "Steam Web API Key is not configured; you can open the Workshop web page first",
+    "工坊内容由 Steam 客户端订阅 / 下载；本插件只提供浏览与跳转，不修改游戏文件。": "Workshop content is subscribed to / downloaded by the Steam client; this plugin only browses and links, without modifying game files.",
+    "已清除 Steam Web API Key": "Steam Web API Key cleared",
+    "已被封禁": "Banned",
+    "打开 API Key 申请页": "Open API Key page",
+    "打开工坊网页": "Open Workshop web page",
+    "搜索 Steam 工坊": "Search Steam Workshop",
+    "搜索工坊网页": "Search Workshop web",
+    "暂无工坊条目": "No Workshop items",
+    "未获取到 Steam AppID，可用工坊网页搜索，或手动输入 AppID": "Steam AppID not detected; search the Workshop web page or enter the AppID manually",
+    "本机游戏目录里的候选 AppID：": "Candidate AppIDs from the local catalog:",
+    "标签：": "Tags: ",
+    "正在检查 Steam 工坊配置...": "Checking Steam Workshop configuration...",
+    "正在读取 Steam 工坊列表...": "Loading Steam Workshop list...",
+    "没有匹配的工坊条目，可打开工坊网页搜索": "No matching Workshop items; open the Workshop web page to search",
+    "清除 Steam Web API Key 失败": "Failed to clear Steam Web API Key",
+    "清除 Steam Web API Key 超时": "Clearing Steam Web API Key timed out",
+    "粘贴在 Steam 申请的 Web API Key": "Paste the Web API Key from Steam",
+    "自动识别": "Auto-detected",
+    "订阅 ": "Subscriptions ",
+    "订阅数 ": "Subscriptions ",
+    "读取 Steam 工坊列表失败": "Failed to load Steam Workshop list",
+    "读取 Steam 工坊列表超时": "Loading Steam Workshop list timed out",
+    "读取 Steam 工坊详情失败": "Failed to load Steam Workshop details",
+    "读取 Steam 工坊详情超时": "Loading Steam Workshop details timed out",
+    "读取 Steam 工坊配置失败": "Failed to read Steam Workshop configuration",
+    "读取 Steam 工坊配置超时": "Reading Steam Workshop configuration timed out",
+    "输入 Mod / 地图 / 物品名称": "Enter mod / map / item name",
+    "输入 Steam AppID（数字）": "Enter Steam AppID (number)",
+    "页码：": "Page: ",
 };
 
 // @ts-nocheck
@@ -2133,6 +2173,11 @@ const searchNexusGames = callable("search_nexus_games");
 const listNexusMods = callable("list_nexus_mods");
 const getNexusMod = callable("get_nexus_mod");
 const installNexusMod = callable("install_nexus_mod");
+const getSteamWorkshopStatus = callable("get_steam_workshop_status");
+const setSteamWorkshopKey = callable("set_steam_workshop_key");
+const clearSteamWorkshopKey = callable("clear_steam_workshop_key");
+const listSteamWorkshop = callable("list_steam_workshop");
+const getSteamWorkshopItem = callable("get_steam_workshop_item");
 const setTianyiGameModEnabled = callable("set_tianyi_game_mod_enabled");
 const setTianyiGameModPriority = callable("set_tianyi_game_mod_priority");
 const uninstallTianyiGameMod = callable("uninstall_tianyi_game_mod");
@@ -10387,6 +10432,514 @@ function NexusMarketModal(props) {
                 _local_SP_JSX.jsx("div", { style: infoStyle, children: "Mod 来自 Nexus Mods（N 网），可能包含可执行代码；安装前请确认文件与来源，只安装可信来源。" }),
             ] }) }));
 }
+// Steam 创意工坊（Workshop）市场数据归一化：后端已完成 URL / 凭据安全校验，
+// 这里只做 JSON-safe 的类型收敛，避免异常数据撑坏列表渲染。
+const STEAM_WORKSHOP_API_KEY_PAGE = "https://steamcommunity.com/dev/apikey";
+function normalizeSteamWorkshopStatus(value) {
+    const payload = (value && typeof value === "object") ? value : {};
+    return {
+        configured: Boolean(payload.configured),
+        valid: Boolean(payload.valid),
+        appid: Math.max(0, Math.floor(Number(payload.appid || 0) || 0)),
+        keyTail: String(payload.key_tail || "").trim(),
+        error: String(payload.error || "").trim(),
+        message: String(payload.message || "").trim(),
+    };
+}
+function normalizeSteamWorkshopItem(value) {
+    if (!value || typeof value !== "object")
+        return null;
+    const itemId = Math.max(0, Math.floor(Number(value.publishedfileid || value.item_id || value.id || 0) || 0));
+    if (!itemId)
+        return null;
+    const previewUrl = String(value.preview_url || value.image_url || "").trim();
+    const pageUrl = String(value.page_url || "").trim();
+    const steamUrl = String(value.steam_url || "").trim();
+    return {
+        id: itemId,
+        title: String(value.title || "").trim() || `工坊条目 ${itemId}`,
+        shortDescription: String(value.short_description || "").trim(),
+        description: String(value.description || value.short_description || "").trim(),
+        previewUrl: previewUrl.startsWith("https://") ? previewUrl : "",
+        fileSize: Math.max(0, Math.floor(Number(value.file_size || 0) || 0)),
+        updated: value.time_updated !== undefined && value.time_updated !== null ? value.time_updated : "",
+        created: value.time_created !== undefined && value.time_created !== null ? value.time_created : "",
+        subscriptions: Math.max(0, Math.floor(Number(value.subscriptions || 0) || 0)),
+        favorites: Math.max(0, Math.floor(Number(value.favorites || 0) || 0)),
+        upvotes: Math.max(0, Math.floor(Number(value.num_upvotes || 0) || 0)),
+        tags: (Array.isArray(value.tags) ? value.tags : []).map((tag) => String(tag || "").trim()).filter(Boolean).slice(0, 8),
+        author: String(value.creator || "").trim(),
+        authorUrl: String(value.author_url || "").trim(),
+        pageUrl: pageUrl.startsWith("https://") ? pageUrl : "",
+        steamUrl: steamUrl.startsWith("steam://") ? steamUrl : "",
+        isCollection: Boolean(value.is_collection),
+        banned: Boolean(value.banned),
+        warnings: (Array.isArray(value.warnings) ? value.warnings : []).map((entry) => String(entry || "").trim()).filter(Boolean),
+    };
+}
+function normalizeSteamWorkshopCandidate(value) {
+    if (!value || typeof value !== "object")
+        return null;
+    const appid = Math.max(0, Math.floor(Number(value.appid || 0) || 0));
+    if (!appid)
+        return null;
+    return {
+        appid,
+        title: String(value.title || "").trim(),
+    };
+}
+function normalizeSteamWorkshopListing(value) {
+    const payload = (value && typeof value === "object") ? value : {};
+    const rawNext = payload.next;
+    let next = null;
+    if (rawNext !== undefined && rawNext !== null && rawNext !== "") {
+        const parsedNext = Math.floor(Number(rawNext) || 0);
+        next = parsedNext > 0 ? parsedNext : null;
+    }
+    const rawTotal = payload.total;
+    let total = null;
+    if (rawTotal !== undefined && rawTotal !== null) {
+        total = Math.max(0, Math.floor(Number(rawTotal) || 0));
+    }
+    return {
+        appid: Math.max(0, Math.floor(Number(payload.appid || 0) || 0)),
+        appidSource: String(payload.appid_source || "").trim(),
+        gameTitle: String(payload.game_title || "").trim(),
+        needsAppid: Boolean(payload.needs_appid),
+        needsKey: Boolean(payload.needs_key),
+        query: String(payload.query || "").trim(),
+        page: Math.max(1, Math.floor(Number(payload.page || 1) || 1)),
+        pageSize: Math.max(1, Math.floor(Number(payload.page_size || 20) || 20)),
+        total,
+        next,
+        results: (Array.isArray(payload.results) ? payload.results : []).map(normalizeSteamWorkshopItem).filter(Boolean),
+        searchUrl: String(payload.search_url || "").trim(),
+        appidCandidates: (Array.isArray(payload.appid_candidates) ? payload.appid_candidates : []).map(normalizeSteamWorkshopCandidate).filter(Boolean),
+        message: String(payload.message || "").trim(),
+    };
+}
+// Steam 创意工坊市场弹窗：Web API Key 配置引导 / AppID（自动识别或手动输入）/
+// 搜索分页 / 列表 / 详情 / 标签 / 文件大小。只浏览与跳转；订阅和下载交给
+// Steam 客户端处理，不做游戏文件覆盖安装。
+function SteamWorkshopModal(props) {
+    const rootRef = SP_REACT.useRef(null);
+    useI18nRoot(rootRef);
+    const gameId = String(props?.gameId || "").trim();
+    const gameTitle = String(props?.gameTitle || "").trim();
+    const initialAppid = String(props?.appid || "").trim();
+    const [status, setStatus] = SP_REACT.useState(normalizeSteamWorkshopStatus({}));
+    const [statusBusy, setStatusBusy] = SP_REACT.useState(true);
+    const [statusError, setStatusError] = SP_REACT.useState("");
+    const [keyDraft, setKeyDraft] = SP_REACT.useState("");
+    const [keyOpen, setKeyOpen] = SP_REACT.useState(false);
+    const [keyBusy, setKeyBusy] = SP_REACT.useState(false);
+    const [keyError, setKeyError] = SP_REACT.useState("");
+    const [appidDraft, setAppidDraft] = SP_REACT.useState(initialAppid);
+    const [appid, setAppid] = SP_REACT.useState(initialAppid);
+    const [query, setQuery] = SP_REACT.useState("");
+    const [listing, setListing] = SP_REACT.useState(normalizeSteamWorkshopListing({}));
+    const [listBusy, setListBusy] = SP_REACT.useState(false);
+    const [listError, setListError] = SP_REACT.useState("");
+    const [detail, setDetail] = SP_REACT.useState(null);
+    const [detailBusy, setDetailBusy] = SP_REACT.useState(false);
+    const [detailError, setDetailError] = SP_REACT.useState("");
+    const [statusMessage, setStatusMessage] = SP_REACT.useState("");
+    const listSeqRef = SP_REACT.useRef(0);
+    const detailSeqRef = SP_REACT.useRef(0);
+    const mountedRef = SP_REACT.useRef(true);
+    SP_REACT.useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+    const onClose = SP_REACT.useCallback(() => {
+        try {
+            if (typeof props?.onClose === "function")
+                props.onClose();
+        }
+        catch {
+            // 忽略关闭失败。
+        }
+    }, [props?.onClose]);
+    const runList = SP_REACT.useCallback(async (nextPage, nextAppid, nextQuery) => {
+        const targetPage = Math.max(1, Math.floor(Number(nextPage) || 1));
+        const targetAppid = String(nextAppid || "").trim();
+        const targetQuery = String(nextQuery || "").trim();
+        const requestSeq = listSeqRef.current + 1;
+        listSeqRef.current = requestSeq;
+        setListBusy(true);
+        setListError("");
+        setStatusMessage("");
+        try {
+            const payload = {
+                game_id: gameId,
+                game_title: gameTitle,
+                query: targetQuery,
+                page: targetPage,
+            };
+            if (targetAppid)
+                payload.appid = targetAppid;
+            const result = await withTimeout(listSteamWorkshop(payload), 30000, "读取 Steam 工坊列表超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "读取 Steam 工坊列表失败");
+            if (!mountedRef.current || listSeqRef.current !== requestSeq)
+                return;
+            const normalized = normalizeSteamWorkshopListing(result.data);
+            setListing(normalized);
+            setDetail(null);
+            setDetailError("");
+            if (normalized.appid > 0) {
+                setAppid(String(normalized.appid));
+                setAppidDraft(String(normalized.appid));
+            }
+        }
+        catch (err) {
+            if (mountedRef.current && listSeqRef.current === requestSeq) {
+                setListError(errorText(err));
+                setListing((previous) => ({ ...previous, results: [], total: null, next: null }));
+            }
+        }
+        finally {
+            if (mountedRef.current && listSeqRef.current === requestSeq)
+                setListBusy(false);
+        }
+    }, [gameId, gameTitle]);
+    const loadStatus = SP_REACT.useCallback(async () => {
+        setStatusBusy(true);
+        setStatusError("");
+        try {
+            const payload = initialAppid ? { appid: initialAppid } : {};
+            const result = await withTimeout(getSteamWorkshopStatus(payload), 20000, "读取 Steam 工坊配置超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "读取 Steam 工坊配置失败");
+            if (!mountedRef.current)
+                return;
+            const normalized = normalizeSteamWorkshopStatus(result.data);
+            setStatus(normalized);
+            if (!normalized.configured || !normalized.valid)
+                setKeyOpen(true);
+            await runList(1, initialAppid, "");
+        }
+        catch (err) {
+            if (mountedRef.current) {
+                setKeyOpen(true);
+                setStatusError(errorText(err));
+            }
+        }
+        finally {
+            if (mountedRef.current)
+                setStatusBusy(false);
+        }
+    }, [initialAppid, runList]);
+    SP_REACT.useEffect(() => {
+        void loadStatus();
+    }, [loadStatus]);
+    const onSaveKey = SP_REACT.useCallback(async () => {
+        const value = String(keyDraft || "").trim();
+        if (!value || keyBusy || statusBusy)
+            return;
+        setKeyBusy(true);
+        setKeyError("");
+        setStatusError("");
+        try {
+            const payload = { api_key: value };
+            const targetAppid = String(appid || appidDraft || initialAppid || "").trim();
+            if (targetAppid)
+                payload.appid = targetAppid;
+            const result = await withTimeout(setSteamWorkshopKey(payload), 30000, "保存 Steam Web API Key 超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "保存 Steam Web API Key 失败");
+            if (!mountedRef.current)
+                return;
+            setStatus(normalizeSteamWorkshopStatus(result.data));
+            setKeyDraft("");
+            setKeyError("");
+            setKeyOpen(false);
+            setStatusMessage("Steam Web API Key 已保存");
+            await runList(1, appid, query);
+        }
+        catch (err) {
+            if (mountedRef.current)
+                setKeyError(errorText(err));
+        }
+        finally {
+            if (mountedRef.current)
+                setKeyBusy(false);
+        }
+    }, [appid, appidDraft, initialAppid, keyBusy, keyDraft, query, runList, statusBusy]);
+    const onClearKey = SP_REACT.useCallback(async () => {
+        if (keyBusy)
+            return;
+        setKeyBusy(true);
+        setKeyError("");
+        setListError("");
+        try {
+            const result = await withTimeout(clearSteamWorkshopKey({}), 15000, "清除 Steam Web API Key 超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "清除 Steam Web API Key 失败");
+            if (!mountedRef.current)
+                return;
+            setStatus(normalizeSteamWorkshopStatus(result.data));
+            setListing(normalizeSteamWorkshopListing({}));
+            setDetail(null);
+            setStatusMessage("已清除 Steam Web API Key");
+            setKeyOpen(true);
+        }
+        catch (err) {
+            if (mountedRef.current)
+                setKeyError(errorText(err));
+        }
+        finally {
+            if (mountedRef.current)
+                setKeyBusy(false);
+        }
+    }, [keyBusy]);
+    const onOpenKeyPage = SP_REACT.useCallback(() => {
+        openExternalUrl(STEAM_WORKSHOP_API_KEY_PAGE);
+    }, []);
+    const onApplyAppid = SP_REACT.useCallback(() => {
+        const value = String(appidDraft || "").trim();
+        if (!/^\d+$/.test(value) || Number(value) <= 0) {
+            setStatusError("Steam AppID 必须是数字");
+            return;
+        }
+        setStatusError("");
+        setAppid(value);
+        void runList(1, value, query);
+    }, [appidDraft, query, runList]);
+    const onSearch = SP_REACT.useCallback(() => {
+        if (listBusy)
+            return;
+        void runList(1, appid, query);
+    }, [appid, listBusy, query, runList]);
+    const onPrevPage = SP_REACT.useCallback(() => {
+        if (listBusy || listing.page <= 1)
+            return;
+        void runList(listing.page - 1, appid, query);
+    }, [appid, listBusy, listing.page, query, runList]);
+    const onNextPage = SP_REACT.useCallback(() => {
+        if (listBusy || !listing.next)
+            return;
+        void runList(listing.next, appid, query);
+    }, [appid, listBusy, listing.next, query, runList]);
+    const onPickCandidate = SP_REACT.useCallback((candidate) => {
+        if (!candidate || !candidate.appid || listBusy)
+            return;
+        setAppid(String(candidate.appid));
+        setAppidDraft(String(candidate.appid));
+        setStatusError("");
+        void runList(1, String(candidate.appid), query);
+    }, [listBusy, query, runList]);
+    const openWorkshopWeb = SP_REACT.useCallback(() => {
+        const direct = String(listing.searchUrl || "").trim();
+        if (direct.startsWith("https://steamcommunity.com/")) {
+            openExternalUrl(direct);
+            return;
+        }
+        const rawAppid = String(appid || "").trim();
+        const base = "https://steamcommunity.com/workshop/browse/?";
+        if (/^\d+$/.test(rawAppid) && Number(rawAppid) > 0) {
+            openExternalUrl(`${base}appid=${encodeURIComponent(rawAppid)}&browsesort=trend&section=readytouseitems`);
+            return;
+        }
+        const title = gameTitle || query;
+        if (title) {
+            openExternalUrl(`${base}searchtext=${encodeURIComponent(title)}&browsesort=trend&section=readytouseitems`);
+            return;
+        }
+        openExternalUrl("https://steamcommunity.com/workshop/");
+    }, [appid, gameTitle, listing.searchUrl, query]);
+    const openItemPage = SP_REACT.useCallback((item) => {
+        const url = String(item?.pageUrl || item?.steamUrl || "").trim();
+        if (url.startsWith("https://") || url.startsWith("steam://"))
+            openExternalUrl(url);
+    }, []);
+    const loadDetail = SP_REACT.useCallback(async (entry) => {
+        const itemId = Math.max(0, Math.floor(Number(entry?.id || 0) || 0));
+        if (!itemId)
+            return;
+        const requestSeq = detailSeqRef.current + 1;
+        detailSeqRef.current = requestSeq;
+        setDetail(null);
+        setDetailError("");
+        setDetailBusy(true);
+        try {
+            const result = await withTimeout(getSteamWorkshopItem({ id: itemId }), 20000, "读取 Steam 工坊详情超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "读取 Steam 工坊详情失败");
+            if (!mountedRef.current || detailSeqRef.current !== requestSeq)
+                return;
+            const normalized = normalizeSteamWorkshopItem(result.data);
+            if (!normalized)
+                throw new Error("读取 Steam 工坊详情失败");
+            setDetail(normalized);
+        }
+        catch (err) {
+            if (mountedRef.current && detailSeqRef.current === requestSeq)
+                setDetailError(errorText(err));
+        }
+        finally {
+            if (mountedRef.current && detailSeqRef.current === requestSeq)
+                setDetailBusy(false);
+        }
+    }, []);
+    const onSelectItem = SP_REACT.useCallback((entry) => {
+        if (detailBusy)
+            return;
+        void loadDetail(entry);
+    }, [detailBusy, loadDetail]);
+    const labelStyle = { fontSize: "11px", opacity: 0.72, flex: "0 0 auto" };
+    const infoStyle = { fontSize: "11px", lineHeight: 1.5, color: "#9eacbb", wordBreak: "break-word" };
+    const errorStyle = { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" };
+    const okStyle = { fontSize: "11px", lineHeight: 1.5, color: "#9fe6a8", wordBreak: "break-word" };
+    const chipStyle = { display: "inline-flex", alignItems: "center", gap: "4px", padding: "1px 8px", borderRadius: "999px", fontSize: "10px", fontWeight: 800, color: "#c3ccd6", background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.14)" };
+    const rowStyle = { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" };
+    const buttonStyle = { width: "auto", minWidth: "96px", flex: "0 0 auto" };
+    const wideButtonStyle = { width: "100%", textAlign: "left", padding: "8px 10px", minHeight: "30px", flex: "0 0 auto" };
+    const keyFormRows = [];
+    if (!status.configured || keyOpen) {
+        keyFormRows.push(_local_SP_JSX.jsx(DFL.TextField, { label: "Steam Web API Key", placeholder: "粘贴在 Steam 申请的 Web API Key", value: keyDraft, disabled: keyBusy || statusBusy, onChange: (event) => { setKeyDraft(getTextFieldValue(event)); setKeyError(""); } }, "steam_workshop_key_input"));
+        keyFormRows.push(_local_SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onSaveKey(), disabled: !keyDraft.trim() || keyBusy || statusBusy, style: buttonStyle, children: keyBusy ? "正在保存..." : "校验并保存" }),
+                _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenKeyPage, disabled: keyBusy, style: buttonStyle, children: "申请 API Key" }),
+                status.configured ? _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => setKeyOpen(false), disabled: keyBusy, style: buttonStyle, children: "收起 Key 输入" }) : null,
+            ] }, "steam_workshop_key_actions"));
+    }
+    if (keyError)
+        keyFormRows.push(_local_SP_JSX.jsx("div", { style: errorStyle, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: keyError }) }, "steam_workshop_key_error"));
+    const appidRows = [];
+    appidRows.push(_local_SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }, children: [
+            _local_SP_JSX.jsx("span", { style: labelStyle, children: "Steam AppID：" }),
+            appid
+                ? _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "12px", fontWeight: 700 }, children: appid })
+                : _local_SP_JSX.jsx("span", { style: { fontSize: "11px", opacity: 0.8 }, children: "未设置" }),
+            appid && (listing.appidSource === "catalog" || listing.appidSource === "record_raw" || listing.appidSource === "record") ? _local_SP_JSX.jsx("span", { style: chipStyle, children: "自动识别" }) : null,
+            _local_SP_JSX.jsx(DFL.DialogButton, { onClick: openWorkshopWeb, disabled: keyBusy, style: buttonStyle, children: "搜索工坊网页" }),
+        ] }, "steam_workshop_appid_row"));
+    appidRows.push(_local_SP_JSX.jsx(DFL.TextField, { label: "AppID", placeholder: "输入 Steam AppID（数字）", value: appidDraft, disabled: listBusy || keyBusy, onChange: (event) => setAppidDraft(getTextFieldValue(event)), onKeyDown: (event) => { if (event.key === "Enter") {
+            event.preventDefault?.();
+            onApplyAppid();
+        } } }, "steam_workshop_appid_input"));
+    appidRows.push(_local_SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+            _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onApplyAppid, disabled: !appidDraft.trim() || listBusy || keyBusy, style: buttonStyle, children: "应用 AppID" }),
+            _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onSearch, disabled: listBusy || keyBusy, style: buttonStyle, children: "刷新列表" }),
+        ] }, "steam_workshop_appid_actions"));
+    const candidateRows = [];
+    if (listing.needsAppid) {
+        candidateRows.push(_local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: listing.message || "未获取到 Steam AppID，可用工坊网页搜索，或手动输入 AppID" }) }, "steam_workshop_needs_appid"));
+        if (listing.appidCandidates.length > 0) {
+            candidateRows.push(_local_SP_JSX.jsx("div", { style: labelStyle, children: "本机游戏目录里的候选 AppID：" }, "steam_workshop_candidate_title"));
+            candidateRows.push(_local_SP_JSX.jsx(DFL.Focusable, { className: "fdc-steam-workshop-candidates", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "6px", width: "100%" }, children: listing.appidCandidates.map((candidate) => (_local_SP_JSX.jsx(DFL.Focusable, { onClick: () => onPickCandidate(candidate), onActivate: () => onPickCandidate(candidate), style: { ...wideButtonStyle, display: "flex", alignItems: "center", gap: "8px", border: "1px solid rgba(255,255,255,0.10)", borderRadius: "8px", background: "rgba(255,255,255,0.03)" }, children: [
+                        _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", fontWeight: 700, flex: "0 0 auto" }, children: String(candidate.appid) }),
+                        _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", minWidth: 0, wordBreak: "break-word" }, children: candidate.title }),
+                    ] }, `steam_workshop_candidate_${candidate.appid}`))) }, "steam_workshop_candidates"));
+        }
+    }
+    const resultRows = listing.results.map((entry) => {
+        const selected = Boolean(detail && detail.id === entry.id);
+        return _local_SP_JSX.jsx(DFL.Focusable, {
+            onClick: () => onSelectItem(entry),
+            onActivate: () => onSelectItem(entry),
+            style: { ...wideButtonStyle, display: "flex", border: selected ? "1px solid rgba(101,214,192,0.55)" : "1px solid rgba(255,255,255,0.10)", borderRadius: "10px", background: selected ? "rgba(101,214,192,0.10)" : "rgba(255,255,255,0.04)" },
+            children: _local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", width: "100%", minWidth: 0, alignItems: "center" }, children: [
+                    entry.previewUrl ? _local_SP_JSX.jsx("img", { src: entry.previewUrl, alt: "", style: { width: "120px", height: "68px", borderRadius: "6px", objectFit: "cover", flex: "0 0 auto" }, onError: (event) => { event.currentTarget.style.display = "none"; } }) : null,
+                    _local_SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "2px", minWidth: 0, flex: "1 1 auto", textAlign: "left" }, children: [
+                            _local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", flexWrap: "wrap", fontSize: "10px", opacity: 0.7 }, children: [
+                                    entry.author ? _local_SP_JSX.jsxs("span", { children: [_local_SP_JSX.jsx("span", { children: "作者：" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: entry.author })] }) : null,
+                                    entry.subscriptions > 0 ? _local_SP_JSX.jsxs("span", { children: ["订阅 ", thunderstoreCountText(entry.subscriptions)] }) : null,
+                                    entry.updated ? _local_SP_JSX.jsxs("span", { children: ["更新 ", formatBackupTimeText(entry.updated)] }) : null,
+                                ] }),
+                            entry.shortDescription ? _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.4, opacity: 0.78, maxHeight: "32px", overflow: "hidden", wordBreak: "break-word" }, children: entry.shortDescription }) : null,
+                            entry.tags.length > 0 ? _local_SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "4px", flexWrap: "wrap" }, children: entry.tags.slice(0, 4).map((tag) => (_local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: chipStyle, children: tag }, `steam_workshop_tag_${entry.id}_${tag}`))) }) : null,
+                        ] }),
+                ] }),
+        }, `steam_workshop_item_${entry.id}`);
+    });
+    const detailRows = [];
+    if (detailBusy) {
+        detailRows.push(_local_SP_JSX.jsx("div", { style: infoStyle, children: "正在加载详情..." }, "steam_workshop_detail_loading"));
+    }
+    else if (detailError) {
+        detailRows.push(_local_SP_JSX.jsx("div", { key: "steam_workshop_detail_error", style: errorStyle, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: detailError }) }));
+    }
+    else if (detail) {
+        detailRows.push(_local_SP_JSX.jsxs("div", { className: "fdc-steam-workshop-detail", style: { display: "flex", flexDirection: "column", gap: "6px", width: "100%", padding: "10px 12px", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "10px", background: "rgba(255,255,255,0.05)" }, children: [
+                _local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", alignItems: "center", minWidth: 0 }, children: [
+                        detail.previewUrl ? _local_SP_JSX.jsx("img", { src: detail.previewUrl, alt: "", style: { width: "200px", height: "112px", borderRadius: "8px", objectFit: "cover", flex: "0 0 auto" }, onError: (event) => { event.currentTarget.style.display = "none"; } }) : null,
+                        _local_SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "2px", minWidth: 0 }, children: [
+                                _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "13px", fontWeight: 700, wordBreak: "break-word" }, children: detail.title }),
+                                detail.author ? _local_SP_JSX.jsxs("span", { style: { fontSize: "11px", opacity: 0.72 }, children: [_local_SP_JSX.jsx("span", { children: "作者：" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: detail.author })] }) : null,
+                                detail.isCollection ? _local_SP_JSX.jsx("span", { style: chipStyle, children: "合集" }) : null,
+                                detail.banned ? _local_SP_JSX.jsx("span", { style: { ...chipStyle, color: "#ffd479" }, children: "已被封禁" }) : null,
+                            ] }),
+                    ] }),
+                detail.tags.length > 0 ? _local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }, children: [_local_SP_JSX.jsx("span", { style: labelStyle, children: "标签：" }), ...detail.tags.map((tag) => (_local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: chipStyle, children: tag }, `steam_workshop_detail_tag_${tag}`)))] }) : null,
+                detail.description ? _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.86, maxHeight: "120px", overflowY: "auto", wordBreak: "break-word", whiteSpace: "pre-wrap" }, children: detail.description }) : _local_SP_JSX.jsx("div", { style: infoStyle, children: "暂无描述" }),
+                _local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", flexWrap: "wrap", fontSize: "11px", opacity: 0.8 }, children: [
+                        _local_SP_JSX.jsxs("span", { children: ["文件大小 ", formatBytesText(detail.fileSize)] }),
+                        detail.subscriptions > 0 ? _local_SP_JSX.jsxs("span", { children: ["订阅数 ", thunderstoreCountText(detail.subscriptions)] }) : null,
+                        detail.updated ? _local_SP_JSX.jsxs("span", { children: ["更新时间 ", formatBackupTimeText(detail.updated)] }) : null,
+                    ] }),
+                detail.warnings.length > 0 ? detail.warnings.slice(0, 3).map((item, warningIndex) => (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "10px", lineHeight: 1.45, color: "#ffd479", wordBreak: "break-word" }, children: `• ${item}` }, `steam_workshop_warning_${warningIndex}`))) : null,
+                _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-steam-workshop-detail-actions", "flow-children": "row", style: rowStyle, children: [
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => openItemPage(detail), disabled: !detail.pageUrl && !detail.steamUrl, style: buttonStyle, children: "在 Steam 中打开" }),
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: openWorkshopWeb, style: buttonStyle, children: "打开工坊网页" }),
+                    ] }, "steam_workshop_detail_actions"),
+            ] }, "steam_workshop_detail"));
+    }
+    const countText = listing.total !== null && listing.total > 0
+        ? `${translateString("共 ")}${listing.total}${translateString(" 条")}`
+        : `${translateString("共 ")}${listing.results.length}${translateString(" 条")}`;
+    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-steam-workshop", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(760px, 92vw)", maxHeight: "72vh", overflowY: "auto", padding: "4px 2px 10px", fontSize: "12px", color: "#eaf2fa" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
+                _local_SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }, children: [
+                        _local_SP_JSX.jsx("span", { style: labelStyle, children: "Steam 工坊：" }),
+                        status.configured
+                            ? _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
+                                    _local_SP_JSX.jsx("span", { style: { fontSize: "11px" }, children: "已配置" }),
+                                    status.keyTail ? _local_SP_JSX.jsxs("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "10px", opacity: 0.7 }, children: ["（尾号 ", status.keyTail, "）"] }) : null,
+                                ] })
+                            : _local_SP_JSX.jsx("span", { style: { fontSize: "11px", opacity: 0.8 }, children: "未配置" }),
+                        status.valid ? _local_SP_JSX.jsx("span", { style: { ...chipStyle, color: "#9fe6a8" }, children: "Key 有效" }) : null,
+                        status.configured && !status.valid ? _local_SP_JSX.jsx("span", { style: { ...chipStyle, color: "#ffd479" }, children: "Key 无效" }) : null,
+                        status.configured ? _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => setKeyOpen((previous) => !previous), disabled: keyBusy || statusBusy, style: buttonStyle, children: keyOpen ? "收起 Key 输入" : "更换 Key" }) : null,
+                        status.configured ? _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onClearKey(), disabled: keyBusy || statusBusy, style: buttonStyle, children: "清除 Key" }) : null,
+                    ] }),
+                statusBusy ? _local_SP_JSX.jsx("div", { style: infoStyle, children: "正在检查 Steam 工坊配置..." }) : null,
+                statusError ? _local_SP_JSX.jsx("div", { style: errorStyle, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: statusError }) }) : null,
+                !status.configured && !statusBusy ? _local_SP_JSX.jsx("div", { style: infoStyle, children: "Steam 创意工坊浏览需要免费的 Steam Web API Key。Key 只保存在本机插件设置目录（权限 0600），不会上传；本插件只做浏览与跳转，不覆盖游戏文件，订阅 / 下载由 Steam 客户端处理。" }) : null,
+                !status.configured && !statusBusy ? _local_SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenKeyPage, disabled: keyBusy, style: buttonStyle, children: "打开 API Key 申请页" }),
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: openWorkshopWeb, disabled: keyBusy, style: buttonStyle, children: "打开工坊网页" }),
+                    ] }, "steam_workshop_apply_actions") : null,
+                ...keyFormRows,
+                status.configured && !status.valid && status.error && !statusBusy ? _local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: status.error }) }) : null,
+                ...appidRows,
+                ...candidateRows,
+                listing.needsKey ? _local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: listing.message || "尚未配置 Steam Web API Key，可先打开工坊网页浏览" }) }) : null,
+                _local_SP_JSX.jsx(DFL.TextField, { label: "搜索 Steam 工坊", placeholder: "输入 Mod / 地图 / 物品名称", value: query, disabled: listBusy || keyBusy, onChange: (event) => setQuery(getTextFieldValue(event)), onKeyDown: (event) => { if (event.key === "Enter") {
+                        event.preventDefault?.();
+                        onSearch();
+                    } } }, "steam_workshop_query_input"),
+                _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-steam-workshop-toolbar", "flow-children": "row", style: rowStyle, children: [
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onSearch, disabled: listBusy || keyBusy, style: buttonStyle, children: listBusy ? "搜索中..." : "搜索" }),
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onPrevPage, disabled: listBusy || listing.page <= 1, style: buttonStyle, children: "上一页" }),
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onNextPage, disabled: listBusy || !listing.next, style: buttonStyle, children: "下一页" }),
+                        _local_SP_JSX.jsx("span", { style: { fontSize: "11px", opacity: 0.78 }, children: countText }),
+                    ] }, "steam_workshop_toolbar"),
+                listBusy && listing.results.length === 0 ? _local_SP_JSX.jsx("div", { style: infoStyle, children: "正在读取 Steam 工坊列表..." }) : null,
+                listError ? _local_SP_JSX.jsx("div", { style: errorStyle, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: listError }) }) : null,
+                !listBusy && !listError && !listing.needsKey && listing.results.length === 0 ? _local_SP_JSX.jsx("div", { style: infoStyle, children: query ? "没有匹配的工坊条目，可打开工坊网页搜索" : "暂无工坊条目" }) : null,
+                resultRows.length > 0 ? _local_SP_JSX.jsx(DFL.Focusable, { className: "fdc-steam-workshop-results", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "8px", width: "100%" }, children: resultRows }, "steam_workshop_results") : null,
+                ...detailRows,
+                statusMessage ? _local_SP_JSX.jsx("div", { style: okStyle, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: statusMessage }) }) : null,
+                _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-steam-workshop-actions", "flow-children": "row", style: { ...rowStyle, justifyContent: "space-between" }, children: [
+                        _local_SP_JSX.jsx("span", { style: { fontSize: "10px", opacity: 0.7 }, children: listing.page >= 1 ? translateString("页码：") + String(listing.page) : "" }),
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, style: buttonStyle, children: "关闭" }),
+                    ] }, "steam_workshop_actions"),
+                _local_SP_JSX.jsx("div", { style: infoStyle, children: "工坊内容由 Steam 客户端订阅 / 下载；本插件只提供浏览与跳转，不修改游戏文件。" }),
+            ] }) }));
+}
 function GameModSection({ item, installed }) {
     const gameId = String(item?.game_id || "").trim();
     const modGameTitle = String(item?.title || "").trim();
@@ -10403,6 +10956,37 @@ function GameModSection({ item, installed }) {
             : `https://steamcommunity.com/workshop/browse/?searchtext=${query}&browsesort=trend&section=readytouseitems`;
         openExternalUrl(url);
     }, [modGameTitle, modSteamAppId]);
+    // Steam 创意工坊原生浏览：弹窗内完成 Key 配置 / AppID / 搜索 / 详情；
+    // 只浏览与跳转，订阅和下载由 Steam 客户端处理，不做文件覆盖安装。
+    const onOpenSteamWorkshop = SP_REACT.useCallback(() => {
+        if (!gameId)
+            return;
+        let modal = null;
+        try {
+            modal = DFL.showModal(_local_SP_JSX.jsx(SteamWorkshopModal, {
+                gameId,
+                gameTitle: String(item?.title || ""),
+                appid: modSteamAppId,
+                onClose: () => {
+                    try {
+                        modal?.Close();
+                    }
+                    catch {
+                        // 忽略关闭失败。
+                    }
+                },
+            }), undefined, {
+                strTitle: translateString("Steam 工坊"),
+                bNeverPopOut: true,
+                fnOnClose: () => {
+                    modal = null;
+                },
+            });
+        }
+        catch (err) {
+            toastError(err);
+        }
+    }, [gameId, item, modSteamAppId]);
     const [loading, setLoading] = SP_REACT.useState(Boolean(gameId));
     const [error, setError] = SP_REACT.useState("");
     const [data, setData] = SP_REACT.useState(null);
@@ -12181,6 +12765,7 @@ function GameModSection({ item, installed }) {
                                     _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenThunderstoreMarket, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "Thunderstore 市场" }),
                                     _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenGamebananaMarket, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "香蕉网 Mod" }),
                                     _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenNexusMarket, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "N网 Nexus" }),
+                                    _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenSteamWorkshop, disabled: !gameId || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "Steam 工坊" }),
                                     _local_SP_JSX.jsx(DFL.DialogButton, { onClick: openNexusSearch, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "N网搜索" }),
                                     _local_SP_JSX.jsx(DFL.DialogButton, { onClick: openSteamWorkshop, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "Steam 创意工坊" }),
                                     _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onRefreshAll, disabled: loading || addBusy || urlBusy || Boolean(busyKey) || Boolean(profileBusy), style: buttonStyle, children: loading ? "刷新中..." : "刷新" }),

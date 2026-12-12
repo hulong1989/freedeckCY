@@ -45,6 +45,7 @@ from mod_profile_flow import ModProfileFlowMixin
 from mods_flow import ModsFlowMixin
 from gamebanana_flow import GameBananaFlowMixin
 from nexus_flow import NexusFlowMixin
+from steam_workshop_flow import SteamWorkshopFlowMixin
 from thunderstore_flow import ThunderstoreFlowMixin
 from tianyi_service import TianyiService
 from update_flow import UpdateFlowMixin
@@ -61,6 +62,7 @@ FLOW_MODULES: dict[str, str | None] = {
     "thunderstore_flow.py": "ThunderstoreFlowMixin",
     "gamebanana_flow.py": "GameBananaFlowMixin",
     "nexus_flow.py": "NexusFlowMixin",
+    "steam_workshop_flow.py": "SteamWorkshopFlowMixin",
     "install_flow.py": "InstallFlowMixin",
     "login_capture_flow.py": "LoginCaptureFlowMixin",
     "panel_flow.py": "PanelFlowMixin",
@@ -84,7 +86,7 @@ FLOW_MODULES: dict[str, str | None] = {
 COMMUNITY_MODULE_FILE = "community_flow.py"
 COMMUNITY_MIXIN = "CommunityFlowMixin"
 
-CORE_MIXINS = (UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, ThunderstoreFlowMixin, GameBananaFlowMixin, NexusFlowMixin, InstallFlowMixin, InstallPostFlowMixin, CloudSaveFlowMixin, CloudSaveRestoreFlowMixin, CloudPathFlowMixin, LoginCaptureFlowMixin, CatalogFlowMixin, CoverFlowMixin, PanelFlowMixin, TasksFlowMixin)
+CORE_MIXINS = (UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, ThunderstoreFlowMixin, GameBananaFlowMixin, NexusFlowMixin, SteamWorkshopFlowMixin, InstallFlowMixin, InstallPostFlowMixin, CloudSaveFlowMixin, CloudSaveRestoreFlowMixin, CloudPathFlowMixin, LoginCaptureFlowMixin, CatalogFlowMixin, CoverFlowMixin, PanelFlowMixin, TasksFlowMixin)
 
 # 各业务域的关键方法快照（只取入口级方法，不覆盖全部实现）。
 SERVICE_METHOD_GROUPS: dict[str, tuple[str, ...]] = {
@@ -179,6 +181,13 @@ SERVICE_METHOD_GROUPS: dict[str, tuple[str, ...]] = {
         "get_nexus_mod",
         "install_nexus_mod",
     ),
+    "steam_workshop": (
+        "get_steam_workshop_status",
+        "set_steam_workshop_key",
+        "clear_steam_workshop_key",
+        "list_steam_workshop",
+        "get_steam_workshop_item",
+    ),
     "community": (
         "get_game_community",
         "react_game_community",
@@ -224,6 +233,11 @@ RPC_METHOD_PAIRS: tuple[tuple[str, str, str], ...] = (
     ("mod", "list_nexus_mods", "list_nexus_mods"),
     ("mod", "get_nexus_mod", "get_nexus_mod"),
     ("mod", "install_nexus_mod", "install_nexus_mod"),
+    ("mod", "get_steam_workshop_status", "get_steam_workshop_status"),
+    ("mod", "set_steam_workshop_key", "set_steam_workshop_key"),
+    ("mod", "clear_steam_workshop_key", "clear_steam_workshop_key"),
+    ("mod", "list_steam_workshop", "list_steam_workshop"),
+    ("mod", "get_steam_workshop_item", "get_steam_workshop_item"),
     ("community", "get_tianyi_game_community", "get_game_community"),
     ("community", "react_tianyi_game", "react_game_community"),
     ("community", "add_tianyi_game_comment", "add_game_comment"),

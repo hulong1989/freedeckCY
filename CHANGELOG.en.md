@@ -1,3 +1,7 @@
+## v0.58.12
+
+- Added native Steam Workshop browsing: Web API key setup, app id detection/manual entry, search/pagination/details; subscription/download stays in the Steam client.
+
 ## v0.58.11
 
 - Added native Nexus Mods browsing: API key setup, game matching, latest/trending/updated lists, keyword filtering, details/files, and Premium direct-download installs.

@@ -2236,6 +2236,115 @@ class Plugin:
         except Exception as exc:
             return self._feature_error(exc)
 
+    # ------------------- Steam 创意工坊（原生浏览，不覆盖安装） -------------------
+
+    @staticmethod
+    def _steam_workshop_payload_appid(payload: Any, fallback: Any = None) -> Any:
+        """从 RPC payload 里解析 AppID（兼容 appid / steam_appid / raw.steam_appid）。"""
+        if not isinstance(payload, dict):
+            return fallback
+        for key in ("appid", "steam_appid", "steamAppId", "steam_app_id", "app_id"):
+            value = payload.get(key)
+            if value not in (None, "", 0):
+                if isinstance(value, str) and not value.strip():
+                    continue
+                return value
+        raw = payload.get("raw")
+        if isinstance(raw, dict):
+            for key in ("steam_appid", "steam_app_id", "appid", "app_id"):
+                value = raw.get(key)
+                if value not in (None, "", 0):
+                    return value
+        return fallback
+
+    async def get_steam_workshop_status(self, payload=None, appid=None) -> dict:
+        """Steam 创意工坊配置状态（是否配置 / Key 是否有效 / 尾号后 4 位）。
+
+        绝不返回完整 API Key；未配置时 ``configured=False`` 且不联网。
+        """
+        try:
+            if isinstance(payload, dict):
+                appid = self._steam_workshop_payload_appid(payload, appid)
+            data = await self._get_tianyi_service().get_steam_workshop_status(
+                appid=appid
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def set_steam_workshop_key(
+        self, payload=None, api_key: str = "", appid=None
+    ) -> dict:
+        """校验并保存 Steam Web API Key（只落盘到插件设置目录 steam_workshop.json）。"""
+        try:
+            if isinstance(payload, dict):
+                api_key = str(payload.get("api_key", api_key) or "")
+                appid = self._steam_workshop_payload_appid(payload, appid)
+            elif isinstance(payload, str) and not api_key:
+                api_key = payload
+            data = await self._get_tianyi_service().set_steam_workshop_key(
+                api_key=api_key,
+                appid=appid,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def clear_steam_workshop_key(self, payload=None) -> dict:
+        """清除本机保存的 Steam Web API Key。"""
+        try:
+            data = await self._get_tianyi_service().clear_steam_workshop_key()
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def list_steam_workshop(
+        self,
+        payload=None,
+        appid=None,
+        game_id: str = "",
+        game_title: str = "",
+        query: str = "",
+        page: int = 1,
+    ) -> dict:
+        """浏览 Steam 创意工坊（有 AppID 走 API；否则返回 needs_appid + 网页搜索）。
+
+        只读：不安装 / 不覆盖游戏文件；订阅与下载交给 Steam 客户端。
+        """
+        try:
+            if isinstance(payload, dict):
+                appid = self._steam_workshop_payload_appid(payload, appid)
+                game_id = str(payload.get("game_id", game_id) or "")
+                game_title = str(payload.get("game_title", game_title) or "")
+                query = str(payload.get("query", query) or "")
+                page = payload.get("page", page)
+            data = await self._get_tianyi_service().list_steam_workshop(
+                appid=appid,
+                game_id=game_id,
+                game_title=game_title,
+                query=query,
+                page=page,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def get_steam_workshop_item(self, payload=None, item_id: str = "") -> dict:
+        """读取 Steam 工坊条目详情（含 page_url / steam_url，不安装）。"""
+        try:
+            if isinstance(payload, dict):
+                item_id = str(
+                    payload.get("id", payload.get("item_id", item_id)) or ""
+                )
+            elif isinstance(payload, str) and not item_id:
+                item_id = payload
+            data = await self._get_tianyi_service().get_steam_workshop_item(
+                item_id=item_id
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
     async def set_tianyi_game_mod_enabled(
         self,
         payload=None,
