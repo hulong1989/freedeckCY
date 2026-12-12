@@ -1,3 +1,7 @@
+## v0.58.4
+
+- Web account/save-vault default base URL is now derived from the built-in catalog URL instead of a hard-coded server address.
+
 ## v0.58.3
 
 - End-to-end redaction: QR sign-in logs, error messages and RPC status never expose cookies/authorization/tokens; repository docs now redact server/admin/contact details.

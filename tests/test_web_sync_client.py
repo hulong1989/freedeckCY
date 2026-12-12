@@ -14,6 +14,7 @@ import io
 import os
 import time
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -205,7 +206,8 @@ def test_constructor_normalizes_and_validates():
 
 
 def test_defaults_and_api_paths():
-    assert web_sync_client.DEFAULT_BASE_URL == "http://171.215.30.40:8088"
+    assert web_sync_client.DEFAULT_BASE_URL.startswith(("http://", "https://"))
+    assert "171.215.30.40" not in Path(web_sync_client.__file__).read_text(encoding="utf-8")
     assert web_sync_client.DEFAULT_TIMEOUT == 30
     assert web_sync_client.DEFAULT_DEVICE_NAME
     assert web_sync_client.MAX_SAVE_BYTES == 64 * 1024 * 1024

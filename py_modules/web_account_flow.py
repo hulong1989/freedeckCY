@@ -16,9 +16,9 @@ import time
 import zipfile
 from typing import Any, Dict, List, Optional
 
-from web_sync_client import WebSyncClient, WebSyncError
+from web_sync_client import DEFAULT_BASE_URL, WebSyncClient, WebSyncError
 
-WEB_SYNC_BASE_URL = os.environ.get("FREEDECKCY_WEB_BASE", "http://171.215.30.40:8088").rstrip("/")
+WEB_SYNC_BASE_URL = (os.environ.get("FREEDECKCY_WEB_BASE", "") or DEFAULT_BASE_URL).rstrip("/")
 WEB_ACCOUNT_FILENAME = "web_account.json"
 WEB_SAVE_GAME_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 MAX_SAVE_ZIP_BYTES = 64 * 1024 * 1024

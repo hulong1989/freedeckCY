@@ -1,6 +1,6 @@
 """freedeckCY Web 账号与游戏级云存档（Save Vault）客户端。
 
-服务端接口（Web 1.64.0 起，默认 ``http://171.215.30.40:8088``）::
+服务端接口（Web 1.64.0 起，默认从内置目录地址推导）::
 
     POST   /api/account/login            JSON {username, password}
          -> {ok, token, username, expires_at}
@@ -61,7 +61,23 @@ import aiohttp
 # 公共常量
 # ---------------------------------------------------------------------------
 
-DEFAULT_BASE_URL = "http://171.215.30.40:8088"
+def _default_base_url() -> str:
+    """默认 Web 服务地址：优先环境变量，否则从内置目录 URL 推导，不在仓库写死。"""
+    override = str(os.environ.get("FREEDECKCY_WEB_BASE", "") or "").strip()
+    if override:
+        return override.rstrip("/")
+    try:
+        import config
+
+        parsed = urlsplit(str(getattr(config, "DEFAULT_CATALOG_CSV_URL", "") or ""))
+        if parsed.scheme in {"http", "https"} and parsed.netloc:
+            return f"{parsed.scheme}://{parsed.netloc}"
+    except Exception:
+        pass
+    return ""
+
+
+DEFAULT_BASE_URL = _default_base_url()
 DEFAULT_TIMEOUT = 30.0
 DEFAULT_DEVICE_NAME = "Steam Deck"
 DEFAULT_PLATFORM = "pc"
