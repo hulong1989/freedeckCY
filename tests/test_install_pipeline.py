@@ -48,6 +48,18 @@ def service(tmp_path, monkeypatch):
     instance = TianyiService(plugin)
     asyncio.run(instance.initialize())
 
+    # CSV 游戏库不再随仓库同步；测试注入最小目录，避免依赖内置数据。
+    catalog_path = tmp_path / "test-catalog.csv"
+    catalog_path.write_text(
+        "game_id,title,category_parent,categories,package_name,server,down_url,shorturl,pwd,openpath,filesize_z,list_filesize,platform,cover_url,cover_portrait_url,steam_appid\n"
+        "1001,DemoGame,5,动作冒险,,t,https://cloud.189.cn/t/test,test,pwd,DemoGame/bin/Demo.exe,100,100 B,pc,,,0\n"
+        "9002,EmuGame,5,模拟器,,t,https://cloud.189.cn/t/emu,emu,pwd,,100,100 B,gba,,,0\n",
+        encoding="utf-8",
+    )
+    catalog = svc_module.GameCatalog(str(catalog_path))
+    catalog.load()
+    instance.catalog = catalog
+
     # 网络相关全部打桩：封面解析、Steam 注册。
     async def _no_cover(**kwargs):
         return {}
