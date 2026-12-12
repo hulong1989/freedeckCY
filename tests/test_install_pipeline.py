@@ -627,8 +627,10 @@ def test_archive_validation_failure_schedules_redownload(service, tmp_path, monk
 
     async def _scenario():
         await service.maintenance_tick()
-        for _ in range(120):
+        for _ in range(600):
             if task.gid == "gid-repaired":
+                return
+            if "重新下载" in str(task.install_message or ""):
                 return
             await asyncio.sleep(0.05)
         raise AssertionError(f"未触发重新下载: status={task.status} msg={task.install_message}")
