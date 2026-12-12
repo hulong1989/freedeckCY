@@ -822,8 +822,9 @@ async def _fetch_share_detail_page(
     stoken: str,
     page: int,
     page_size: int,
+    pdir_fid: str = "0",
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """获取分享详情的一页文件列表，返回 (entries, metadata)。"""
+    """获取分享详情的一页文件列表；pdir_fid 支持递归进入子文件夹。"""
     payload = await _request_share_api(
         "GET",
         _SHARE_DETAIL_PATH,
@@ -832,7 +833,7 @@ async def _fetch_share_detail_page(
             "ver": "2",
             "pwd_id": pwd_id,
             "stoken": stoken,
-            "pdir_fid": "0",
+            "pdir_fid": str(pdir_fid or "0"),
             "force": "0",
             "_page": str(page),
             "_size": str(page_size),
@@ -879,6 +880,84 @@ def _normalize_share_file(item: Mapping[str, Any]) -> Dict[str, Any]:
         "obj_category": str(item.get("obj_category") or "").strip(),
         "updated_at": _as_int(item.get("updated_at"), 0),
     }
+
+
+async def list_quark_share_dir(
+    cookie: str,
+    share_ctx: Mapping[str, Any],
+    pdir_fid: str = "0",
+    *,
+    page_size: int = 100,
+    max_pages: int = 20,
+) -> List[Dict[str, Any]]:
+    """列出夸克分享内指定文件夹；返回规范化条目（含 fid/file_name/is_folder）。"""
+    if not isinstance(share_ctx, Mapping):
+        raise QuarkApiError("夸克分享上下文无效", stage="share_detail")
+    pwd_id = str(share_ctx.get("pwd_id") or "").strip()
+    stoken = str(share_ctx.get("stoken") or "").strip()
+    if not pwd_id or not stoken:
+        raise QuarkApiError("夸克分享上下文不完整", stage="share_detail")
+    cookie_state = _CookieState(cookie)
+    effective_page_size = max(1, min(_as_int(page_size, 100), 200))
+    page_limit = max(1, _as_int(max_pages, 20))
+    collected: List[Dict[str, Any]] = []
+    total = 0
+    for page in range(1, page_limit + 1):
+        entries, metadata = await _fetch_share_detail_page(
+            cookie_state,
+            pwd_id=pwd_id,
+            stoken=stoken,
+            page=page,
+            page_size=effective_page_size,
+            pdir_fid=str(pdir_fid or "0"),
+        )
+        total = _as_int(metadata.get("_total"), total)
+        if not entries:
+            break
+        collected.extend(_normalize_share_file(item) for item in entries)
+        if total > 0 and len(collected) >= total:
+            break
+        if len(entries) < effective_page_size and total <= 0:
+            break
+    return [item for item in collected if item.get("fid")]
+
+
+async def walk_quark_share_files(
+    cookie: str,
+    share_ctx: Mapping[str, Any],
+    *,
+    max_depth: int = 8,
+    max_files: int = 1000,
+) -> List[Dict[str, Any]]:
+    """递归遍历分享文件夹，返回扁平文件列表（relative_path 为分享内相对路径）。"""
+    depth_limit = max(0, _as_int(max_depth, 8))
+    file_limit = max(1, _as_int(max_files, 1000))
+    result: List[Dict[str, Any]] = []
+    queue: List[Tuple[str, str, int]] = [("0", "", 0)]
+    visited = set()
+    while queue and len(result) < file_limit:
+        pdir_fid, prefix, depth = queue.pop(0)
+        if pdir_fid in visited:
+            continue
+        visited.add(pdir_fid)
+        entries = await list_quark_share_dir(cookie, share_ctx, pdir_fid)
+        for entry in entries:
+            name = str(entry.get("file_name") or "").strip()
+            fid = str(entry.get("fid") or "").strip()
+            if not fid or not name:
+                continue
+            relative = f"{prefix}{name}"
+            if bool(entry.get("is_folder")):
+                if depth < depth_limit:
+                    queue.append((fid, relative + "/", depth + 1))
+                continue
+            item = dict(entry)
+            item["relative_path"] = relative
+            item["depth"] = depth
+            result.append(item)
+            if len(result) >= file_limit:
+                break
+    return result
 
 
 async def resolve_quark_share(
