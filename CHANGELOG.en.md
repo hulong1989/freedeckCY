@@ -1,3 +1,7 @@
+## v0.58.10
+
+- Tianyi downloads: classify HTTP 400 `response status is not successful` as an expired login and prompt re-login; Windows refreshes the direct URL once before retrying.
+
 ## v0.58.9
 
 - Added Nexus Mods search and Steam Workshop shortcuts in the mod market.

@@ -61,6 +61,12 @@ CLOUD_IMPL_ENV_VAR = "FREEDECKCY_CLOUD_IMPL"
 CLOUD_IMPL_CHOICES = ("auto", "python", "node")
 
 
+def is_login_rejected_error(text: object) -> bool:
+    """天翼直链接口在登录态失效/被风控时返回的固定文案。"""
+    raw = str(text or "").lower()
+    return "response status is not successful" in raw or ("status=400" in raw and "response status" in raw)
+
+
 def resolve_cloud_impl(env: Optional[Dict[str, str]] = None) -> str:
     """Resolve the cloud/share implementation switch.
 
@@ -1858,6 +1864,11 @@ async def fetch_download_url(
             async with session.get(url, headers=headers, allow_redirects=False) as resp:
                 if resp.status >= 400:
                     text = (await resp.text())[:280]
+                    if is_login_rejected_error(text):
+                        raise TianyiApiError(
+                            "天翼下载直链请求被拒绝：登录状态可能已失效，请重新扫码登录天翼云盘后重试",
+                            diagnostics={"status": int(resp.status), "body_preview": text[:200]},
+                        )
                     raise TianyiApiError(f"直链请求失败 status={resp.status} body={text}")
                 try:
                     payload = await resp.json(content_type=None)
