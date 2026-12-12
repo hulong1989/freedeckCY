@@ -432,7 +432,32 @@ const EN_BASE: Record<string, string> = {
   "自动检查游戏更新": "Automatically check for game updates",
   "启动后及每 6 小时后台检查目录变化；旧记录首次只建立基线。": "Checks the catalog for changes after startup and every 6 hours; legacy records only get a baseline on the first check.",
   "发现 ": "Found ",
-  " 个游戏可更新，可在「已安装」页更新": " games can be updated; open the Installed tab."
+  " 个游戏可更新，可在「已安装」页更新": " games can be updated; open the Installed tab.",
+  "香蕉网 Mod": "GameBanana Mods",
+  "香蕉网 Mod 市场": "GameBanana Mod Market",
+  "香蕉网游戏：": "GameBanana game: ",
+  "搜索香蕉网 Mod": "Search GameBanana mods",
+  "搜索香蕉网 Mod 超时": "Searching GameBanana mods timed out",
+  "搜索香蕉网 Mod 失败": "Failed to search GameBanana mods",
+  "读取香蕉网 Mod 详情超时": "Reading GameBanana mod details timed out",
+  "读取香蕉网 Mod 详情失败": "Failed to read GameBanana mod details",
+  "从香蕉网安装 Mod 超时": "Installing mod from GameBanana timed out",
+  "从香蕉网安装 Mod 失败": "Failed to install mod from GameBanana",
+  "搜索香蕉网游戏": "Search GameBanana games",
+  "输入游戏名称": "Enter a game name",
+  "收起游戏列表": "Collapse game list",
+  "没有匹配的游戏": "No matching games",
+  "未自动匹配到 GameBanana 游戏，请手动选择": "No GameBanana game matched automatically; please select one manually",
+  "请先选择香蕉网游戏，再搜索 Mod": "Select a GameBanana game before searching for mods",
+  "暂无文件": "No files",
+  "选择文件": "Select file",
+  "分析通过": "Analysis passed",
+  "已归档": "Archived",
+  "默认过滤 NSFW 内容；Mod 可能包含可执行代码，请只安装可信来源。": "NSFW content is hidden by default; mods may contain executable code, so only install trusted sources.",
+  "Mod 来自 GameBanana（香蕉网），可能包含可执行代码；安装前请确认文件与大小，只安装可信来源。": "Mods come from GameBanana and may contain executable code; check the file and size before installing, and only install trusted sources.",
+  "GameBanana 下载链接": "GameBanana download link",
+  "仅支持 https 的 Thunderstore 页面链接、GameBanana 下载链接或直链 zip；不会自动搜索或抓取。": "Only https Thunderstore pages, GameBanana download links, or direct zip links are supported; no automatic searching or crawling.",
+  "仅支持 https 的 Thunderstore 页面链接、GameBanana 下载链接或直链 zip；不会自动搜索或抓取，请只安装可信来源。": "Only https Thunderstore pages, GameBanana download links, or direct zip links are supported; no automatic searching or crawling, and only install trusted sources."
 };
 
 export const EN: Record<string, string> = { ...EN_BASE, ...EN_MISSING };

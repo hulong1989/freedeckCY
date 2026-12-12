@@ -234,6 +234,9 @@ const searchThunderstoreMods = callable("search_thunderstore_mods");
 const getThunderstoreMod = callable("get_thunderstore_mod");
 const installThunderstoreMod = callable("install_thunderstore_mod");
 const resolveThunderstoreDependencies = callable("resolve_thunderstore_dependencies");
+const searchGamebananaMods = callable("search_gamebanana_mods");
+const getGamebananaMod = callable("get_gamebanana_mod");
+const installGamebananaMod = callable("install_gamebanana_mod");
 const setTianyiGameModEnabled = callable("set_tianyi_game_mod_enabled");
 const setTianyiGameModPriority = callable("set_tianyi_game_mod_priority");
 const uninstallTianyiGameMod = callable("uninstall_tianyi_game_mod");
@@ -6010,6 +6013,10 @@ function gameModIsThunderstoreUrl(rawUrl) {
     const host = gameModUrlHost(rawUrl);
     return host.includes("thunderstore.io") || host.includes("thunderstore.gg");
 }
+function gameModIsGamebananaUrl(rawUrl) {
+    const host = gameModUrlHost(rawUrl);
+    return host === "gamebanana.com" || host.endsWith(".gamebanana.com");
+}
 function gameModSourceLabel(source) {
     if (!source)
         return "";
@@ -6051,6 +6058,8 @@ function validateGameModSourceUrl(rawValue) {
 function gameModUrlKindText(rawUrl) {
     if (gameModIsThunderstoreUrl(rawUrl))
         return "Thunderstore 页面";
+    if (gameModIsGamebananaUrl(rawUrl))
+        return "GameBanana 下载链接";
     const text = String(rawUrl || "").trim();
     let pathname = "";
     try {
@@ -7324,6 +7333,461 @@ function ThunderstoreMarketModal(props) {
                 SP_JSX.jsx("div", { style: infoStyle, children: "Mod 来自 Thunderstore 社区，可能包含可执行代码；安装前请确认版本与依赖，只安装可信来源。" }),
             ] }) }));
 }
+// GameBanana（香蕉网）市场数据归一化：后端已做安全与 NSFW 过滤，这里只做
+// JSON-safe 的类型收敛，避免异常数据撑坏列表渲染。
+function normalizeGamebananaGame(value) {
+    if (!value || typeof value !== "object")
+        return null;
+    const id = Math.max(0, Math.floor(Number(value.id || value.game_id || 0) || 0));
+    if (!id)
+        return null;
+    const name = String(value.name || value.game_name || "").trim();
+    return {
+        id,
+        name: name || `GameBanana ${id}`,
+        abbreviation: String(value.abbreviation || "").trim(),
+        icon: String(value.icon || "").trim(),
+        profileUrl: String(value.profile_url || "").trim(),
+    };
+}
+function normalizeGamebananaGames(value, limit) {
+    const seen = new Set();
+    const items = [];
+    for (const entry of Array.isArray(value) ? value : []) {
+        const game = normalizeGamebananaGame(entry);
+        if (!game || seen.has(game.id))
+            continue;
+        seen.add(game.id);
+        items.push(game);
+    }
+    const max = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.floor(Number(limit)) : items.length;
+    return items.slice(0, max);
+}
+function normalizeGamebananaFile(value) {
+    if (!value || typeof value !== "object")
+        return null;
+    const fileId = Math.max(0, Math.floor(Number(value.file_id || value.fileId || 0) || 0));
+    if (!fileId)
+        return null;
+    return {
+        fileId,
+        filename: String(value.filename || "").trim() || `gamebanana-${fileId}.zip`,
+        sizeBytes: Math.max(0, Math.floor(Number(value.size_bytes || 0) || 0)),
+        added: String(value.added || "").trim(),
+        downloads: Math.max(0, Math.floor(Number(value.downloads || 0) || 0)),
+        downloadUrl: String(value.download_url || value.downloadUrl || "").trim(),
+        analysisState: String(value.analysis_state || "").trim(),
+        analysisClean: Boolean(value.analysis_clean),
+        archived: Boolean(value.archived),
+        supported: Boolean(value.supported),
+    };
+}
+function normalizeGamebananaFiles(value, limit) {
+    const files = [];
+    for (const entry of Array.isArray(value) ? value : []) {
+        const file = normalizeGamebananaFile(entry);
+        if (file)
+            files.push(file);
+    }
+    const max = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.floor(Number(limit)) : files.length;
+    return files.slice(0, max);
+}
+function normalizeGamebananaModEntry(value) {
+    if (!value || typeof value !== "object")
+        return null;
+    const id = Math.max(0, Math.floor(Number(value.id || value.mod_id || 0) || 0));
+    if (!id)
+        return null;
+    return {
+        id,
+        name: String(value.name || "").trim() || `Mod ${id}`,
+        gameId: Math.max(0, Math.floor(Number(value.game_id || 0) || 0)),
+        gameName: String(value.game_name || "").trim(),
+        pageUrl: String(value.page_url || "").trim(),
+        category: String(value.category || "").trim(),
+        rootCategory: String(value.root_category || "").trim(),
+        author: String(value.author || "").trim(),
+        version: String(value.version || "").trim(),
+        description: String(value.description || "").trim(),
+        icon: String(value.icon || "").trim(),
+        images: (Array.isArray(value.images) ? value.images : []).map((entry) => String(entry || "").trim()).filter(Boolean),
+        updated: String(value.updated || "").trim(),
+        downloads: Math.max(0, Math.floor(Number(value.downloads || 0) || 0)),
+        likes: Math.max(0, Math.floor(Number(value.likes || 0) || 0)),
+        views: Math.max(0, Math.floor(Number(value.views || 0) || 0)),
+        nsfw: Boolean(value.nsfw),
+        hasFiles: Boolean(value.has_files || value.hasFiles),
+    };
+}
+function normalizeGamebananaSearchPayload(data) {
+    const payload = (data && typeof data === "object") ? data : {};
+    const rawNext = payload.next;
+    let next = null;
+    if (rawNext !== undefined && rawNext !== null && rawNext !== "") {
+        const parsedNext = Math.floor(Number(rawNext) || 0);
+        next = parsedNext > 0 ? parsedNext : null;
+    }
+    return {
+        needsGame: Boolean(payload.needs_game),
+        gameTitle: String(payload.game_title || "").trim(),
+        game: normalizeGamebananaGame(payload.game),
+        gameAuto: Boolean(payload.game_auto),
+        games: normalizeGamebananaGames(payload.games, 60),
+        query: String(payload.query || "").trim(),
+        page: Math.max(1, Math.floor(Number(payload.page || 1) || 1)),
+        pageSize: Math.max(1, Math.floor(Number(payload.page_size || 15) || 15)),
+        total: Math.max(0, Math.floor(Number(payload.total || 0) || 0)),
+        next,
+        results: (Array.isArray(payload.results) ? payload.results : []).map(normalizeGamebananaModEntry).filter(Boolean),
+        message: String(payload.message || "").trim(),
+    };
+}
+function normalizeGamebananaDetailPayload(data) {
+    const payload = (data && typeof data === "object") ? data : {};
+    const mod = payload.mod && typeof payload.mod === "object" ? payload.mod : {};
+    const files = normalizeGamebananaFiles(Array.isArray(payload.files) ? payload.files : mod.files, 40);
+    return {
+        modId: Math.max(0, Math.floor(Number(payload.mod_id || mod.id || 0) || 0)),
+        name: String(payload.name || mod.name || "").trim(),
+        game: normalizeGamebananaGame(payload.game || mod.game),
+        pageUrl: String(payload.page_url || mod.page_url || "").trim(),
+        description: String(mod.description || "").trim(),
+        author: String(mod.author || "").trim(),
+        category: String(mod.category || "").trim(),
+        version: String(mod.version || "").trim(),
+        downloads: Math.max(0, Math.floor(Number(mod.downloads || 0) || 0)),
+        updated: String(mod.updated || "").trim(),
+        icon: String(mod.icon || "").trim(),
+        images: (Array.isArray(mod.images) ? mod.images : []).map((entry) => String(entry || "").trim()).filter(Boolean),
+        nsfw: Boolean(mod.nsfw),
+        files,
+        warnings: (Array.isArray(payload.warnings) ? payload.warnings : []).map((entry) => String(entry || "").trim()).filter(Boolean),
+    };
+}
+// GameBanana（香蕉网）市场弹窗：游戏自动匹配 / 候选选择、搜索分页、
+// 列表（图标 / 名称 / 作者 / 下载量 / 简介）与详情（图片 / 描述 / 文件列表 / 安装）。
+// 所有网络与下载都走后端 RPC；NSFW 内容由后端默认过滤。
+function GamebananaMarketModal(props) {
+    const rootRef = SP_REACT.useRef(null);
+    useI18nRoot(rootRef);
+    const gameId = String(props?.gameId || "").trim();
+    const [game, setGame] = SP_REACT.useState(null);
+    const [gameAuto, setGameAuto] = SP_REACT.useState(false);
+    const [gamePickerOpen, setGamePickerOpen] = SP_REACT.useState(false);
+    const [games, setGames] = SP_REACT.useState([]);
+    const [gameFilter, setGameFilter] = SP_REACT.useState("");
+    const [query, setQuery] = SP_REACT.useState("");
+    const [search, setSearch] = SP_REACT.useState(normalizeGamebananaSearchPayload({}));
+    const [searchBusy, setSearchBusy] = SP_REACT.useState(false);
+    const [searchError, setSearchError] = SP_REACT.useState("");
+    const [selected, setSelected] = SP_REACT.useState(null);
+    const [detail, setDetail] = SP_REACT.useState(null);
+    const [detailBusy, setDetailBusy] = SP_REACT.useState(false);
+    const [detailError, setDetailError] = SP_REACT.useState("");
+    const [selectedFileId, setSelectedFileId] = SP_REACT.useState(0);
+    const [installBusy, setInstallBusy] = SP_REACT.useState(false);
+    const [installError, setInstallError] = SP_REACT.useState("");
+    const [installedIds, setInstalledIds] = SP_REACT.useState({});
+    const [statusMessage, setStatusMessage] = SP_REACT.useState("");
+    const searchSeqRef = SP_REACT.useRef(0);
+    const detailSeqRef = SP_REACT.useRef(0);
+    const mountedRef = SP_REACT.useRef(true);
+    SP_REACT.useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+    const onClose = SP_REACT.useCallback(() => {
+        try {
+            if (typeof props?.onClose === "function")
+                props.onClose();
+        }
+        catch {
+            // 忽略关闭失败。
+        }
+    }, [props?.onClose]);
+    const runSearch = SP_REACT.useCallback(async (nextPage, nextGbGameId, nextGbGameName, nextQuery) => {
+        const requestSeq = searchSeqRef.current + 1;
+        searchSeqRef.current = requestSeq;
+        setSearchBusy(true);
+        setSearchError("");
+        setInstallError("");
+        setStatusMessage("");
+        try {
+            const pageValue = Math.max(1, Math.floor(Number(nextPage) || 1));
+            const payload = {
+                game_id: gameId,
+                query: String(nextQuery || "").trim(),
+                page: pageValue,
+                gb_game_id: String(nextGbGameId || "").trim(),
+                gb_game_name: String(nextGbGameName || "").trim(),
+            };
+            const result = await withTimeout(searchGamebananaMods(payload), 25000, "搜索香蕉网 Mod 超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "搜索香蕉网 Mod 失败");
+            if (!mountedRef.current || searchSeqRef.current !== requestSeq)
+                return;
+            const normalized = normalizeGamebananaSearchPayload(result.data);
+            setSearch(normalized);
+            setGame(normalized.game);
+            setGameAuto(normalized.gameAuto);
+            if (normalized.needsGame) {
+                setGames(normalized.games);
+                setGamePickerOpen(true);
+            }
+            setSelected(null);
+            setDetail(null);
+            setDetailError("");
+            setSelectedFileId(0);
+        }
+        catch (err) {
+            if (mountedRef.current && searchSeqRef.current === requestSeq) {
+                setSearchError(errorText(err));
+                setSearch((previous) => ({ ...previous, results: [], total: 0, next: null, needsGame: false }));
+            }
+        }
+        finally {
+            if (mountedRef.current && searchSeqRef.current === requestSeq)
+                setSearchBusy(false);
+        }
+    }, [gameId]);
+    const loadDetail = SP_REACT.useCallback(async (entry) => {
+        if (!entry)
+            return;
+        const requestSeq = detailSeqRef.current + 1;
+        detailSeqRef.current = requestSeq;
+        setSelected(entry);
+        setDetail(null);
+        setDetailError("");
+        setInstallError("");
+        setStatusMessage("");
+        setSelectedFileId(0);
+        setDetailBusy(true);
+        try {
+            const result = await withTimeout(getGamebananaMod({ mod_id: entry.id }), 25000, "读取香蕉网 Mod 详情超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "读取香蕉网 Mod 详情失败");
+            if (!mountedRef.current || detailSeqRef.current !== requestSeq)
+                return;
+            const normalized = normalizeGamebananaDetailPayload(result.data);
+            setDetail(normalized);
+            const preferredFile = normalized.files.find((item) => item.analysisClean && !item.archived && item.supported) || normalized.files.find((item) => !item.archived && item.supported) || normalized.files[0];
+            setSelectedFileId(preferredFile ? preferredFile.fileId : 0);
+        }
+        catch (err) {
+            if (mountedRef.current && detailSeqRef.current === requestSeq)
+                setDetailError(errorText(err));
+        }
+        finally {
+            if (mountedRef.current && detailSeqRef.current === requestSeq)
+                setDetailBusy(false);
+        }
+    }, []);
+    const onPickGame = SP_REACT.useCallback((option) => {
+        if (!option || searchBusy)
+            return;
+        setGame(option);
+        setGameAuto(false);
+        setGamePickerOpen(false);
+        setGameFilter("");
+        void runSearch(1, option.id, option.name, query);
+    }, [query, runSearch, searchBusy]);
+    const onOpenGamePicker = SP_REACT.useCallback(() => {
+        if (searchBusy || installBusy)
+            return;
+        setGameFilter("");
+        setGamePickerOpen(true);
+    }, [installBusy, searchBusy]);
+    const onSearch = SP_REACT.useCallback(() => {
+        if (searchBusy || installBusy)
+            return;
+        void runSearch(1, game ? game.id : "", game ? game.name : "", query);
+    }, [game, installBusy, query, runSearch, searchBusy]);
+    const onSelectMod = SP_REACT.useCallback((entry) => {
+        if (installBusy)
+            return;
+        void loadDetail(entry);
+    }, [installBusy, loadDetail]);
+    const onInstall = SP_REACT.useCallback(async () => {
+        if (!detail || !detail.modId || installBusy || searchBusy)
+            return;
+        setInstallBusy(true);
+        setInstallError("");
+        setStatusMessage("");
+        try {
+            const payload = {
+                game_id: gameId,
+                mod_id: detail.modId,
+                file_id: selectedFileId > 0 ? selectedFileId : "",
+            };
+            const result = await withTimeout(installGamebananaMod(payload), 360000, "从香蕉网安装 Mod 超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "从香蕉网安装 Mod 失败");
+            if (!mountedRef.current)
+                return;
+            setInstalledIds((previous) => ({ ...previous, [String(detail.modId)]: true }));
+            const successText = `已从香蕉网安装 Mod：${detail.name || detail.modId}`;
+            setStatusMessage(successText);
+            toaster.toast({ title: "freedeckCY", body: successText });
+            if (typeof props?.onInstalled === "function") {
+                try {
+                    await props.onInstalled();
+                }
+                catch {
+                    // 刷新 Mod 列表失败不影响安装成功提示。
+                }
+            }
+        }
+        catch (err) {
+            if (mountedRef.current)
+                setInstallError(errorText(err));
+        }
+        finally {
+            if (mountedRef.current)
+                setInstallBusy(false);
+        }
+    }, [detail, gameId, installBusy, searchBusy, selectedFileId, props?.onInstalled]);
+    const filteredGames = SP_REACT.useMemo(() => {
+        const keyword = gameFilter.trim().toLowerCase();
+        return games
+            .filter((option) => !keyword || option.name.toLowerCase().includes(keyword) || option.abbreviation.toLowerCase().includes(keyword))
+            .slice(0, 40);
+    }, [games, gameFilter]);
+    const filteredFiles = SP_REACT.useMemo(() => {
+        if (!detail)
+            return [];
+        return detail.files.slice(0, 20);
+    }, [detail]);
+    SP_REACT.useEffect(() => {
+        void runSearch(1, "", "", "");
+    }, [runSearch]);
+    const labelStyle = { fontSize: "11px", opacity: 0.72, flex: "0 0 auto" };
+    const infoStyle = { fontSize: "11px", lineHeight: 1.5, color: "#9eacbb", wordBreak: "break-word" };
+    const errorStyle = { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" };
+    const okStyle = { fontSize: "11px", lineHeight: 1.5, color: "#9fe6a8", wordBreak: "break-word" };
+    const chipStyle = { display: "inline-flex", alignItems: "center", gap: "4px", padding: "1px 8px", borderRadius: "999px", fontSize: "10px", fontWeight: 800, color: "#c3ccd6", background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.14)" };
+    const rowStyle = { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" };
+    const buttonStyle = { width: "auto", minWidth: "96px", flex: "0 0 auto" };
+    const wideButtonStyle = { width: "100%", textAlign: "left", padding: "8px 10px", minHeight: "30px", flex: "0 0 auto" };
+    const pickerRows = [];
+    if (gamePickerOpen) {
+        pickerRows.push(SP_JSX.jsx(DFL.TextField, { label: "搜索香蕉网游戏", placeholder: "输入游戏名称", value: gameFilter, disabled: searchBusy || installBusy, onChange: (event) => setGameFilter(getTextFieldValue(event)) }, "gamebanana_game_filter"));
+        pickerRows.push(SP_JSX.jsx(DFL.Focusable, { className: "fdc-gamebanana-games", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "6px", width: "100%", maxHeight: "200px", overflowY: "auto" }, children: filteredGames.length === 0
+                ? SP_JSX.jsx("div", { style: infoStyle, children: "没有匹配的游戏" })
+                : filteredGames.map((option) => (SP_JSX.jsx(DFL.Focusable, { onClick: () => onPickGame(option), onActivate: () => onPickGame(option), style: { ...wideButtonStyle, display: "flex", flexDirection: "column", gap: "1px", border: "1px solid rgba(255,255,255,0.10)", borderRadius: "8px", background: "rgba(255,255,255,0.03)" }, children: [SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontWeight: 700, wordBreak: "break-word" }, children: option.name }), option.abbreviation ? SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "10px", opacity: 0.7 }, children: option.abbreviation }) : null] }, `gamebanana_game_${option.id}`))) }, "gamebanana_game_choices"));
+        pickerRows.push(SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: SP_JSX.jsx(DFL.DialogButton, { onClick: () => setGamePickerOpen(false), disabled: searchBusy, style: buttonStyle, children: "收起游戏列表" }) }, "gamebanana_game_close"));
+    }
+    const resultRows = search.results.map((entry) => {
+        const isSelected = Boolean(selected && selected.id === entry.id);
+        const installedEntry = Boolean(installedIds[String(entry.id)]);
+        return SP_JSX.jsx(DFL.Focusable, {
+            onClick: () => onSelectMod(entry),
+            onActivate: () => onSelectMod(entry),
+            style: { ...wideButtonStyle, display: "flex", border: isSelected ? "1px solid rgba(101,214,192,0.55)" : "1px solid rgba(255,255,255,0.10)", borderRadius: "10px", background: isSelected ? "rgba(101,214,192,0.10)" : "rgba(255,255,255,0.04)" },
+            children: SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", width: "100%", minWidth: 0, alignItems: "center" }, children: [
+                    entry.icon ? SP_JSX.jsx("img", { src: entry.icon, alt: "", style: { width: "40px", height: "40px", borderRadius: "6px", objectFit: "cover", flex: "0 0 auto" }, onError: (event) => { event.currentTarget.style.display = "none"; } }) : null,
+                    SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "2px", minWidth: 0, flex: "1 1 auto", textAlign: "left" }, children: [
+                            SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", alignItems: "baseline", flexWrap: "wrap", minWidth: 0 }, children: [
+                                    SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "12px", fontWeight: 700, wordBreak: "break-word" }, children: entry.name }),
+                                    entry.author ? SP_JSX.jsxs("span", { style: { fontSize: "10px", opacity: 0.72 }, children: [SP_JSX.jsx("span", { children: "作者：" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: entry.author })] }) : null,
+                                    installedEntry ? SP_JSX.jsx("span", { style: { padding: "1px 8px", borderRadius: "999px", fontSize: "10px", fontWeight: 800, color: "#dff7e4", background: "rgba(20,105,56,0.72)", border: "1px solid rgba(160,255,190,0.42)" }, children: "已安装" }) : null,
+                                ] }),
+                            entry.description ? SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.4, opacity: 0.78, maxHeight: "32px", overflow: "hidden", wordBreak: "break-word" }, children: entry.description }) : null,
+                            SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", flexWrap: "wrap", fontSize: "10px", opacity: 0.7 }, children: [
+                                    entry.category ? SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: entry.category }) : null,
+                                    entry.downloads > 0 ? SP_JSX.jsx("span", { children: ["下载量 ", thunderstoreCountText(entry.downloads)] }) : null,
+                                    entry.likes > 0 ? SP_JSX.jsx("span", { children: ["点赞 ", thunderstoreCountText(entry.likes)] }) : null,
+                                    entry.updated ? SP_JSX.jsx("span", { children: ["更新 ", formatBackupTimeText(entry.updated)] }) : null,
+                                ] }),
+                        ] }),
+                ] }),
+        }, `gamebanana_mod_${entry.id}`);
+    });
+    const detailRows = [];
+    if (detailBusy) {
+        detailRows.push(SP_JSX.jsx("div", { style: infoStyle, children: "正在加载详情..." }, "gamebanana_detail_loading"));
+    }
+    else if (detailError) {
+        detailRows.push(SP_JSX.jsx("div", { key: "gamebanana_detail_error", style: errorStyle, children: SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: detailError }) }));
+    }
+    else if (detail) {
+        const imageRows = detail.images.slice(0, 3).map((url, imageIndex) => (SP_JSX.jsx("img", { src: url, alt: "", style: { width: "120px", height: "68px", borderRadius: "6px", objectFit: "cover", flex: "0 0 auto" }, onError: (event) => { event.currentTarget.style.display = "none"; } }, `gamebanana_image_${imageIndex}`)));
+        const fileRows = filteredFiles.length === 0
+            ? [SP_JSX.jsx("div", { key: "gamebanana_files_empty", style: infoStyle, children: "暂无文件" })]
+            : filteredFiles.map((file) => {
+                const isPicked = file.fileId === selectedFileId;
+                return SP_JSX.jsx(DFL.Focusable, { onClick: () => setSelectedFileId(file.fileId), onActivate: () => setSelectedFileId(file.fileId), style: { ...wideButtonStyle, display: "flex", alignItems: "center", gap: "8px", border: isPicked ? "1px solid rgba(101,214,192,0.55)" : "1px solid rgba(255,255,255,0.10)", borderRadius: "8px", background: isPicked ? "rgba(101,214,192,0.10)" : "rgba(255,255,255,0.03)" }, children: [
+                        SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", minWidth: 0, flex: "1 1 auto", wordBreak: "break-word" }, children: file.filename }),
+                        file.sizeBytes > 0 ? SP_JSX.jsx("span", { style: { fontSize: "10px", opacity: 0.72, flex: "0 0 auto" }, children: formatBytesText(file.sizeBytes) }) : null,
+                        file.analysisClean ? SP_JSX.jsx("span", { style: chipStyle, children: "分析通过" }) : null,
+                        file.archived ? SP_JSX.jsx("span", { style: { ...chipStyle, color: "#ffd479" }, children: "已归档" }) : null,
+                    ] }, `gamebanana_file_${file.fileId}`);
+            });
+        detailRows.push(SP_JSX.jsxs("div", { className: "fdc-gamebanana-detail", style: { display: "flex", flexDirection: "column", gap: "6px", width: "100%", padding: "10px 12px", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "10px", background: "rgba(255,255,255,0.05)" }, children: [
+                SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", alignItems: "center", minWidth: 0 }, children: [
+                        detail.icon ? SP_JSX.jsx("img", { src: detail.icon, alt: "", style: { width: "48px", height: "48px", borderRadius: "8px", objectFit: "cover", flex: "0 0 auto" }, onError: (event) => { event.currentTarget.style.display = "none"; } }) : null,
+                        SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "2px", minWidth: 0 }, children: [
+                                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "13px", fontWeight: 700, wordBreak: "break-word" }, children: detail.name }),
+                                detail.author ? SP_JSX.jsxs("span", { style: { fontSize: "11px", opacity: 0.72 }, children: [SP_JSX.jsx("span", { children: "作者：" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: detail.author })] }) : null,
+                            ] }),
+                    ] }),
+                imageRows.length > 0 ? SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "6px", flexWrap: "wrap" }, children: imageRows }, "gamebanana_detail_images") : null,
+                detail.description ? SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.86, maxHeight: "120px", overflowY: "auto", wordBreak: "break-word", whiteSpace: "pre-wrap" }, children: detail.description }) : SP_JSX.jsx("div", { style: infoStyle, children: "暂无描述" }),
+                SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", flexWrap: "wrap", fontSize: "11px", opacity: 0.8 }, children: [
+                        detail.downloads > 0 ? SP_JSX.jsxs("span", { children: ["下载量 ", thunderstoreCountText(detail.downloads)] }) : null,
+                        detail.updated ? SP_JSX.jsxs("span", { children: ["更新时间 ", formatBackupTimeText(detail.updated)] }) : null,
+                        detail.version ? SP_JSX.jsxs("span", { children: ["版本：", SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: detail.version })] }) : null,
+                    ] }),
+                SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "4px", width: "100%" }, children: [
+                        SP_JSX.jsx("div", { style: labelStyle, children: "选择文件" }),
+                        SP_JSX.jsx(DFL.Focusable, { className: "fdc-gamebanana-files", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "4px", width: "100%", maxHeight: "150px", overflowY: "auto" }, children: fileRows }, "gamebanana_files"),
+                    ] }),
+                detail.warnings.length > 0 ? detail.warnings.slice(0, 3).map((item, warningIndex) => (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "10px", lineHeight: 1.45, color: "#ffd479", wordBreak: "break-word" }, children: `• ${item}` }, `gamebanana_warning_${warningIndex}`))) : null,
+                SP_JSX.jsxs(DFL.Focusable, { className: "fdc-gamebanana-detail-actions", "flow-children": "row", style: rowStyle, children: [
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onInstall(), disabled: installBusy || searchBusy, style: buttonStyle, children: installBusy ? "正在安装..." : (installedIds[String(detail.modId)] ? "重新安装" : "安装") }),
+                        detail.pageUrl && detail.pageUrl.startsWith("https://") ? SP_JSX.jsx(DFL.DialogButton, { onClick: () => openExternalUrl(detail.pageUrl), disabled: installBusy, style: buttonStyle, children: "打开 Mod 页面" }) : null,
+                    ] }, "gamebanana_detail_actions"),
+            ] }, "gamebanana_detail"));
+    }
+    return (SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-gamebanana-market", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(760px, 92vw)", maxHeight: "72vh", overflowY: "auto", padding: "4px 2px 10px", fontSize: "12px", color: "#eaf2fa" }, children: SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+                SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }, children: [
+                        SP_JSX.jsx("span", { style: labelStyle, children: "香蕉网游戏：" }),
+                        game
+                            ? SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+                                    SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "12px", fontWeight: 700, wordBreak: "break-word" }, children: game.name }),
+                                    game.abbreviation ? SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "10px", opacity: 0.7 }, children: `(${game.abbreviation})` }) : null,
+                                ] })
+                            : SP_JSX.jsx("span", { style: { fontSize: "11px", opacity: 0.8 }, children: "未选择" }),
+                        gameAuto ? SP_JSX.jsx("span", { style: chipStyle, children: "已自动匹配" }) : null,
+                        search.gameTitle ? SP_JSX.jsxs("span", { style: { marginLeft: "auto", fontSize: "10px", opacity: 0.7 }, children: [SP_JSX.jsx("span", { children: "游戏：" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: search.gameTitle })] }) : null,
+                    ] }),
+                search.needsGame ? SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: search.message || "未自动匹配到 GameBanana 游戏，请手动选择" }) : null,
+                SP_JSX.jsx("div", { style: { fontSize: "10px", opacity: 0.7 }, children: "默认过滤 NSFW 内容；Mod 可能包含可执行代码，请只安装可信来源。" }),
+                ...pickerRows,
+                SP_JSX.jsx(DFL.TextField, { label: "搜索香蕉网 Mod", placeholder: "输入 Mod 名称 / 关键词", value: query, disabled: searchBusy || installBusy, onChange: (event) => setQuery(getTextFieldValue(event)), onKeyDown: (event) => { if (event.key === "Enter") { event.preventDefault?.(); onSearch(); } } }, "gamebanana_query_input"),
+                SP_JSX.jsxs(DFL.Focusable, { className: "fdc-gamebanana-toolbar", "flow-children": "row", style: rowStyle, children: [
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: onSearch, disabled: searchBusy || installBusy, style: buttonStyle, children: searchBusy ? "搜索中..." : "搜索" }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenGamePicker, disabled: searchBusy || installBusy, style: buttonStyle, children: "选择游戏" }),
+                        search.total > 0 ? SP_JSX.jsxs("span", { style: { fontSize: "11px", opacity: 0.78 }, children: [translateString("共 "), String(search.total), translateString(" 条")] }) : null,
+                    ] }, "gamebanana_toolbar"),
+                searchBusy && search.results.length === 0 ? SP_JSX.jsx("div", { style: infoStyle, children: "正在搜索..." }) : null,
+                searchError ? SP_JSX.jsx("div", { style: errorStyle, children: SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: searchError }) }) : null,
+                !searchBusy && !searchError && search.results.length === 0 ? SP_JSX.jsx("div", { style: infoStyle, children: search.needsGame ? "请先选择香蕉网游戏，再搜索 Mod" : "没有匹配的 Mod" }) : null,
+                resultRows.length > 0 ? SP_JSX.jsx(DFL.Focusable, { className: "fdc-gamebanana-results", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "8px", width: "100%" }, children: resultRows }, "gamebanana_results") : null,
+                ...detailRows,
+                installError ? SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", alignItems: "baseline", flexWrap: "wrap", fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: [SP_JSX.jsx("span", { style: { flex: "0 0 auto" }, children: "安装失败：" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0 }, children: installError })] }) : null,
+                statusMessage ? SP_JSX.jsx("div", { style: okStyle, children: SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: statusMessage }) }) : null,
+                SP_JSX.jsxs(DFL.Focusable, { className: "fdc-gamebanana-actions", "flow-children": "row", style: { ...rowStyle, justifyContent: "space-between" }, children: [
+                        SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                                SP_JSX.jsx(DFL.DialogButton, { onClick: () => void runSearch(search.page - 1, game ? game.id : "", game ? game.name : "", query), disabled: searchBusy || installBusy || search.page <= 1, style: buttonStyle, children: "上一页" }),
+                                SP_JSX.jsx(DFL.DialogButton, { onClick: () => { if (search.next) void runSearch(search.next, game ? game.id : "", game ? game.name : "", query); }, disabled: searchBusy || installBusy || !search.next, style: buttonStyle, children: "下一页" }),
+                            ] }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, disabled: installBusy, style: buttonStyle, children: "关闭" }),
+                    ] }, "gamebanana_actions"),
+                SP_JSX.jsx("div", { style: infoStyle, children: "Mod 来自 GameBanana（香蕉网），可能包含可执行代码；安装前请确认文件与大小，只安装可信来源。" }),
+            ] }) }));
+}
 function GameModSection({ item, installed }) {
     const gameId = String(item?.game_id || "").trim();
     const [loading, setLoading] = SP_REACT.useState(Boolean(gameId));
@@ -7991,6 +8455,39 @@ function GameModSection({ item, installed }) {
                 },
             }), undefined, {
                 strTitle: translateString("Thunderstore 市场"),
+                bNeverPopOut: true,
+                fnOnClose: () => {
+                    modal = null;
+                },
+            });
+        }
+        catch (err) {
+            toastError(err);
+        }
+    }, [addBusy, busyKey, gameId, item, load, loadDependencies, urlBusy]);
+    // 香蕉网（GameBanana）市场：游戏匹配 / 搜索 / 详情 / 安装同样在弹窗内完成；
+    // 安装成功后刷新本游戏的 Mod 列表与依赖分析。
+    const onOpenGamebananaMarket = SP_REACT.useCallback(() => {
+        if (!gameId || addBusy || urlBusy || Boolean(busyKey))
+            return;
+        let modal = null;
+        try {
+            modal = DFL.showModal(SP_JSX.jsx(GamebananaMarketModal, {
+                gameId,
+                gameTitle: String(item?.title || ""),
+                onInstalled: async () => {
+                    await Promise.all([load(), loadDependencies()]);
+                },
+                onClose: () => {
+                    try {
+                        modal?.Close();
+                    }
+                    catch {
+                        // 忽略关闭失败。
+                    }
+                },
+            }), undefined, {
+                strTitle: translateString("香蕉网 Mod 市场"),
                 bNeverPopOut: true,
                 fnOnClose: () => {
                     modal = null;
@@ -9037,17 +9534,18 @@ function GameModSection({ item, installed }) {
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onAddMod(), disabled: !canManage || actionBusy, style: buttonStyle, children: addBusy ? "添加中..." : "添加 Mod" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onToggleUrlInstall, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy, style: buttonStyle, children: "从链接安装" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenThunderstoreMarket, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "Thunderstore 市场" }),
+                                    SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenGamebananaMarket, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "香蕉网 Mod" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onRefreshAll, disabled: loading || addBusy || urlBusy || Boolean(busyKey) || Boolean(profileBusy), style: buttonStyle, children: loading ? "刷新中..." : "刷新" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onRestoreVanilla, disabled: !canManage || actionBusy || mods.length === 0, style: buttonStyle, children: "恢复原版" }),
                                 ] }) }),
                         urlInstallOpen ? (SP_JSX.jsxs(SP_JSX.Fragment, { children: [
-                                SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "Mod 链接", description: "仅支持 https 的 Thunderstore 页面链接或直链 zip；不会自动搜索或抓取。", placeholder: "https://thunderstore.io/package/...", value: urlDraft, disabled: !canManage || urlBusy, onChange: (event) => { setUrlDraft(getTextFieldValue(event)); setUrlValidation(""); setUrlError(""); } }) }, "game_mod_url_input"),
+                                SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "Mod 链接", description: "仅支持 https 的 Thunderstore 页面链接、GameBanana 下载链接或直链 zip；不会自动搜索或抓取。", placeholder: "https://thunderstore.io/package/...", value: urlDraft, disabled: !canManage || urlBusy, onChange: (event) => { setUrlDraft(getTextFieldValue(event)); setUrlValidation(""); setUrlError(""); } }) }, "game_mod_url_input"),
                                 SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-url-actions", "flow-children": "row", style: rowStyle, children: [
                                             SP_JSX.jsx(DFL.DialogButton, { onClick: () => confirmInstallModFromUrl(), disabled: !canManage || urlBusy || addBusy, style: buttonStyle, children: urlBusy ? "安装中..." : "安装" }),
                                             SP_JSX.jsx(DFL.DialogButton, { onClick: onCancelUrlInstall, disabled: urlBusy, style: buttonStyle, children: "取消" }),
                                             urlBusy ? (SP_JSX.jsx("span", { style: infoTextStyle, children: "正在下载并安装 Mod..." })) : null,
                                         ] }) }, "game_mod_url_actions"),
-                                SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: infoTextStyle, children: "仅支持 https 的 Thunderstore 页面链接或直链 zip；不会自动搜索或抓取，请只安装可信来源。" }) }, "game_mod_url_hint"),
+                                SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: infoTextStyle, children: "仅支持 https 的 Thunderstore 页面链接、GameBanana 下载链接或直链 zip；不会自动搜索或抓取，请只安装可信来源。" }) }, "game_mod_url_hint"),
                                 urlValidation ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: warnTextStyle, children: urlValidation }) }, "game_mod_url_validation")) : null,
                                 urlError ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: [
                                             SP_JSX.jsx("span", { style: { flex: "0 0 auto" }, children: "从链接安装失败：" }),

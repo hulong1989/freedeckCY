@@ -1,3 +1,7 @@
+## v0.58.8
+
+- Added the GameBanana mod market: game auto-match, search/pagination, details/file selection, NSFW filtering and one-click install alongside Thunderstore.
+
 ## v0.58.7
 
 - Fixed QR-login/local Web port conflicts: when the preferred port is busy, automatically pick and persist a nearby free port instead of failing.

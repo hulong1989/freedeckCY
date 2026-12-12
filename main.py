@@ -2056,6 +2056,70 @@ class Plugin:
         except Exception as exc:
             return self._feature_error(exc)
 
+    # ------------------- GameBanana（香蕉网）Mod 市场 -------------------
+
+    async def search_gamebanana_mods(
+        self,
+        payload=None,
+        game_id: str = "",
+        query: str = "",
+        page: int = 1,
+        gb_game_id: str = "",
+        gb_game_name: str = "",
+    ) -> dict:
+        """搜索 / 浏览 GameBanana Mod；未指定游戏时按 game_id 标题自动匹配。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                query = str(payload.get("query", query) or "")
+                page = payload.get("page", page)
+                gb_game_id = str(payload.get("gb_game_id", gb_game_id) or "")
+                gb_game_name = str(payload.get("gb_game_name", gb_game_name) or "")
+            data = await self._get_tianyi_service().search_gamebanana_mods(
+                game_id=game_id,
+                query=query,
+                page=page,
+                gb_game_id=gb_game_id,
+                gb_game_name=gb_game_name,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def get_gamebanana_mod(
+        self, payload=None, mod_id: str = ""
+    ) -> dict:
+        """GameBanana Mod 详情（含文件列表 / 截图 / 描述 / 更新时间）。"""
+        try:
+            if isinstance(payload, dict):
+                mod_id = str(payload.get("mod_id", mod_id) or "")
+            data = await self._get_tianyi_service().get_gamebanana_mod(mod_id=mod_id)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def install_gamebanana_mod(
+        self,
+        payload=None,
+        game_id: str = "",
+        mod_id: str = "",
+        file_id: str = "",
+    ) -> dict:
+        """从 GameBanana 下载并安装 Mod 到指定游戏（可选指定文件）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                mod_id = str(payload.get("mod_id", mod_id) or "")
+                file_id = str(payload.get("file_id", file_id) or "")
+            data = await self._get_tianyi_service().install_gamebanana_mod(
+                game_id=game_id,
+                mod_id=mod_id,
+                file_id=file_id,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
     async def set_tianyi_game_mod_enabled(
         self,
         payload=None,

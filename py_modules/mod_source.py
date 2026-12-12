@@ -27,8 +27,16 @@ Mod」流程使用。它只做字符串解析与安全校验，**不联网、不
 4. 任意 https 的 ``.zip`` 直链（``kind="direct"``）：query 允许且保留
    （签名参数可能必需），fragment 丢弃。
 
+5. GameBanana（香蕉网）文件下载链接（``kind="direct"``）::
+
+       https://gamebanana.com/dl/<file_id>
+
+   下载地址通常 302 到 CDN；服务端下载阶段会逐跳校验。文件名未知，统一按
+   ``gamebanana-<file_id>.zip`` 命名（安装链路按内容魔数识别真实格式）。
+
 ``www.thunderstore.io`` 视为 ``thunderstore.io`` 并规范化；Thunderstore 图案
 只在 ``thunderstore.io`` 主机上生效，避免其它域名伪造 Thunderstore 路径。
+``www.gamebanana.com`` 同样视为 ``gamebanana.com``。
 
 返回结构
 --------
@@ -106,6 +114,7 @@ if not logger.handlers:  # 库代码不配置全局日志，避免污染 Decky �
     logger.addHandler(logging.NullHandler())
 
 __all__ = [
+    "GAMEBANANA_HOST",
     "KIND_DIRECT",
     "KIND_INVALID",
     "KIND_THUNDERSTORE",
@@ -143,6 +152,16 @@ THUNDERSTORE_HOST = "thunderstore.io"
 
 THUNDERSTORE_DOWNLOAD_BASE = "https://thunderstore.io/package/download"
 """Thunderstore 下载路径前缀（不含末尾斜杠）。"""
+
+GAMEBANANA_HOST = "gamebanana.com"
+"""GameBanana（香蕉网）规范主机名。"""
+
+_GAMEBANANA_DOWNLOAD_BASE = "https://gamebanana.com/dl"
+"""GameBanana 文件下载路径前缀（不含末尾斜杠）。"""
+
+_GAMEBANANA_HOSTS = frozenset({GAMEBANANA_HOST, "www." + GAMEBANANA_HOST})
+_GAMEBANANA_FILE_ID_RE = re.compile(r"^\d{1,20}$")
+"""GameBanana 文件 ID：纯数字，长度受限（防止构造超长路径）。"""
 
 _THUNDERSTORE_HOSTS = frozenset({THUNDERSTORE_HOST, "www." + THUNDERSTORE_HOST})
 _ALLOWED_PORT = 443
@@ -675,6 +694,43 @@ def _build_thunderstore_result(fields: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# GameBanana 下载链接解析
+# ---------------------------------------------------------------------------
+
+
+def _match_gamebanana(parts: List[str]) -> Tuple[int, str]:
+    """匹配 GameBanana 文件下载路径。
+
+    返回 ``(file_id, error)``：``file_id`` 非 0 表示识别成功；``file_id == 0``
+    且 ``error == ""`` 表示不是 GameBanana 下载路径；``error`` 非空表示看起来
+    是 GameBanana 下载链接但格式不合法。
+    """
+    if not parts or parts[0] != "dl":
+        return 0, ""
+    if len(parts) != 2:
+        return 0, "无法识别的 GameBanana 下载链接格式（应为 /dl/<file_id>）"
+    raw_id = parts[1]
+    if not _GAMEBANANA_FILE_ID_RE.match(raw_id):
+        return 0, "GameBanana 下载链接的文件 ID 不合法"
+    return int(raw_id), ""
+
+
+def _build_gamebanana_result(file_id: int) -> Dict[str, Any]:
+    """由 GameBanana 文件 ID 构造 direct 成功结果。"""
+    download_url = f"{_GAMEBANANA_DOWNLOAD_BASE}/{int(file_id)}"
+    filename = sanitize_filename(f"gamebanana-{int(file_id)}.zip") or "mod.zip"
+    return _success(
+        KIND_DIRECT,
+        normalized=download_url,
+        download_url=download_url,
+        page_url="",
+        host=GAMEBANANA_HOST,
+        filename=filename,
+        warnings=["GameBanana 下载链接将按压缩包内容识别格式（zip / 7z / rar）"],
+    )
+
+
+# ---------------------------------------------------------------------------
 # 直链解析
 # ---------------------------------------------------------------------------
 
@@ -796,12 +852,26 @@ def parse_source_url(
             return _build_direct_result(parsed, host, parts, port)
         return _invalid("无法识别的 Thunderstore 链接格式")
 
+    if host in _GAMEBANANA_HOSTS:
+        file_id, error = _match_gamebanana(parts)
+        if error:
+            return _invalid(error)
+        if file_id:
+            if not allow_direct:
+                return _invalid("当前设置不允许直接链接（allow_direct=False）")
+            return _build_gamebanana_result(file_id)
+        if _looks_like_zip(parts, parsed.path):
+            if not allow_direct:
+                return _invalid("当前设置不允许直接链接（allow_direct=False）")
+            return _build_direct_result(parsed, host, parts, port)
+        return _invalid("仅支持 GameBanana 文件下载链接（/dl/<file_id>）或 https .zip 直链")
+
     if _looks_like_zip(parts, parsed.path):
         if not allow_direct:
             return _invalid("当前设置不允许直接链接（allow_direct=False）")
         return _build_direct_result(parsed, host, parts, port)
 
-    return _invalid("仅支持 Thunderstore 页面/下载链接或 https .zip 直链")
+    return _invalid("仅支持 Thunderstore / GameBanana 下载链接或 https .zip 直链")
 
 
 def is_allowed_url(url: Any) -> bool:
