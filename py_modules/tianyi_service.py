@@ -84,6 +84,7 @@ from thunderstore_flow import ThunderstoreFlowMixin
 from gamebanana_flow import GameBananaFlowMixin
 from nexus_flow import NexusFlowMixin
 from steam_workshop_flow import SteamWorkshopFlowMixin
+from mod_update_flow import ModUpdateFlowMixin
 from service_common import (
     ArchiveRepairScheduled,
     InstallRetryable,
@@ -232,7 +233,7 @@ def _parse_version(value: str) -> Tuple[int, ...]:
 
 
 
-class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, ThunderstoreFlowMixin, GameBananaFlowMixin, NexusFlowMixin, SteamWorkshopFlowMixin, CommunityFlowMixin, DiagnosticsFlowMixin, InstallFlowMixin, InstallPostFlowMixin, CloudSaveFlowMixin, CloudSaveRestoreFlowMixin, CloudPathFlowMixin, LoginCaptureFlowMixin, LoginFlowMixin, CatalogFlowMixin, CoverFlowMixin, PanelFlowMixin, TasksFlowMixin, InstalledFlowMixin, PlaytimeFlowMixin, LibraryFlowMixin, LocalImportFlowMixin, ProfilesFlowMixin, SaveVaultFlowMixin, WebAccountFlowMixin):
+class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, ThunderstoreFlowMixin, GameBananaFlowMixin, NexusFlowMixin, ModUpdateFlowMixin, SteamWorkshopFlowMixin, CommunityFlowMixin, DiagnosticsFlowMixin, InstallFlowMixin, InstallPostFlowMixin, CloudSaveFlowMixin, CloudSaveRestoreFlowMixin, CloudPathFlowMixin, LoginCaptureFlowMixin, LoginFlowMixin, CatalogFlowMixin, CoverFlowMixin, PanelFlowMixin, TasksFlowMixin, InstalledFlowMixin, PlaytimeFlowMixin, LibraryFlowMixin, LocalImportFlowMixin, ProfilesFlowMixin, SaveVaultFlowMixin, WebAccountFlowMixin):
     """天翼下载业务入口。"""
 
     def __init__(self, plugin: Any):

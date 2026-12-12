@@ -1,3 +1,7 @@
+## v0.58.13
+
+- 已安装 Mod 支持版本检查与一键更新：Thunderstore/GameBanana/Nexus 来源、单项/全部更新、进度与失败清单、5 分钟缓存。
+
 ## v0.58.12
 
 - 新增 Steam 创意工坊原生浏览：Steam Web API Key 配置、AppID 匹配/手输、搜索/分页/详情；内容由 Steam 客户端订阅下载，不在插件内覆盖安装。

@@ -227,6 +227,8 @@ const getTianyiEmulatorHealth = callable("get_tianyi_emulator_health");
 const getTianyiEmulatorRepairPlan = callable("get_tianyi_emulator_repair_plan");
 const getTianyiPlaytimeStats = callable("get_tianyi_playtime_stats");
 const listTianyiGameMods = callable("list_tianyi_game_mods");
+const checkModUpdates = callable("check_mod_updates");
+const updateMod = callable("update_mod");
 const installTianyiGameMod = callable("install_tianyi_game_mod");
 const installTianyiGameModFromUrl = callable("install_tianyi_game_mod_from_url");
 const listThunderstoreCommunities = callable("list_thunderstore_communities");
@@ -5984,9 +5986,18 @@ function normalizeGameModSource(value) {
     const version = String(value.version || "").trim();
     const community = String(value.community || "").trim();
     const sha256 = String(value.sha256 || "").trim();
+    const toId = (raw) => {
+        const parsed = Number(raw);
+        return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+    };
+    const modId = toId(value.mod_id);
+    const fileId = toId(value.file_id);
+    const gameDomain = String(value.game_domain || "").trim();
+    const gameName = String(value.game_name || "").trim();
+    const filename = String(value.filename || "").trim();
     const rawDownloadedAt = Number(value.downloaded_at);
     const downloadedAt = Number.isFinite(rawDownloadedAt) && rawDownloadedAt > 0 ? Math.floor(rawDownloadedAt) : 0;
-    if (!kind && !url && !pageUrl && !namespace && !name && !community)
+    if (!kind && !url && !pageUrl && !namespace && !name && !community && !modId && !fileId && !gameDomain)
         return null;
     return {
         kind: kind,
@@ -5997,6 +6008,11 @@ function normalizeGameModSource(value) {
         version: version,
         community: community,
         sha256: sha256,
+        mod_id: modId,
+        file_id: fileId,
+        game_domain: gameDomain,
+        game_name: gameName,
+        filename: filename,
         downloaded_at: downloadedAt,
     };
 }
@@ -6044,10 +6060,102 @@ function gameModSourceLabel(source) {
             parts.push(source.version);
         return parts.join(" · ");
     }
+    if (kind === "gamebanana") {
+        const parts = ["GameBanana"];
+        if (source.name)
+            parts.push(String(source.name));
+        else if (source.mod_id)
+            parts.push(`#${source.mod_id}`);
+        if (source.file_id)
+            parts.push(`file #${source.file_id}`);
+        return parts.join(" · ");
+    }
+    if (kind === "nexus") {
+        const parts = ["Nexus"];
+        if (source.game_domain)
+            parts.push(String(source.game_domain));
+        if (source.mod_id)
+            parts.push(`#${source.mod_id}`);
+        if (source.version)
+            parts.push(String(source.version));
+        return parts.join(" · ");
+    }
     const host = gameModUrlHost(source.url) || gameModUrlHost(source.page_url);
     if (host)
         return host;
     return String(source.kind || "").trim();
+}
+// 已安装 Mod 来源更新检查结果：key 是已安装记录 id（也兼容 source_key），
+// 单条固定字段与后端 check_mod_updates 契约一致。
+function normalizeGameModUpdateEntry(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+        return null;
+    const key = String(value.key || value.mod_id || "").trim();
+    if (!key)
+        return null;
+    const toId = (raw) => {
+        const parsed = Number(raw);
+        return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+    };
+    return {
+        key: key,
+        mod_id: String(value.mod_id || "").trim(),
+        name: String(value.name || "").trim(),
+        source: String(value.source || "").trim().toLowerCase(),
+        source_key: String(value.source_key || "").trim(),
+        current_version: String(value.current_version || "").trim(),
+        latest_version: String(value.latest_version || "").trim(),
+        current_file_id: toId(value.current_file_id),
+        latest_file_id: toId(value.latest_file_id),
+        update_available: Boolean(value.update_available),
+        unknown: Boolean(value.unknown),
+        error: String(value.error || "").trim(),
+        page_url: String(value.page_url || "").trim(),
+    };
+}
+function normalizeModUpdates(value) {
+    const data = value && typeof value === "object" ? value : {};
+    const items = [];
+    const seen = new Set();
+    for (const entry of Array.isArray(data.items) ? data.items : []) {
+        const item = normalizeGameModUpdateEntry(entry);
+        if (!item || seen.has(item.key))
+            continue;
+        seen.add(item.key);
+        items.push(item);
+    }
+    const summary = data.summary && typeof data.summary === "object" ? data.summary : {};
+    const count = (raw) => Math.max(0, Math.floor(Number(raw || 0) || 0));
+    return {
+        game_id: String(data.game_id || "").trim(),
+        items: items,
+        summary: {
+            total: count(summary.total),
+            checked: count(summary.checked),
+            updatable: count(summary.updatable),
+            unknown: count(summary.unknown),
+            failed: count(summary.failed),
+            cached: Boolean(summary.cached),
+            checked_at: count(summary.checked_at),
+        },
+        cached: Boolean(data.cached),
+        checked_at: count(data.checked_at),
+        message: String(data.message || "").trim(),
+    };
+}
+// 单个已安装 Mod 的版本展示：优先 current → latest，其次文件 id，最后空。
+function modUpdateVersionText(entry) {
+    if (!entry)
+        return "";
+    const current = String(entry.current_version || "").trim();
+    const latest = String(entry.latest_version || "").trim();
+    if (current && latest)
+        return `${current} → ${latest}`;
+    if (entry.current_file_id > 0 && entry.latest_file_id > 0)
+        return `文件 #${entry.current_file_id} → 文件 #${entry.latest_file_id}`;
+    if (latest)
+        return latest;
+    return "";
 }
 // 前端只做「空 / https / 基本格式」预校验；后端仍会完整校验 URL 安全性。
 function validateGameModSourceUrl(rawValue) {
@@ -9102,6 +9210,18 @@ function GameModSection({ item, installed }) {
     const [updateBusy, setUpdateBusy] = SP_REACT.useState(false);
     const [folderBusy, setFolderBusy] = SP_REACT.useState(false);
     const [installResult, setInstallResult] = SP_REACT.useState(null);
+    // 已安装 Mod 来源更新（Thunderstore / GameBanana / Nexus）：检查结果、
+    // 单个 / 全部更新进度与失败清单。全部更新串行执行，失败不中断后续。
+    const [modUpdatesLoading, setModUpdatesLoading] = SP_REACT.useState(false);
+    const [modUpdatesData, setModUpdatesData] = SP_REACT.useState(null);
+    const [modUpdatesError, setModUpdatesError] = SP_REACT.useState("");
+    const [modUpdateBusyKey, setModUpdateBusyKey] = SP_REACT.useState("");
+    const [modUpdateAllBusy, setModUpdateAllBusy] = SP_REACT.useState(false);
+    const [modUpdateProgress, setModUpdateProgress] = SP_REACT.useState(null);
+    const [modUpdateFailures, setModUpdateFailures] = SP_REACT.useState([]);
+    const [modUpdateMessage, setModUpdateMessage] = SP_REACT.useState("");
+    const modUpdateCheckRef = SP_REACT.useRef(false);
+    const modUpdateBusyRef = SP_REACT.useRef(false);
     // 从链接安装（Thunderstore 页面 / 直链 zip）：输入区开关、草稿、忙碌与错误。
     const [urlInstallOpen, setUrlInstallOpen] = SP_REACT.useState(false);
     const [urlDraft, setUrlDraft] = SP_REACT.useState("");
@@ -9238,6 +9358,129 @@ function GameModSection({ item, installed }) {
                 setUpdateBusy(false);
         }
     }, [gameId, installed]);
+    const refreshModUpdates = SP_REACT.useCallback(async (manual) => {
+        if (!gameId || !installed) {
+            setModUpdatesLoading(false);
+            setModUpdatesError("");
+            setModUpdatesData(null);
+            return;
+        }
+        if (modUpdateCheckRef.current || modUpdateBusyRef.current)
+            return;
+        modUpdateCheckRef.current = true;
+        setModUpdatesLoading(true);
+        setModUpdatesError("");
+        try {
+            const result = await withTimeout(checkModUpdates({ game_id: gameId }), 90000, "检查 Mod 更新超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "检查 Mod 更新失败");
+            setModUpdatesData(normalizeModUpdates((result.data && typeof result.data === "object") ? result.data : {}));
+            setModUpdateMessage("");
+            setModUpdateFailures([]);
+        }
+        catch (err) {
+            setModUpdatesError(errorText(err));
+            if (manual)
+                toastError(err);
+        }
+        finally {
+            modUpdateCheckRef.current = false;
+            setModUpdatesLoading(false);
+        }
+    }, [gameId, installed]);
+    const doUpdateOneMod = SP_REACT.useCallback(async (mod, updateEntry) => {
+        const key = String((updateEntry && updateEntry.key) || (mod && mod.id) || "").trim();
+        if (!gameId || !canManage || !key || modUpdateBusyRef.current)
+            return;
+        const name = String((mod && mod.name) || (updateEntry && updateEntry.name) || key);
+        modUpdateBusyRef.current = true;
+        setModUpdateBusyKey(key);
+        setModUpdateFailures([]);
+        setModUpdateMessage("");
+        try {
+            const result = await withTimeout(updateMod({ game_id: gameId, key: key }), 300000, "更新 Mod 超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "更新 Mod 失败");
+            const payload = (result.data && typeof result.data === "object") ? result.data : {};
+            if (payload.needs_premium) {
+                setModUpdateMessage("N 网需要 Premium 才能自动更新");
+                setModUpdateFailures([{ name: name, error: String(payload.message || "") }]);
+            }
+            else if (payload.ok === false) {
+                throw new Error(String(payload.message || "更新失败"));
+            }
+            else {
+                setModUpdateMessage(`已更新 Mod：${name}`);
+                toaster.toast({ title: "freedeckCY", body: `已更新 Mod：${name}` });
+                await load();
+                setModUpdatesData((previous) => {
+                    if (!previous)
+                        return previous;
+                    const items = previous.items.filter((entry) => entry.key !== key);
+                    return {
+                        ...previous,
+                        items: items,
+                        summary: { ...previous.summary, total: items.length, updatable: items.filter((entry) => entry.update_available && !entry.error).length },
+                    };
+                });
+            }
+        }
+        catch (err) {
+            const text = errorText(err);
+            setModUpdateMessage(`更新 Mod 失败：${text}`);
+            setModUpdateFailures([{ name: name, error: text }]);
+            toastError(err);
+        }
+        finally {
+            modUpdateBusyRef.current = false;
+            setModUpdateBusyKey("");
+        }
+    }, [canManage, gameId, load]);
+    const doUpdateAllMods = SP_REACT.useCallback(async () => {
+        if (!gameId || !canManage || modUpdateBusyRef.current)
+            return;
+        const updatable = ((modUpdatesData && modUpdatesData.items) || []).filter((entry) => entry.update_available && !entry.error);
+        if (updatable.length === 0) {
+            setModUpdateMessage("没有可更新的 Mod");
+            return;
+        }
+        modUpdateBusyRef.current = true;
+        setModUpdateAllBusy(true);
+        setModUpdateFailures([]);
+        setModUpdateMessage("正在更新 Mod 并刷新列表...");
+        const failures = [];
+        let succeeded = 0;
+        try {
+            for (let index = 0; index < updatable.length; index += 1) {
+                const entry = updatable[index];
+                const name = String(entry.name || entry.key);
+                setModUpdateProgress({ index: index + 1, total: updatable.length, name: name });
+                try {
+                    const result = await withTimeout(updateMod({ game_id: gameId, key: entry.key }), 300000, "更新 Mod 超时");
+                    if (!result || result.status !== "success")
+                        throw new Error((result && result.message) || "更新 Mod 失败");
+                    const payload = (result.data && typeof result.data === "object") ? result.data : {};
+                    if (payload.needs_premium)
+                        failures.push({ name: name, error: String(payload.message || "N 网需要 Premium 才能自动更新") });
+                    else if (payload.ok === false)
+                        failures.push({ name: name, error: String(payload.message || "更新失败") });
+                    else
+                        succeeded += 1;
+                }
+                catch (err) {
+                    failures.push({ name: name, error: errorText(err) });
+                }
+            }
+            setModUpdateFailures(failures);
+            setModUpdateMessage(`全部更新完成：成功 ${succeeded} 个，失败 ${failures.length} 个`);
+            await load();
+        }
+        finally {
+            modUpdateBusyRef.current = false;
+            setModUpdateAllBusy(false);
+            setModUpdateProgress(null);
+        }
+    }, [canManage, gameId, load, modUpdatesData]);
     SP_REACT.useEffect(() => {
         void load();
     }, [load]);
@@ -9257,7 +9500,14 @@ function GameModSection({ item, installed }) {
     const gameRoot = data ? data.game_root : "";
     const backendMessage = data ? data.message : "";
     const canManage = Boolean(gameId) && Boolean(installed);
-    const actionBusy = loading || Boolean(busyKey) || addBusy || urlBusy || Boolean(profileBusy) || profileExportBusy || Boolean(profileImportBusy);
+    const actionBusy = loading || Boolean(busyKey) || addBusy || urlBusy || Boolean(profileBusy) || profileExportBusy || Boolean(profileImportBusy) || Boolean(modUpdateBusyKey) || modUpdateAllBusy;
+    const modUpdateBusy = modUpdatesLoading || Boolean(modUpdateBusyKey) || modUpdateAllBusy;
+    const modUpdateEntryByKey = {};
+    for (const entry of ((modUpdatesData && modUpdatesData.items) || [])) {
+        if (entry && entry.key)
+            modUpdateEntryByKey[entry.key] = entry;
+    }
+    const modUpdatableCount = ((modUpdatesData && modUpdatesData.items) || []).filter((entry) => entry.update_available && !entry.error).length;
     const modNameById = (modId) => {
         const id = String(modId || "").trim();
         if (!id)
@@ -10348,10 +10598,18 @@ function GameModSection({ item, installed }) {
         const modSource = mod.source || null;
         const modSourceLabel = gameModSourceLabel(modSource);
         const modSourceUrl = modSource ? (modSource.url || modSource.page_url || "") : "";
+        // 来源更新检查结果：按已安装记录 id 匹配（check_mod_updates 的 key）。
+        const updateEntry = modUpdateEntryByKey[String(mod.id)] || null;
+        const updateVersionText = modUpdateVersionText(updateEntry);
+        const updateRowBusy = Boolean(updateEntry) && Boolean(modUpdateBusyKey) && String(modUpdateBusyKey) === String(updateEntry.key);
         return (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { className: "fdc-mod-item", style: { display: "flex", flexDirection: "column", gap: "5px", width: "100%", padding: "10px 12px", border: "1px solid rgba(255,255,255,0.10)", borderRadius: "10px", background: "rgba(255,255,255,0.04)" }, children: [
                     SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", fontSize: "13px", fontWeight: 700, minWidth: 0 }, children: [
                             SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: mod.name }),
                             mod.version ? (SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "10px", fontWeight: 400, opacity: 0.75 }, children: mod.version })) : null,
+                            updateEntry && updateEntry.update_available ? (SP_JSX.jsx("span", { style: recommendedBadgeStyle, children: "可更新" })) : null,
+                            updateEntry && updateEntry.unknown && !updateEntry.update_available && !updateEntry.error ? (SP_JSX.jsx("span", { style: baseBadgeStyle, children: "未知" })) : null,
+                            updateEntry && updateEntry.error ? (SP_JSX.jsx("span", { style: { padding: "1px 8px", borderRadius: "999px", fontSize: "10px", fontWeight: 800, color: "#ffb4a8", background: "rgba(120,30,30,0.45)", border: "1px solid rgba(255,140,120,0.4)" }, children: "检查失败" })) : null,
+                            updateVersionText ? (SP_JSX.jsxs("span", { style: { fontSize: "10px", fontWeight: 400, opacity: 0.85 }, children: ["", updateVersionText] })) : null,
                             SP_JSX.jsx("span", { style: { marginLeft: "auto", padding: "1px 8px", borderRadius: "999px", fontSize: "10px", fontWeight: 800, color: mod.enabled ? "#dff7e4" : "#c3ccd6", background: mod.enabled ? "rgba(20,105,56,0.72)" : "rgba(255,255,255,0.08)", border: mod.enabled ? "1px solid rgba(160,255,190,0.42)" : "1px solid rgba(255,255,255,0.14)" }, children: mod.enabled ? "已启用" : "已禁用" }),
                         ] }),
                     loaderLabel || kindLabel || confidenceText ? (SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center", fontSize: "10px" }, children: [
@@ -10369,6 +10627,11 @@ function GameModSection({ item, installed }) {
                             SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: modSourceLabel }),
                             modSourceUrl ? (SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-all", opacity: 0.62 }, children: modSourceUrl })) : null,
                         ] })) : null,
+                    updateEntry && updateEntry.error ? (SP_JSX.jsxs("div", { className: "fdc-mod-update-error", style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.45, color: "#ffb4a8" }, children: [
+                            SP_JSX.jsx("span", { style: { flex: "0 0 auto" }, children: "检查失败" }),
+                            SP_JSX.jsx("span", { style: { flex: "0 0 auto" }, children: "：" }),
+                            SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: updateEntry.error }),
+                        ] })) : null,
                     dependencyLabel ? (SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.45 }, children: [
                             SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "依赖：" }),
                             SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: dependencyLabel }),
@@ -10381,6 +10644,7 @@ function GameModSection({ item, installed }) {
                             mod.conflicts_count > 0 ? (SP_JSX.jsx("span", { style: { color: "#ffd479" }, children: `冲突 ${mod.conflicts_count} 个` })) : null,
                         ] }),
                     SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-actions", "flow-children": "row", style: { display: "flex", flexWrap: "wrap", gap: "8px" }, children: [
+                            updateEntry && updateEntry.update_available && !updateEntry.error ? (SP_JSX.jsx(DFL.DialogButton, { onClick: () => void doUpdateOneMod(mod, updateEntry), disabled: !canManage || modUpdateBusy, style: buttonStyle, children: updateRowBusy ? "更新中..." : "更新" })) : null,
                             SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onMoveModPriority(mod, 1), disabled: !canManage || actionBusy || modIndex === 0, style: buttonStyle, children: "上移" }),
                             SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onMoveModPriority(mod, -1), disabled: !canManage || actionBusy || modIndex === mods.length - 1, style: buttonStyle, children: "下移" }),
                             SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onToggleMod(mod, !mod.enabled), disabled: !canManage || actionBusy, style: buttonStyle, children: toggleBusy ? "处理中..." : (mod.enabled ? "禁用" : "启用") }),
@@ -10388,6 +10652,45 @@ function GameModSection({ item, installed }) {
                         ] }),
                 ] }) }, `game_mod_${mod.id}`));
     });
+    const modUpdateRows = [];
+    if (!loading && !error && gameId) {
+        if (modUpdatesLoading) {
+            modUpdateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: mutedTextStyle, children: "正在检查 Mod 更新..." }) }, "game_mod_update_loading"));
+        }
+        else if (modUpdatesError) {
+            modUpdateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                        SP_JSX.jsxs("span", { style: errorTextStyle, children: ["检查 Mod 更新失败：", SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: modUpdatesError })] }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void refreshModUpdates(true), disabled: modUpdateBusy, style: buttonStyle, children: "重试" }),
+                    ] }) }, "game_mod_update_check_error"));
+        }
+        else if (modUpdatesData) {
+            const summary = modUpdatesData.summary;
+            if (modUpdateMessage) {
+                modUpdateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: infoTextStyle, children: modUpdateMessage }) }, "game_mod_update_message"));
+            }
+            else if (summary.updatable > 0) {
+                modUpdateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: warnTextStyle, children: `有 ${summary.updatable} 个 Mod 可更新` }) }, "game_mod_update_available"));
+            }
+            else if (summary.failed > 0) {
+                modUpdateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: warnTextStyle, children: `共 ${summary.failed} 个 Mod 检查失败，可稍后重试` }) }, "game_mod_update_failed"));
+            }
+            else {
+                modUpdateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: okTextStyle, children: "已安装 Mod 均为最新版本" }) }, "game_mod_update_latest"));
+            }
+            if (modUpdateProgress) {
+                modUpdateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", gap: "4px", flexWrap: "wrap", fontSize: "12px", lineHeight: 1.5, color: "#9fe6a8" }, children: [
+                            SP_JSX.jsx("span", { children: `正在更新第 ${modUpdateProgress.index}/${modUpdateProgress.total} 个：` }),
+                            SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: modUpdateProgress.name }),
+                        ] }) }, "game_mod_update_progress"));
+            }
+            if (modUpdateFailures.length > 0) {
+                modUpdateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", fontWeight: 700, color: "#ffb4a8" }, children: `失败清单 (${modUpdateFailures.length})` }) }, "game_mod_update_failure_title"));
+                for (const [failureIndex, failure] of modUpdateFailures.slice(0, 12).entries()) {
+                    modUpdateRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: errorTextStyle, children: `• ${failure.name}：${failure.error}` }) }, `game_mod_update_failure_${failureIndex}`));
+                }
+            }
+        }
+    }
     const conflictRows = [];
     if (conflicts.length > 0) {
         conflictRows.push(SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", fontWeight: 700, color: "#ffd479" }, children: `冲突文件 (${conflicts.length})` }) }, "game_mod_conflict_title"));
@@ -10849,6 +11152,8 @@ function GameModSection({ item, installed }) {
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: openNexusSearch, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "N网搜索" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: openSteamWorkshop, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "Steam 创意工坊" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onRefreshAll, disabled: loading || addBusy || urlBusy || Boolean(busyKey) || Boolean(profileBusy), style: buttonStyle, children: loading ? "刷新中..." : "刷新" }),
+                                    SP_JSX.jsx(DFL.DialogButton, { onClick: () => void refreshModUpdates(true), disabled: !canManage || loading || modUpdateBusy, style: buttonStyle, children: modUpdatesLoading ? "检查中..." : "检查更新" }),
+                                    SP_JSX.jsx(DFL.DialogButton, { onClick: () => void doUpdateAllMods(), disabled: !canManage || loading || modUpdateBusy || modUpdatableCount === 0, style: buttonStyle, children: modUpdateAllBusy ? "更新中..." : "全部更新" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onRestoreVanilla, disabled: !canManage || actionBusy || mods.length === 0, style: buttonStyle, children: "恢复原版" }),
                                 ] }) }),
                         urlInstallOpen ? (SP_JSX.jsxs(SP_JSX.Fragment, { children: [
@@ -10866,6 +11171,7 @@ function GameModSection({ item, installed }) {
                                         ] }) }, "game_mod_url_error")) : null,
                             ] })) : null,
                         ...statusRows,
+                        ...modUpdateRows,
                         ...installResultRows,
                         ...modCards,
                         ...conflictRows,

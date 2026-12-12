@@ -1095,6 +1095,9 @@ class ThunderstoreFlowMixin:
             if node.get("is_root"):
                 root_result = result_dict
                 self._thunderstore_apply_install_source(root_result, node, game_root)
+                # 把 Thunderstore 来源（namespace/name/version/page_url）补写进
+                # metadata sidecar：URL 安装链路只按下载 URL 推导，显式补一次更稳。
+                self._persist_mod_install_source(target, root_result)
         root_installed = any(bool(item.get("is_root")) for item in installed_items)
         root_failed = any(bool(item.get("is_root")) for item in failed_items)
         root_skipped = any(bool(item.get("is_root")) for item in skipped_items)

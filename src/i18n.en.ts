@@ -457,7 +457,23 @@ const EN_BASE: Record<string, string> = {
   "Mod 来自 GameBanana（香蕉网），可能包含可执行代码；安装前请确认文件与大小，只安装可信来源。": "Mods come from GameBanana and may contain executable code; check the file and size before installing, and only install trusted sources.",
   "GameBanana 下载链接": "GameBanana download link",
   "仅支持 https 的 Thunderstore 页面链接、GameBanana 下载链接或直链 zip；不会自动搜索或抓取。": "Only https Thunderstore pages, GameBanana download links, or direct zip links are supported; no automatic searching or crawling.",
-  "仅支持 https 的 Thunderstore 页面链接、GameBanana 下载链接或直链 zip；不会自动搜索或抓取，请只安装可信来源。": "Only https Thunderstore pages, GameBanana download links, or direct zip links are supported; no automatic searching or crawling, and only install trusted sources."
+  "仅支持 https 的 Thunderstore 页面链接、GameBanana 下载链接或直链 zip；不会自动搜索或抓取，请只安装可信来源。": "Only https Thunderstore pages, GameBanana download links, or direct zip links are supported; no automatic searching or crawling, and only install trusted sources.",
+  "全部更新": "Update All",
+  "更新中...": "Updating...",
+  "可更新": "Update available",
+  "更新失败": "Update failed",
+  "版本未知": "Version unknown",
+  "Mod 更新": "Mod Updates",
+  "正在检查 Mod 更新...": "Checking for mod updates...",
+  "已安装 Mod 均为最新版本": "All installed mods are up to date",
+  "检查失败": "Check failed",
+  "更新检查失败": "Update check failed",
+  "N 网需要 Premium 才能自动更新": "Nexus Premium is required to update automatically",
+  "正在更新 Mod 并刷新列表...": "Updating mods and refreshing the list...",
+  "检查 Mod 更新失败：": "Mod update check failed: ",
+  "检查 Mod 更新超时": "Checking for mod updates timed out",
+  "更新 Mod 超时": "Updating mod timed out",
+  "没有可更新的 Mod": "No mods can be updated"
 };
 
 export const EN: Record<string, string> = { ...EN_BASE, ...EN_MISSING };

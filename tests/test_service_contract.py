@@ -45,6 +45,7 @@ from mod_profile_flow import ModProfileFlowMixin
 from mods_flow import ModsFlowMixin
 from gamebanana_flow import GameBananaFlowMixin
 from nexus_flow import NexusFlowMixin
+from mod_update_flow import ModUpdateFlowMixin
 from steam_workshop_flow import SteamWorkshopFlowMixin
 from thunderstore_flow import ThunderstoreFlowMixin
 from tianyi_service import TianyiService
@@ -62,6 +63,7 @@ FLOW_MODULES: dict[str, str | None] = {
     "thunderstore_flow.py": "ThunderstoreFlowMixin",
     "gamebanana_flow.py": "GameBananaFlowMixin",
     "nexus_flow.py": "NexusFlowMixin",
+    "mod_update_flow.py": "ModUpdateFlowMixin",
     "steam_workshop_flow.py": "SteamWorkshopFlowMixin",
     "install_flow.py": "InstallFlowMixin",
     "login_capture_flow.py": "LoginCaptureFlowMixin",
@@ -86,7 +88,7 @@ FLOW_MODULES: dict[str, str | None] = {
 COMMUNITY_MODULE_FILE = "community_flow.py"
 COMMUNITY_MIXIN = "CommunityFlowMixin"
 
-CORE_MIXINS = (UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, ThunderstoreFlowMixin, GameBananaFlowMixin, NexusFlowMixin, SteamWorkshopFlowMixin, InstallFlowMixin, InstallPostFlowMixin, CloudSaveFlowMixin, CloudSaveRestoreFlowMixin, CloudPathFlowMixin, LoginCaptureFlowMixin, CatalogFlowMixin, CoverFlowMixin, PanelFlowMixin, TasksFlowMixin)
+CORE_MIXINS = (UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, ThunderstoreFlowMixin, GameBananaFlowMixin, NexusFlowMixin, ModUpdateFlowMixin, SteamWorkshopFlowMixin, InstallFlowMixin, InstallPostFlowMixin, CloudSaveFlowMixin, CloudSaveRestoreFlowMixin, CloudPathFlowMixin, LoginCaptureFlowMixin, CatalogFlowMixin, CoverFlowMixin, PanelFlowMixin, TasksFlowMixin)
 
 # 各业务域的关键方法快照（只取入口级方法，不覆盖全部实现）。
 SERVICE_METHOD_GROUPS: dict[str, tuple[str, ...]] = {
@@ -153,6 +155,8 @@ SERVICE_METHOD_GROUPS: dict[str, tuple[str, ...]] = {
     ),
     "mod": (
         "list_game_mods",
+        "check_mod_updates",
+        "update_mod",
         "install_game_mod",
         "install_game_mod_from_url",
         "uninstall_game_mod",
@@ -219,6 +223,8 @@ RPC_METHOD_PAIRS: tuple[tuple[str, str, str], ...] = (
     ("task", "pause_tianyi_task", "pause_task"),
     ("task", "retry_tianyi_task_with_fallback", "retry_task_with_fallback"),
     ("mod", "list_tianyi_game_mods", "list_game_mods"),
+    ("mod", "check_mod_updates", "check_mod_updates"),
+    ("mod", "update_mod", "update_mod"),
     ("mod", "install_tianyi_game_mod", "install_game_mod"),
     ("mod", "uninstall_tianyi_game_mod", "uninstall_game_mod"),
     ("mod", "search_thunderstore_mods", "search_thunderstore_mods"),

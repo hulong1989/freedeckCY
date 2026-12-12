@@ -313,6 +313,9 @@ class GameBananaFlowMixin:
             ) from exc
         data: Dict[str, Any] = dict(result) if isinstance(result, Mapping) else {}
         self._gamebanana_apply_install_source(data, payload, game_root)
+        # 把 GameBanana 来源标识（mod_id / file_id / page_url）持久化到 metadata
+        # sidecar，供已安装列表展示来源与「检查 Mod 更新」按原来源查询。
+        self._persist_mod_install_source(target, data)
         data["ok"] = True
         data["game_id"] = target
         data["mod_id"] = int(payload.get("mod_id") or 0)

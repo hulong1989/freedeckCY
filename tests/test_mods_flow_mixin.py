@@ -77,7 +77,13 @@ def test_mod_constants_live_in_using_modules() -> None:
 
 def test_new_modules_do_not_import_tianyi_service() -> None:
     """mixin 只能依赖 self 与叶子模块，不能反向 import 主模块。"""
-    for name in ("mods_flow.py", "mod_install_flow.py", "mod_profile_flow.py", "service_common.py"):
+    for name in (
+        "mods_flow.py",
+        "mod_install_flow.py",
+        "mod_profile_flow.py",
+        "mod_update_flow.py",
+        "service_common.py",
+    ):
         source = (PY_MODULES / name).read_text(encoding="utf-8")
         tree = ast.parse(source)
         for node in ast.walk(tree):
@@ -88,8 +94,14 @@ def test_new_modules_do_not_import_tianyi_service() -> None:
 
 
 def test_file_size_budget() -> None:
-    """三个 mixin 与 service_common 都保持在 1500 行以内。"""
-    for name in ("mods_flow.py", "mod_install_flow.py", "mod_profile_flow.py", "service_common.py"):
+    """四个 Mods mixin 与 service_common 都保持在 1500 行以内。"""
+    for name in (
+        "mods_flow.py",
+        "mod_install_flow.py",
+        "mod_profile_flow.py",
+        "mod_update_flow.py",
+        "service_common.py",
+    ):
         lines = len((PY_MODULES / name).read_text(encoding="utf-8").splitlines())
         assert lines <= 1500, (name, lines)
 

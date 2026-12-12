@@ -1249,6 +1249,7 @@ def _normalize_detail(raw: Mapping[str, Any], game_domain: str) -> Dict[str, Any
         "uploaded_by": _clean_text(raw.get("uploaded_by"), 100),
         "version": _clean_text(raw.get("version"), 64),
         "updated_time": _time_value(raw.get("updated_time")),
+        "latest_file_update": _time_value(raw.get("latest_file_update")),
         "created_time": _time_value(raw.get("created_time")),
         "adult_content": bool(raw.get("adult_content")),
         "page_url": page_url,

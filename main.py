@@ -1923,6 +1923,47 @@ class Plugin:
         except Exception as exc:
             return self._feature_error(exc)
 
+    async def check_mod_updates(self, payload=None, game_id: str = "") -> dict:
+        """检查该游戏已安装 Mod 在原始来源（Thunderstore/GameBanana/Nexus）的最新版本。
+
+        返回 ``{items, summary}``；单个来源查询失败只回落该条 ``error``，
+        不影响其它 Mod。结果进程内缓存 5 分钟，不自动更新。
+        """
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().check_mod_updates(
+                game_id=game_id
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def update_mod(self, payload=None, game_id: str = "", key: str = "") -> dict:
+        """按原来源把指定已安装 Mod 更新到最新版本（复用现有安装链路）。
+
+        ``key`` 可用检查结果里的 ``key``（已安装 Mod 记录 id）或 ``source_key``；
+        更新成功后前端应刷新已安装列表。Nexus 非 Premium 时返回
+        ``needs_premium=True`` + ``page_url``，不抛异常。
+        """
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                key = str(
+                    payload.get("key", payload.get("mod_id", key)) or ""
+                )
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().update_mod(
+                game_id=game_id,
+                key=key,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
     # ------------------- Thunderstore Mod 市场 -------------------
 
     async def list_thunderstore_communities(

@@ -1,3 +1,7 @@
+## v0.58.13
+
+- Installed mods now support update checks and one-click updates across Thunderstore/GameBanana/Nexus, with progress, failure details and a 5-minute cache.
+
 ## v0.58.12
 
 - Added native Steam Workshop browsing: Web API key setup, app id detection/manual entry, search/pagination/details; subscription/download stays in the Steam client.

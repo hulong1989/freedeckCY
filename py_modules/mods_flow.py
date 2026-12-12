@@ -622,11 +622,15 @@ class ModsFlowMixin:
 
     @classmethod
     def _sanitize_mod_source(cls, value: Any) -> Dict[str, Any]:
-        """清洗 URL 安装来源（metadata sidecar 的 ``source`` 字段）。
+        """清洗安装来源（metadata sidecar 的 ``source`` 字段）。
 
-        只保留 JSON-safe 固定字段（kind/url/page_url/namespace/name/version/
-        community/sha256/downloaded_at）并限制长度；本地安装的 source 是路径
-        字符串，不是 Mapping，直接返回空 dict（保持既有 list 行为不变）。
+        只保留 JSON-safe 固定字段并限制长度；本地安装的 source 是路径字符串，
+        不是 Mapping，直接返回空 dict（保持既有 list 行为不变）。
+
+        除 URL 直链 / Thunderstore 字段外，还保留 GameBanana / Nexus 安装记录
+        需要的来源标识（``mod_id`` / ``file_id`` / ``game_domain``），供「检查
+        Mod 更新」按原来源查询最新版本；kind 只允许
+        ``thunderstore / gamebanana / nexus / direct``。
         """
         if not isinstance(value, Mapping):
             return {}
@@ -639,6 +643,9 @@ class ModsFlowMixin:
             "version": "",
             "community": "",
             "sha256": "",
+            "filename": "",
+            "game_domain": "",
+            "game_name": "",
         }
         for key, limit in (
             ("kind", 40),
@@ -649,6 +656,9 @@ class ModsFlowMixin:
             ("version", 64),
             ("community", 200),
             ("sha256", 64),
+            ("filename", 200),
+            ("game_domain", 200),
+            ("game_name", 200),
         ):
             text = cls._mod_metadata_scalar(value.get(key), limit)
             if text and key in {"url", "page_url"}:
@@ -662,17 +672,18 @@ class ModsFlowMixin:
                 clean["sha256"] = sha
             else:
                 clean["sha256"] = ""
-        downloaded_at = value.get("downloaded_at")
-        if isinstance(downloaded_at, bool):
-            downloaded_at = None
-        if isinstance(downloaded_at, (int, float)):
-            clean["downloaded_at"] = int(downloaded_at)
-        elif isinstance(downloaded_at, str) and downloaded_at.strip().isdigit():
-            clean["downloaded_at"] = int(downloaded_at.strip())
+        for key in ("downloaded_at", "updated_at", "mod_id", "file_id", "game_id"):
+            number = value.get(key)
+            if isinstance(number, bool) or number is None:
+                continue
+            if isinstance(number, (int, float)):
+                clean[key] = max(0, int(number))
+            elif isinstance(number, str) and number.strip().isdigit():
+                clean[key] = int(number.strip())
         # 没有 url/page_url/namespace/... 任何有效信息的 source（如空 dict）直接丢弃，
         # 避免旧数据在 list 里出现空 source。
         if not any(
-            clean[key]
+            clean.get(key)
             for key in (
                 "url",
                 "page_url",
@@ -681,12 +692,22 @@ class ModsFlowMixin:
                 "version",
                 "community",
                 "sha256",
+                "filename",
+                "game_domain",
+                "game_name",
+                "mod_id",
+                "file_id",
             )
         ) and "downloaded_at" not in clean:
             return {}
-        # kind 只允许 thunderstore / direct；缺省/未知值归一为 direct。
+        # kind 只允许 thunderstore / gamebanana / nexus / direct；缺省/未知归一为 direct。
+        # 兼容只带来源名字段（``source``）的旧记录。
         kind = str(clean.get("kind") or "").strip().lower()
-        clean["kind"] = kind if kind in {"thunderstore", "direct"} else "direct"
+        if not kind:
+            kind = cls._mod_metadata_scalar(value.get("source"), 40).strip().lower()
+        clean["kind"] = (
+            kind if kind in {"thunderstore", "gamebanana", "nexus"} else "direct"
+        )
         return clean
 
     @classmethod

@@ -54,6 +54,15 @@ export function useLanguage(): Language {
 function translatePatterns(value: string): string {
     let output = value;
     const rules: Array<[RegExp, string]> = [
+        // Mod 更新：检查 / 全部更新进度、汇总与结果提示（动态数字模板）。
+        [/有\s*(\d+)\s*个 Mod 可更新[，,]\s*(\d+)\s*个检查失败/g, "$1 mods can be updated, $2 checks failed"],
+        [/有\s*(\d+)\s*个 Mod 可更新/g, "$1 mods can be updated"],
+        [/共\s*(\d+)\s*个 Mod 检查失败[，,]\s*可稍后重试/g, "$1 mod checks failed, please retry later"],
+        [/共\s*(\d+)\s*个 Mod 检查失败/g, "$1 mod checks failed"],
+        [/正在更新第\s*(\d+)\s*\/\s*(\d+)\s*个[:：]\s*/g, "Updating $1 / $2: "],
+        [/全部更新完成[:：]\s*成功\s*(\d+)\s*个[，,]\s*失败\s*(\d+)\s*个/g, "Update all finished: $1 succeeded, $2 failed"],
+        [/更新\s*Mod\s*失败[:：]\s*/g, "Mod update failed: "],
+        [/已更新\s*Mod[:：]\s*/g, "Updated mod: "],
         [/共\s*(\d+)\s*个游戏，正常\s*(\d+)\s*个，异常\s*(\d+)\s*个。/g, "Total $1 games, $2 OK, $3 issues."],
         [/…另有\s*(\d+)\s*个/g, "…and $1 more"],
         [/任务诊断：/g, "Task Diagnostics: "],
