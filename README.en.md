@@ -20,6 +20,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 
 - **Two clients, one library**: Steam Deck Decky plugin + Windows desktop client, sharing the catalog and cloud-save account.
 - **Four cloud providers**: Tianyi, Baidu, Quark and Xunlei Drive, with share resolving, transfer/direct links and source fallback.
+- **Mod market**: Thunderstore community auto-match, search/details/versions and one-click install; local mod loader/dependencies/uninstall.
 - **QR sign-in**: native Quark / Xunlei QR login in QAM, saving Cookie/Authorization automatically; Tianyi QR and Baidu web login.
 - **Install pipeline**: aria2 multi-connection download, 7zz extraction, Steam shortcuts, Proton mapping and split archives.
 - **Emulators & firmware**: 10 platforms (FC/GBA/MD/NDS/3DS/PS1/PS2/PSP/PS3/Switch), BIOS/firmware setup and first-run configuration.
@@ -27,7 +28,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 - **Maintenance**: signed catalogs, game update detection, auto-update, diagnostics and backups.
 
 > Web: https://your-freedeckcy-server.example (catalog, submissions, accounts, cloud saves, community, covers and update delivery)
-> Current versions: plugin **0.58.5** / Windows **0.12.27** / Web **1.76.0**
+> Current versions: plugin **0.58.5** / Windows **0.12.28** / Web **1.76.0**
 
 > ⚠️ **Disclaimer**
 > This project collects game resource share links from the Internet; it constitutes **distribution of pirated resources**, violates cloud-drive terms of service, and involves copyright risk. The engineering work in this repository only covers dependencies, packaging, bug fixes, documentation and tests, and does **not recommend or endorse** deploying or using it on actual devices. Please support genuine copies.
