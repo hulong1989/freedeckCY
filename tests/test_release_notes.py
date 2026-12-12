@@ -41,7 +41,8 @@ def test_extract_section_keeps_only_tag_body():
 def test_previous_version_and_compare_link():
     notes = release_notes.build_notes(CHANGELOG, "v1.2.0", repo="owner/repo")
     assert "Feature two" in notes
-    assert "compare/v1.1.0...v1.2.0" in notes
+    assert "Full Changelog" not in notes
+    assert "compare/" not in notes
     assert notes.endswith("\n")
 
 

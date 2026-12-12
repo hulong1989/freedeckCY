@@ -37,11 +37,8 @@ def build_notes(changelog: str, tag: str, repo: str = "") -> str:
     body = extract_release_notes(changelog, tag)
     if not body:
         raise ValueError(f"CHANGELOG.md 中没有找到 {tag} 的发布说明")
-    tag_name = tag if str(tag).startswith("v") else f"v{tag}"
-    previous = previous_version(changelog, tag)
-    if repo and previous:
-        compare = f"https://github.com/{repo.strip('/')}/compare/v{previous}...{tag_name}"
-        body += f"\n\n**Full Changelog**: {compare}"
+    # 不再自动追加 "Full Changelog: compare/..." 链接，避免 Release / 仓库简介
+    # 出现自动对比文案。
     return body + "\n"
 
 
