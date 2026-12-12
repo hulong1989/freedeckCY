@@ -1,3 +1,7 @@
+## v0.58.11
+
+- Added native Nexus Mods browsing: API key setup, game matching, latest/trending/updated lists, keyword filtering, details/files, and Premium direct-download installs.
+
 ## v0.58.10
 
 - Tianyi downloads: classify HTTP 400 `response status is not successful` as an expired login and prompt re-login; Windows refreshes the direct URL once before retrying.

@@ -34,6 +34,15 @@ Mod」流程使用。它只做字符串解析与安全校验，**不联网、不
    下载地址通常 302 到 CDN；服务端下载阶段会逐跳校验。文件名未知，统一按
    ``gamebanana-<file_id>.zip`` 命名（安装链路按内容魔数识别真实格式）。
 
+6. Nexus Mods（N 网）下载直链（``kind="direct"``）::
+
+       https://cf-files.nexusmods.com/cdn/<...>/<file>.zip?md5=...
+       https://supporter-files.nexus-cdn.com/<...>/<file>.7z?...
+
+   N 网 Premium 直链只允许 ``*.nexusmods.com`` / ``*.nexus-cdn.com``，且路径
+   必须是压缩包（zip / 7z / rar / tar 等）；query 保留（签名参数必需）。普通
+   其他域名的 https ``.zip`` 直链仍走第 4 条规则，行为不变。
+
 ``www.thunderstore.io`` 视为 ``thunderstore.io`` 并规范化；Thunderstore 图案
 只在 ``thunderstore.io`` 主机上生效，避免其它域名伪造 Thunderstore 路径。
 ``www.gamebanana.com`` 同样视为 ``gamebanana.com``。
@@ -121,6 +130,7 @@ __all__ = [
     "LATEST_VERSION",
     "MAX_FILENAME_LENGTH",
     "MAX_URL_LENGTH",
+    "NEXUS_DOWNLOAD_HOSTS",
     "THUNDERSTORE_DOWNLOAD_BASE",
     "THUNDERSTORE_HOST",
     "download_url_from_thunderstore",
@@ -162,6 +172,21 @@ _GAMEBANANA_DOWNLOAD_BASE = "https://gamebanana.com/dl"
 _GAMEBANANA_HOSTS = frozenset({GAMEBANANA_HOST, "www." + GAMEBANANA_HOST})
 _GAMEBANANA_FILE_ID_RE = re.compile(r"^\d{1,20}$")
 """GameBanana 文件 ID：纯数字，长度受限（防止构造超长路径）。"""
+
+NEXUS_DOWNLOAD_HOSTS = ("nexusmods.com", "nexus-cdn.com")
+"""N 网下载直链允许的域名后缀（匹配裸域与 ``*.nexusmods.com`` / ``*.nexus-cdn.com``）。"""
+
+_NEXUS_ARCHIVE_SUFFIXES = (
+    ".zip",
+    ".7z",
+    ".rar",
+    ".tar",
+    ".tgz",
+    ".tar.gz",
+    ".tar.bz2",
+    ".tar.xz",
+)
+"""N 网 Premium 直链允许的压缩包后缀（按路径判断，实际格式由下载链路识别）。"""
 
 _THUNDERSTORE_HOSTS = frozenset({THUNDERSTORE_HOST, "www." + THUNDERSTORE_HOST})
 _ALLOWED_PORT = 443
@@ -541,6 +566,24 @@ def _looks_like_zip(parts: List[str], path: str) -> bool:
     return "/".join(parts).lower().endswith(".zip")
 
 
+def _looks_like_archive(parts: List[str], path: str) -> bool:
+    """path 是否以受支持的压缩包后缀结尾（zip / 7z / rar / tar 等）。"""
+    if not parts or path.endswith("/"):
+        return False
+    return "/".join(parts).lower().endswith(_NEXUS_ARCHIVE_SUFFIXES)
+
+
+def _is_nexus_download_host(host: str) -> bool:
+    """host 是否 N 网下载 CDN（裸域或子域）。"""
+    text = str(host or "").strip().lower().rstrip(".")
+    if not text:
+        return False
+    for suffix in NEXUS_DOWNLOAD_HOSTS:
+        if text == suffix or text.endswith("." + suffix):
+            return True
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Thunderstore 解析
 # ---------------------------------------------------------------------------
@@ -730,6 +773,35 @@ def _build_gamebanana_result(file_id: int) -> Dict[str, Any]:
     )
 
 
+def _build_nexus_result(
+    parsed: Any,
+    host: str,
+    parts: List[str],
+    port: Optional[int],
+) -> Dict[str, Any]:
+    """由已通过安全检查的 N 网下载直链构造 direct 成功结果。
+
+    N 网 Premium 直链可能指向 zip / 7z / rar 等格式，文件名取 URL 最后一段；
+    安装链路会按压缩包内容魔数识别真实格式，并逐跳校验重定向地址。
+    """
+    basename = parts[-1] if parts else ""
+    filename = sanitize_filename(basename)
+    if not filename:
+        return _invalid("无法从 N 网链接解析出安全的文件名")
+    normalized = urlunparse(
+        ("https", _format_netloc(host, port), parsed.path, parsed.params, parsed.query, "")
+    )
+    return _success(
+        KIND_DIRECT,
+        normalized=normalized,
+        download_url=normalized,
+        page_url="",
+        host=host,
+        filename=filename,
+        warnings=["N 网下载直链将按压缩包内容识别格式（zip / 7z / rar）"],
+    )
+
+
 # ---------------------------------------------------------------------------
 # 直链解析
 # ---------------------------------------------------------------------------
@@ -866,12 +938,21 @@ def parse_source_url(
             return _build_direct_result(parsed, host, parts, port)
         return _invalid("仅支持 GameBanana 文件下载链接（/dl/<file_id>）或 https .zip 直链")
 
+    if _is_nexus_download_host(host):
+        if _looks_like_archive(parts, parsed.path):
+            if not allow_direct:
+                return _invalid("当前设置不允许直接链接（allow_direct=False）")
+            return _build_nexus_result(parsed, host, parts, port)
+        return _invalid(
+            "仅支持 N 网文件下载直链（路径需以 .zip / .7z / .rar / .tar 等压缩包后缀结尾）"
+        )
+
     if _looks_like_zip(parts, parsed.path):
         if not allow_direct:
             return _invalid("当前设置不允许直接链接（allow_direct=False）")
         return _build_direct_result(parsed, host, parts, port)
 
-    return _invalid("仅支持 Thunderstore / GameBanana 下载链接或 https .zip 直链")
+    return _invalid("仅支持 Thunderstore / GameBanana / Nexus Mods 下载链接或 https .zip 直链")
 
 
 def is_allowed_url(url: Any) -> bool:

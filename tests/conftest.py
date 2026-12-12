@@ -73,6 +73,7 @@ def _build_fake_decky() -> types.ModuleType:
 
 # 单元测试禁用默认远程目录，避免联网；远程加载测试会显式打桩/设 env。
 os.environ.setdefault("FREEDECKCY_CATALOG_REMOTE", "0")
+os.environ.setdefault("FREEDECKCY_DISABLE_CATALOG_SEED", "1")
 
 _ensure_sys_path()
 # setdefault：若真实环境已注入 decky（理论上不会），优先复用。

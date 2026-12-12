@@ -237,6 +237,13 @@ const resolveThunderstoreDependencies = callable("resolve_thunderstore_dependenc
 const searchGamebananaMods = callable("search_gamebanana_mods");
 const getGamebananaMod = callable("get_gamebanana_mod");
 const installGamebananaMod = callable("install_gamebanana_mod");
+const getNexusStatus = callable("get_nexus_status");
+const setNexusApiKey = callable("set_nexus_api_key");
+const clearNexusApiKey = callable("clear_nexus_api_key");
+const searchNexusGames = callable("search_nexus_games");
+const listNexusMods = callable("list_nexus_mods");
+const getNexusMod = callable("get_nexus_mod");
+const installNexusMod = callable("install_nexus_mod");
 const setTianyiGameModEnabled = callable("set_tianyi_game_mod_enabled");
 const setTianyiGameModPriority = callable("set_tianyi_game_mod_priority");
 const uninstallTianyiGameMod = callable("uninstall_tianyi_game_mod");
@@ -7788,6 +7795,724 @@ function GamebananaMarketModal(props) {
                 SP_JSX.jsx("div", { style: infoStyle, children: "Mod 来自 GameBanana（香蕉网），可能包含可执行代码；安装前请确认文件与大小，只安装可信来源。" }),
             ] }) }));
 }
+// Nexus Mods（N 网）市场数据归一化：后端已完成 URL / 凭据安全校验，这里只做
+// JSON-safe 的类型收敛，避免异常数据撑坏列表渲染。
+const NEXUS_API_KEY_PAGE = "https://www.nexusmods.com/users/myaccount?tab=api";
+function normalizeNexusUser(value) {
+    const payload = (value && typeof value === "object") ? value : {};
+    return {
+        userId: Math.max(0, Math.floor(Number(payload.user_id || 0) || 0)),
+        name: String(payload.name || "").trim(),
+        profileUrl: String(payload.profile_url || "").trim(),
+        isPremium: Boolean(payload.is_premium),
+        isSupporter: Boolean(payload.is_supporter),
+    };
+}
+function normalizeNexusStatus(value) {
+    const payload = (value && typeof value === "object") ? value : {};
+    return {
+        configured: Boolean(payload.configured),
+        valid: Boolean(payload.valid),
+        keyTail: String(payload.key_tail || "").trim(),
+        gamesCount: Math.max(0, Math.floor(Number(payload.games_count || 0) || 0)),
+        error: String(payload.error || "").trim(),
+        message: String(payload.message || "").trim(),
+        user: normalizeNexusUser(payload.user),
+    };
+}
+function normalizeNexusGame(value) {
+    if (!value || typeof value !== "object")
+        return null;
+    const domainName = String(value.domain_name || "").trim().toLowerCase();
+    if (!domainName)
+        return null;
+    const icon = String(value.icon || "").trim();
+    return {
+        domainName,
+        name: String(value.name || "").trim() || domainName,
+        genre: String(value.genre || "").trim(),
+        fileCount: Math.max(0, Math.floor(Number(value.file_count || 0) || 0)),
+        icon: icon.startsWith("https://") ? icon : "",
+        gameUrl: String(value.game_url || "").trim(),
+    };
+}
+function normalizeNexusGames(value, limit) {
+    const seen = new Set();
+    const items = [];
+    for (const entry of Array.isArray(value) ? value : []) {
+        const game = normalizeNexusGame(entry);
+        if (!game || seen.has(game.domainName))
+            continue;
+        seen.add(game.domainName);
+        items.push(game);
+    }
+    const max = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.floor(Number(limit)) : items.length;
+    return items.slice(0, max);
+}
+function normalizeNexusModEntry(value) {
+    if (!value || typeof value !== "object")
+        return null;
+    const modId = Math.max(0, Math.floor(Number(value.mod_id || 0) || 0));
+    if (!modId)
+        return null;
+    const rawUpdated = value.updated_time !== undefined && value.updated_time !== null ? value.updated_time : value.updated;
+    const pictureUrl = String(value.picture_url || "").trim();
+    return {
+        modId,
+        name: String(value.name || "").trim() || `Mod ${modId}`,
+        summary: String(value.summary || "").trim(),
+        author: String(value.author || "").trim(),
+        version: String(value.version || "").trim(),
+        pictureUrl: pictureUrl.startsWith("https://") ? pictureUrl : "",
+        pageUrl: String(value.page_url || "").trim(),
+        downloads: Math.max(0, Math.floor(Number(value.downloads || 0) || 0)),
+        updated: rawUpdated === undefined || rawUpdated === null ? "" : rawUpdated,
+        adult: Boolean(value.adult_content),
+        needsDetail: Boolean(value.needs_detail) && !String(value.name || "").trim(),
+    };
+}
+function normalizeNexusMods(value, limit) {
+    const items = [];
+    for (const entry of Array.isArray(value) ? value : []) {
+        const item = normalizeNexusModEntry(entry);
+        if (item)
+            items.push(item);
+    }
+    const max = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.floor(Number(limit)) : items.length;
+    return items.slice(0, max);
+}
+function normalizeNexusFile(value) {
+    if (!value || typeof value !== "object")
+        return null;
+    const fileId = Math.max(0, Math.floor(Number(value.file_id || 0) || 0));
+    if (!fileId)
+        return null;
+    const rawUploaded = value.uploaded_time;
+    return {
+        fileId,
+        fileName: String(value.file_name || "").trim() || `nexus-${fileId}.zip`,
+        categoryName: String(value.category_name || "").trim(),
+        sizeBytes: Math.max(0, Math.floor(Number(value.file_size || 0) || 0)),
+        uploadedTime: rawUploaded === undefined || rawUploaded === null ? "" : rawUploaded,
+        modVersion: String(value.mod_version || "").trim(),
+        description: String(value.description || "").trim(),
+        isPrimary: Boolean(value.is_primary),
+        isOld: Boolean(value.is_old),
+        archive: Boolean(value.archive),
+    };
+}
+function normalizeNexusDetailPayload(data) {
+    const payload = (data && typeof data === "object") ? data : {};
+    const mod = (payload.mod && typeof payload.mod === "object") ? payload.mod : {};
+    const rawUpdated = payload.updated_time !== undefined && payload.updated_time !== null ? payload.updated_time : mod.updated_time;
+    const pageUrl = String(payload.page_url || mod.page_url || "").trim();
+    const pictureUrl = String(payload.picture_url || mod.picture_url || "").trim();
+    return {
+        modId: Math.max(0, Math.floor(Number(payload.mod_id || mod.mod_id || 0) || 0)),
+        gameDomain: String(payload.game_domain || "").trim(),
+        name: String(payload.name || mod.name || "").trim(),
+        summary: String(payload.summary || mod.summary || "").trim(),
+        description: String(payload.description || mod.description || "").trim(),
+        author: String(payload.author || mod.author || "").trim(),
+        version: String(payload.version || mod.version || "").trim(),
+        updated: rawUpdated === undefined || rawUpdated === null ? "" : rawUpdated,
+        adult: Boolean(payload.adult_content || mod.adult_content),
+        pageUrl: pageUrl.startsWith("https://") ? pageUrl : "",
+        pictureUrl: pictureUrl.startsWith("https://") ? pictureUrl : "",
+        downloads: Math.max(0, Math.floor(Number(payload.downloads || mod.downloads || 0) || 0)),
+        files: (Array.isArray(payload.files) ? payload.files : []).map(normalizeNexusFile).filter(Boolean),
+        warnings: (Array.isArray(payload.warnings) ? payload.warnings : []).map((entry) => String(entry || "").trim()).filter(Boolean),
+    };
+}
+function normalizeNexusListingPayload(data) {
+    const payload = (data && typeof data === "object") ? data : {};
+    const rawNext = payload.next;
+    let next = null;
+    if (rawNext !== undefined && rawNext !== null && rawNext !== "") {
+        const parsedNext = Math.floor(Number(rawNext) || 0);
+        next = parsedNext > 0 ? parsedNext : null;
+    }
+    const rawTotal = payload.total;
+    let total = null;
+    if (rawTotal !== undefined && rawTotal !== null) {
+        const parsedTotal = Math.max(0, Math.floor(Number(rawTotal) || 0));
+        total = parsedTotal;
+    }
+    return {
+        gameDomain: String(payload.game_domain || "").trim(),
+        game: normalizeNexusGame(payload.game),
+        mode: String(payload.mode || "latest").trim() || "latest",
+        page: Math.max(1, Math.floor(Number(payload.page || 1) || 1)),
+        pageSize: Math.max(1, Math.floor(Number(payload.page_size || 20) || 20)),
+        total,
+        next,
+        query: String(payload.query || "").trim(),
+        results: normalizeNexusMods(payload.results, 60),
+        searchUrl: String(payload.search_url || "").trim(),
+        warnings: (Array.isArray(payload.warnings) ? payload.warnings : []).map((entry) => String(entry || "").trim()).filter(Boolean),
+        fallback: String(payload.fallback || "").trim(),
+        filtered: Boolean(payload.filtered),
+        message: String(payload.message || "").trim(),
+    };
+}
+// Nexus Mods（N 网）市场弹窗：API Key 配置引导 / 游戏自动匹配与候选选择 /
+// 最新发布·热门·最近更新列表 / 关键词过滤 / 详情与文件 / Premium 安装。
+// Key 只由后端保存在插件设置目录，前端不缓存、不回显完整 Key。
+function NexusMarketModal(props) {
+    const rootRef = SP_REACT.useRef(null);
+    useI18nRoot(rootRef);
+    const gameId = String(props?.gameId || "").trim();
+    const gameTitle = String(props?.gameTitle || "").trim();
+    const [status, setStatus] = SP_REACT.useState(normalizeNexusStatus({}));
+    const [statusBusy, setStatusBusy] = SP_REACT.useState(true);
+    const [statusError, setStatusError] = SP_REACT.useState("");
+    const [keyDraft, setKeyDraft] = SP_REACT.useState("");
+    const [keyOpen, setKeyOpen] = SP_REACT.useState(false);
+    const [keyBusy, setKeyBusy] = SP_REACT.useState(false);
+    const [keyError, setKeyError] = SP_REACT.useState("");
+    const [game, setGame] = SP_REACT.useState(null);
+    const [gameAuto, setGameAuto] = SP_REACT.useState(false);
+    const [candidates, setCandidates] = SP_REACT.useState([]);
+    const [candidateOpen, setCandidateOpen] = SP_REACT.useState(false);
+    const [candidateFilter, setCandidateFilter] = SP_REACT.useState("");
+    const [matchBusy, setMatchBusy] = SP_REACT.useState(false);
+    const [matchError, setMatchError] = SP_REACT.useState("");
+    const [mode, setMode] = SP_REACT.useState("latest");
+    const [query, setQuery] = SP_REACT.useState("");
+    const [listing, setListing] = SP_REACT.useState(normalizeNexusListingPayload({}));
+    const [listBusy, setListBusy] = SP_REACT.useState(false);
+    const [listError, setListError] = SP_REACT.useState("");
+    const [selected, setSelected] = SP_REACT.useState(null);
+    const [detail, setDetail] = SP_REACT.useState(null);
+    const [detailBusy, setDetailBusy] = SP_REACT.useState(false);
+    const [detailError, setDetailError] = SP_REACT.useState("");
+    const [selectedFileId, setSelectedFileId] = SP_REACT.useState(0);
+    const [installBusy, setInstallBusy] = SP_REACT.useState(false);
+    const [installError, setInstallError] = SP_REACT.useState("");
+    const [premiumState, setPremiumState] = SP_REACT.useState(null);
+    const [statusMessage, setStatusMessage] = SP_REACT.useState("");
+    const [installedIds, setInstalledIds] = SP_REACT.useState({});
+    const listSeqRef = SP_REACT.useRef(0);
+    const detailSeqRef = SP_REACT.useRef(0);
+    const mountedRef = SP_REACT.useRef(true);
+    SP_REACT.useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+    const onClose = SP_REACT.useCallback(() => {
+        try {
+            if (typeof props?.onClose === "function")
+                props.onClose();
+        }
+        catch {
+            // 忽略关闭失败。
+        }
+    }, [props?.onClose]);
+    const runList = SP_REACT.useCallback(async (nextMode, nextPage, nextQuery, targetGame) => {
+        if (!targetGame || !targetGame.domainName)
+            return;
+        const requestSeq = listSeqRef.current + 1;
+        listSeqRef.current = requestSeq;
+        setListBusy(true);
+        setListError("");
+        setStatusMessage("");
+        setPremiumState(null);
+        try {
+            const pageValue = Math.max(1, Math.floor(Number(nextPage) || 1));
+            const payload = {
+                game_domain: targetGame.domainName,
+                mode: String(nextMode || "latest").trim() || "latest",
+                page: pageValue,
+                query: String(nextQuery || "").trim(),
+            };
+            const result = await withTimeout(listNexusMods(payload), 30000, "读取 N 网 Mod 列表超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "读取 N 网 Mod 列表失败");
+            if (!mountedRef.current || listSeqRef.current !== requestSeq)
+                return;
+            const normalized = normalizeNexusListingPayload(result.data);
+            setListing(normalized);
+            setMode(normalized.mode);
+            setSelected(null);
+            setDetail(null);
+            setDetailError("");
+            setSelectedFileId(0);
+        }
+        catch (err) {
+            if (mountedRef.current && listSeqRef.current === requestSeq) {
+                setListError(errorText(err));
+                setListing((previous) => ({ ...previous, results: [], total: null, next: null }));
+            }
+        }
+        finally {
+            if (mountedRef.current && listSeqRef.current === requestSeq)
+                setListBusy(false);
+        }
+    }, []);
+    const runGameMatch = SP_REACT.useCallback(async () => {
+        if (!gameTitle) {
+            setMatchError("游戏标题为空，无法自动匹配 N 网游戏");
+            return;
+        }
+        setMatchBusy(true);
+        setMatchError("");
+        try {
+            const result = await withTimeout(searchNexusGames({ title: gameTitle }), 30000, "匹配 N 网游戏超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "匹配 N 网游戏失败");
+            if (!mountedRef.current)
+                return;
+            const payload = (result.data && typeof result.data === "object") ? result.data : {};
+            const matched = normalizeNexusGame(payload.match);
+            const nextCandidates = normalizeNexusGames(payload.candidates, 60);
+            setCandidates(nextCandidates);
+            if (matched) {
+                setGame(matched);
+                setGameAuto(true);
+                setCandidateOpen(false);
+                await runList("latest", 1, "", matched);
+            }
+            else {
+                setGame(null);
+                setGameAuto(false);
+                setCandidateOpen(true);
+                setMatchError("未自动匹配到 N 网游戏，请手动选择");
+            }
+        }
+        catch (err) {
+            if (mountedRef.current)
+                setMatchError(errorText(err));
+        }
+        finally {
+            if (mountedRef.current)
+                setMatchBusy(false);
+        }
+    }, [gameTitle, runList]);
+    const loadStatus = SP_REACT.useCallback(async () => {
+        setStatusBusy(true);
+        setStatusError("");
+        try {
+            const result = await withTimeout(getNexusStatus({}), 20000, "读取 N 网配置超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "读取 N 网配置失败");
+            if (!mountedRef.current)
+                return;
+            const normalized = normalizeNexusStatus(result.data);
+            setStatus(normalized);
+            if (normalized.configured && normalized.valid) {
+                await runGameMatch();
+            }
+            else if (normalized.configured) {
+                setKeyOpen(true);
+            }
+        }
+        catch (err) {
+            if (mountedRef.current)
+                setStatusError(errorText(err));
+        }
+        finally {
+            if (mountedRef.current)
+                setStatusBusy(false);
+        }
+    }, [runGameMatch]);
+    SP_REACT.useEffect(() => {
+        void loadStatus();
+    }, [loadStatus]);
+    const onSaveKey = SP_REACT.useCallback(async () => {
+        const value = String(keyDraft || "").trim();
+        if (!value || keyBusy || statusBusy)
+            return;
+        setKeyBusy(true);
+        setKeyError("");
+        setStatusError("");
+        try {
+            const result = await withTimeout(setNexusApiKey({ api_key: value }), 30000, "保存 N 网 API Key 超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "保存 N 网 API Key 失败");
+            if (!mountedRef.current)
+                return;
+            const normalized = normalizeNexusStatus(result.data);
+            setStatus(normalized);
+            setKeyDraft("");
+            setKeyOpen(false);
+            setStatusMessage("N 网 API Key 已保存");
+            await runGameMatch();
+        }
+        catch (err) {
+            if (mountedRef.current)
+                setKeyError(errorText(err));
+        }
+        finally {
+            if (mountedRef.current)
+                setKeyBusy(false);
+        }
+    }, [keyBusy, keyDraft, runGameMatch, statusBusy]);
+    const onClearKey = SP_REACT.useCallback(async () => {
+        if (keyBusy)
+            return;
+        setKeyBusy(true);
+        setKeyError("");
+        setListError("");
+        try {
+            const result = await withTimeout(clearNexusApiKey({}), 15000, "清除 N 网 API Key 超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "清除 N 网 API Key 失败");
+            if (!mountedRef.current)
+                return;
+            setStatus(normalizeNexusStatus(result.data));
+            setGame(null);
+            setGameAuto(false);
+            setCandidates([]);
+            setCandidateOpen(false);
+            setListing(normalizeNexusListingPayload({}));
+            setSelected(null);
+            setDetail(null);
+            setPremiumState(null);
+            setInstalledIds({});
+            setStatusMessage("已清除 N 网 API Key");
+            setKeyOpen(false);
+        }
+        catch (err) {
+            if (mountedRef.current)
+                setKeyError(errorText(err));
+        }
+        finally {
+            if (mountedRef.current)
+                setKeyBusy(false);
+        }
+    }, [keyBusy]);
+    const onOpenKeyPage = SP_REACT.useCallback(() => {
+        openExternalUrl(NEXUS_API_KEY_PAGE);
+    }, []);
+    const onOpenCandidatePicker = SP_REACT.useCallback(() => {
+        if (matchBusy || listBusy)
+            return;
+        setCandidateFilter("");
+        setCandidateOpen(true);
+    }, [listBusy, matchBusy]);
+    const onPickGame = SP_REACT.useCallback((option) => {
+        if (!option || !option.domainName || listBusy)
+            return;
+        setGame(option);
+        setGameAuto(false);
+        setMatchError("");
+        setCandidateOpen(false);
+        setCandidateFilter("");
+        void runList(mode, 1, query, option);
+    }, [listBusy, mode, query, runList]);
+    const onSearch = SP_REACT.useCallback(() => {
+        if (!game || listBusy || installBusy)
+            return;
+        void runList(mode, 1, query, game);
+    }, [game, installBusy, listBusy, mode, query, runList]);
+    const onChangeMode = SP_REACT.useCallback((nextMode) => {
+        if (!game || listBusy || installBusy || mode === nextMode)
+            return;
+        void runList(nextMode, 1, query, game);
+    }, [game, installBusy, listBusy, mode, query, runList]);
+    const onPrevPage = SP_REACT.useCallback(() => {
+        if (!game || listBusy || installBusy || listing.page <= 1)
+            return;
+        void runList(mode, listing.page - 1, query, game);
+    }, [game, installBusy, listBusy, listing.page, mode, query, runList]);
+    const onNextPage = SP_REACT.useCallback(() => {
+        if (!game || listBusy || installBusy || !listing.next)
+            return;
+        void runList(mode, listing.next, query, game);
+    }, [game, installBusy, listBusy, listing.next, mode, query, runList]);
+    const loadDetail = SP_REACT.useCallback(async (entry) => {
+        if (!entry || !game)
+            return;
+        const requestSeq = detailSeqRef.current + 1;
+        detailSeqRef.current = requestSeq;
+        setSelected(entry);
+        setDetail(null);
+        setDetailError("");
+        setInstallError("");
+        setPremiumState(null);
+        setStatusMessage("");
+        setSelectedFileId(0);
+        setDetailBusy(true);
+        try {
+            const result = await withTimeout(getNexusMod({ game_domain: game.domainName, mod_id: entry.modId }), 30000, "读取 N 网 Mod 详情超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "读取 N 网 Mod 详情失败");
+            if (!mountedRef.current || detailSeqRef.current !== requestSeq)
+                return;
+            const normalized = normalizeNexusDetailPayload(result.data);
+            setDetail(normalized);
+            const preferredFile = normalized.files.find((item) => item.isPrimary && item.archive && !item.isOld)
+                || normalized.files.find((item) => item.archive && !item.isOld)
+                || normalized.files[0];
+            setSelectedFileId(preferredFile ? preferredFile.fileId : 0);
+        }
+        catch (err) {
+            if (mountedRef.current && detailSeqRef.current === requestSeq)
+                setDetailError(errorText(err));
+        }
+        finally {
+            if (mountedRef.current && detailSeqRef.current === requestSeq)
+                setDetailBusy(false);
+        }
+    }, [game]);
+    const onSelectMod = SP_REACT.useCallback((entry) => {
+        if (installBusy)
+            return;
+        void loadDetail(entry);
+    }, [installBusy, loadDetail]);
+    const onInstall = SP_REACT.useCallback(async () => {
+        if (!detail || !detail.modId || !game || installBusy || listBusy)
+            return;
+        setInstallBusy(true);
+        setInstallError("");
+        setPremiumState(null);
+        setStatusMessage("");
+        try {
+            const payload = {
+                game_id: gameId,
+                game_domain: game.domainName,
+                mod_id: detail.modId,
+                file_id: selectedFileId > 0 ? selectedFileId : "",
+            };
+            const result = await withTimeout(installNexusMod(payload), 360000, "从 N 网安装 Mod 超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "从 N 网安装 Mod 失败");
+            if (!mountedRef.current)
+                return;
+            const data = (result.data && typeof result.data === "object") ? result.data : {};
+            if (data.needs_premium) {
+                setPremiumState({
+                    pageUrl: String(data.page_url || detail.pageUrl || "").trim(),
+                    message: String(data.message || "").trim(),
+                });
+                return;
+            }
+            setInstalledIds((previous) => ({ ...previous, [String(detail.modId)]: true }));
+            const successText = String(data.message || "").trim() || `已从 N 网安装 Mod：${detail.name || detail.modId}`;
+            setStatusMessage(successText);
+            toaster.toast({ title: "freedeckCY", body: successText });
+            if (typeof props?.onInstalled === "function") {
+                try {
+                    await props.onInstalled();
+                }
+                catch {
+                    // 刷新 Mod 列表失败不影响安装成功提示。
+                }
+            }
+        }
+        catch (err) {
+            if (mountedRef.current)
+                setInstallError(errorText(err));
+        }
+        finally {
+            if (mountedRef.current)
+                setInstallBusy(false);
+        }
+    }, [detail, game, gameId, installBusy, listBusy, props?.onInstalled, selectedFileId]);
+    const onOpenPage = SP_REACT.useCallback((rawUrl) => {
+        const url = String(rawUrl || "").trim();
+        if (url.startsWith("https://"))
+            openExternalUrl(url);
+    }, []);
+    const filteredCandidates = SP_REACT.useMemo(() => {
+        const keyword = candidateFilter.trim().toLowerCase();
+        return candidates
+            .filter((option) => !keyword
+                || option.name.toLowerCase().includes(keyword)
+                || option.domainName.toLowerCase().includes(keyword))
+            .slice(0, 40);
+    }, [candidateFilter, candidates]);
+    const preferredDetailFile = SP_REACT.useMemo(() => {
+        if (!detail)
+            return null;
+        return detail.files.find((item) => item.fileId === selectedFileId) || null;
+    }, [detail, selectedFileId]);
+    const labelStyle = { fontSize: "11px", opacity: 0.72, flex: "0 0 auto" };
+    const infoStyle = { fontSize: "11px", lineHeight: 1.5, color: "#9eacbb", wordBreak: "break-word" };
+    const errorStyle = { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" };
+    const okStyle = { fontSize: "11px", lineHeight: 1.5, color: "#9fe6a8", wordBreak: "break-word" };
+    const chipStyle = { display: "inline-flex", alignItems: "center", gap: "4px", padding: "1px 8px", borderRadius: "999px", fontSize: "10px", fontWeight: 800, color: "#c3ccd6", background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.14)" };
+    const rowStyle = { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" };
+    const buttonStyle = { width: "auto", minWidth: "96px", flex: "0 0 auto" };
+    const wideButtonStyle = { width: "100%", textAlign: "left", padding: "8px 10px", minHeight: "30px", flex: "0 0 auto" };
+    const keyFormRows = [];
+    if (!status.configured || keyOpen) {
+        keyFormRows.push(SP_JSX.jsx(DFL.TextField, { label: "N 网 API Key", placeholder: "粘贴在 N 网申请的个人 API Key", value: keyDraft, disabled: keyBusy || statusBusy, onChange: (event) => { setKeyDraft(getTextFieldValue(event)); setKeyError(""); } }, "nexus_key_input"));
+        keyFormRows.push(SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onSaveKey(), disabled: !keyDraft.trim() || keyBusy || statusBusy, style: buttonStyle, children: keyBusy ? "正在保存..." : "校验并保存" }),
+                SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenKeyPage, disabled: keyBusy, style: buttonStyle, children: "申请 API Key" }),
+                status.configured ? SP_JSX.jsx(DFL.DialogButton, { onClick: () => setKeyOpen(false), disabled: keyBusy, style: buttonStyle, children: "收起 Key 输入" }) : null,
+            ] }, "nexus_key_actions"));
+    }
+    if (keyError)
+        keyFormRows.push(SP_JSX.jsx("div", { style: errorStyle, children: SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: keyError }) }, "nexus_key_error"));
+    const gameRows = [];
+    gameRows.push(SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }, children: [
+            SP_JSX.jsx("span", { style: labelStyle, children: "N 网游戏：" }),
+            game
+                ? SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+                        SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "12px", fontWeight: 700, wordBreak: "break-word" }, children: game.name }),
+                        SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "10px", opacity: 0.7 }, children: game.domainName }),
+                    ] })
+                : SP_JSX.jsx("span", { style: { fontSize: "11px", opacity: 0.8 }, children: "未选择" }),
+            gameAuto ? SP_JSX.jsx("span", { style: chipStyle, children: "已自动匹配" }) : null,
+            SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenCandidatePicker, disabled: matchBusy || listBusy || statusBusy, style: buttonStyle, children: matchBusy ? "匹配中..." : "选择游戏" }),
+            listing.searchUrl ? SP_JSX.jsx(DFL.DialogButton, { onClick: () => onOpenPage(listing.searchUrl), disabled: installBusy, style: buttonStyle, children: "在 N 网搜索" }) : null,
+        ] }, "nexus_game_row"));
+    if (matchError)
+        gameRows.push(SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: matchError }) }, "nexus_match_error"));
+    if (gameTitle)
+        gameRows.push(SP_JSX.jsxs("div", { style: { display: "flex", gap: "4px", fontSize: "10px", opacity: 0.7, flexWrap: "wrap" }, children: [SP_JSX.jsx("span", { children: "游戏标题：" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: gameTitle })] }, "nexus_game_title_label"));
+    if (candidateOpen) {
+        gameRows.push(SP_JSX.jsx(DFL.TextField, { label: "搜索 N 网游戏", placeholder: "输入游戏名称 / 域名", value: candidateFilter, disabled: matchBusy || listBusy, onChange: (event) => setCandidateFilter(getTextFieldValue(event)) }, "nexus_candidate_filter"));
+        gameRows.push(SP_JSX.jsx(DFL.Focusable, { className: "fdc-nexus-games", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "6px", width: "100%", maxHeight: "200px", overflowY: "auto" }, children: filteredCandidates.length === 0
+                ? SP_JSX.jsx("div", { style: infoStyle, children: "没有匹配的游戏" })
+                : filteredCandidates.map((option) => (SP_JSX.jsx(DFL.Focusable, { onClick: () => onPickGame(option), onActivate: () => onPickGame(option), style: { ...wideButtonStyle, display: "flex", flexDirection: "column", gap: "1px", border: "1px solid rgba(255,255,255,0.10)", borderRadius: "8px", background: "rgba(255,255,255,0.03)" }, children: [
+                        SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontWeight: 700, wordBreak: "break-word" }, children: option.name }),
+                        SP_JSX.jsxs("span", { style: { fontSize: "10px", opacity: 0.7 }, children: [SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: option.domainName }), option.genre ? SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: ` · ${option.genre}` }) : null] }),
+                    ] }, `nexus_game_${option.domainName}`))) }, "nexus_game_choices"));
+        gameRows.push(SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: SP_JSX.jsx(DFL.DialogButton, { onClick: () => setCandidateOpen(false), disabled: matchBusy, style: buttonStyle, children: "收起游戏列表" }) }, "nexus_game_close"));
+    }
+    const modeRows = SP_JSX.jsxs(DFL.Focusable, { className: "fdc-nexus-toolbar", "flow-children": "row", style: rowStyle, children: [
+            SP_JSX.jsx(DFL.DialogButton, { onClick: () => onChangeMode("latest"), disabled: !game || listBusy || installBusy || mode === "latest", style: buttonStyle, children: "最新发布" }),
+            SP_JSX.jsx(DFL.DialogButton, { onClick: () => onChangeMode("trending"), disabled: !game || listBusy || installBusy || mode === "trending", style: buttonStyle, children: "热门" }),
+            SP_JSX.jsx(DFL.DialogButton, { onClick: () => onChangeMode("updated"), disabled: !game || listBusy || installBusy || mode === "updated", style: buttonStyle, children: "最近更新" }),
+            listing.results.length > 0 ? SP_JSX.jsxs("span", { style: { fontSize: "11px", opacity: 0.78 }, children: [translateString("共 "), String(listing.results.length), translateString(" 条")] }) : null,
+            listing.filtered ? SP_JSX.jsx("span", { style: chipStyle, children: "已按关键词过滤" }) : null,
+        ] }, "nexus_mode_toolbar");
+    const resultRows = listing.results.map((entry) => {
+        const isSelected = Boolean(selected && selected.modId === entry.modId);
+        const installedEntry = Boolean(installedIds[String(entry.modId)]);
+        return SP_JSX.jsx(DFL.Focusable, {
+            onClick: () => onSelectMod(entry),
+            onActivate: () => onSelectMod(entry),
+            style: { ...wideButtonStyle, display: "flex", border: isSelected ? "1px solid rgba(101,214,192,0.55)" : "1px solid rgba(255,255,255,0.10)", borderRadius: "10px", background: isSelected ? "rgba(101,214,192,0.10)" : "rgba(255,255,255,0.04)" },
+            children: SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", width: "100%", minWidth: 0, alignItems: "center" }, children: [
+                    entry.pictureUrl ? SP_JSX.jsx("img", { src: entry.pictureUrl, alt: "", style: { width: "40px", height: "40px", borderRadius: "6px", objectFit: "cover", flex: "0 0 auto" }, onError: (event) => { event.currentTarget.style.display = "none"; } }) : null,
+                    SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "2px", minWidth: 0, flex: "1 1 auto", textAlign: "left" }, children: [
+                            SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", alignItems: "baseline", flexWrap: "wrap", minWidth: 0 }, children: [
+                                    SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "12px", fontWeight: 700, wordBreak: "break-word" }, children: entry.name }),
+                                    entry.author ? SP_JSX.jsxs("span", { style: { fontSize: "10px", opacity: 0.72 }, children: [SP_JSX.jsx("span", { children: "作者：" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: entry.author })] }) : null,
+                                    entry.adult ? SP_JSX.jsx("span", { style: { ...chipStyle, color: "#ffd479" }, children: "成人内容" }) : null,
+                                    installedEntry ? SP_JSX.jsx("span", { style: { padding: "1px 8px", borderRadius: "999px", fontSize: "10px", fontWeight: 800, color: "#dff7e4", background: "rgba(20,105,56,0.72)", border: "1px solid rgba(160,255,190,0.42)" }, children: "已安装" }) : null,
+                                ] }),
+                            entry.summary ? SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.4, opacity: 0.78, maxHeight: "32px", overflow: "hidden", wordBreak: "break-word" }, children: entry.summary }) : null,
+                            SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", flexWrap: "wrap", fontSize: "10px", opacity: 0.7 }, children: [
+                                    entry.downloads > 0 ? SP_JSX.jsxs("span", { children: ["下载量 ", thunderstoreCountText(entry.downloads)] }) : null,
+                                    entry.updated ? SP_JSX.jsxs("span", { children: ["更新 ", formatBackupTimeText(entry.updated)] }) : null,
+                                    entry.version ? SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: entry.version }) : null,
+                                ] }),
+                        ] }),
+                ] }),
+        }, `nexus_mod_${entry.modId}`);
+    });
+    const detailRows = [];
+    if (detailBusy) {
+        detailRows.push(SP_JSX.jsx("div", { style: infoStyle, children: "正在加载详情..." }, "nexus_detail_loading"));
+    }
+    else if (detailError) {
+        detailRows.push(SP_JSX.jsx("div", { key: "nexus_detail_error", style: errorStyle, children: SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: detailError }) }));
+    }
+    else if (detail) {
+        const fileRows = detail.files.length === 0
+            ? [SP_JSX.jsx("div", { key: "nexus_files_empty", style: infoStyle, children: "暂无文件" })]
+            : detail.files.slice(0, 20).map((file) => {
+                const isPicked = file.fileId === selectedFileId;
+                return SP_JSX.jsx(DFL.Focusable, { onClick: () => setSelectedFileId(file.fileId), onActivate: () => setSelectedFileId(file.fileId), style: { ...wideButtonStyle, display: "flex", alignItems: "center", gap: "8px", border: isPicked ? "1px solid rgba(101,214,192,0.55)" : "1px solid rgba(255,255,255,0.10)", borderRadius: "8px", background: isPicked ? "rgba(101,214,192,0.10)" : "rgba(255,255,255,0.03)" }, children: [
+                        SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", minWidth: 0, flex: "1 1 auto", wordBreak: "break-word" }, children: file.fileName }),
+                        file.categoryName ? SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { ...chipStyle, flex: "0 0 auto" }, children: file.categoryName }) : null,
+                        file.sizeBytes > 0 ? SP_JSX.jsx("span", { style: { fontSize: "10px", opacity: 0.72, flex: "0 0 auto" }, children: formatBytesText(file.sizeBytes) }) : null,
+                        file.isPrimary ? SP_JSX.jsx("span", { style: chipStyle, children: "主文件" }) : null,
+                    ] }, `nexus_file_${file.fileId}`);
+            });
+        detailRows.push(SP_JSX.jsxs("div", { className: "fdc-nexus-detail", style: { display: "flex", flexDirection: "column", gap: "6px", width: "100%", padding: "10px 12px", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "10px", background: "rgba(255,255,255,0.05)" }, children: [
+                SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", alignItems: "center", minWidth: 0 }, children: [
+                        detail.pictureUrl ? SP_JSX.jsx("img", { src: detail.pictureUrl, alt: "", style: { width: "120px", height: "68px", borderRadius: "8px", objectFit: "cover", flex: "0 0 auto" }, onError: (event) => { event.currentTarget.style.display = "none"; } }) : null,
+                        SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "2px", minWidth: 0 }, children: [
+                                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "13px", fontWeight: 700, wordBreak: "break-word" }, children: detail.name }),
+                                detail.author ? SP_JSX.jsxs("span", { style: { fontSize: "11px", opacity: 0.72 }, children: [SP_JSX.jsx("span", { children: "作者：" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: detail.author })] }) : null,
+                                detail.adult ? SP_JSX.jsx("span", { style: chipStyle, children: "成人内容" }) : null,
+                            ] }),
+                    ] }),
+                detail.summary ? SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.9, wordBreak: "break-word" }, children: detail.summary }) : null,
+                detail.description ? SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.82, maxHeight: "120px", overflowY: "auto", wordBreak: "break-word", whiteSpace: "pre-wrap" }, children: detail.description }) : SP_JSX.jsx("div", { style: infoStyle, children: "暂无描述" }),
+                SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", flexWrap: "wrap", fontSize: "11px", opacity: 0.8 }, children: [
+                        detail.downloads > 0 ? SP_JSX.jsxs("span", { children: ["下载量 ", thunderstoreCountText(detail.downloads)] }) : null,
+                        detail.updated ? SP_JSX.jsxs("span", { children: ["更新时间 ", formatBackupTimeText(detail.updated)] }) : null,
+                        detail.version ? SP_JSX.jsxs("span", { children: ["版本：", SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: detail.version })] }) : null,
+                    ] }),
+                SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "4px", width: "100%" }, children: [
+                        SP_JSX.jsx("div", { style: labelStyle, children: "选择文件" }),
+                        SP_JSX.jsx(DFL.Focusable, { className: "fdc-nexus-files", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "4px", width: "100%", maxHeight: "150px", overflowY: "auto" }, children: fileRows }, "nexus_files"),
+                    ] }),
+                detail.warnings.length > 0 ? detail.warnings.slice(0, 3).map((item, warningIndex) => (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "10px", lineHeight: 1.45, color: "#ffd479", wordBreak: "break-word" }, children: `• ${item}` }, `nexus_warning_${warningIndex}`))) : null,
+                SP_JSX.jsx("div", { style: premiumState ? { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" } : { display: "none" }, children: premiumState ? SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: premiumState.message || "该文件需要 N 网 Premium，无法直接下载。" }) : null }),
+                premiumState ? SP_JSX.jsxs(DFL.Focusable, { className: "fdc-nexus-premium-actions", "flow-children": "row", style: rowStyle, children: [
+                        SP_JSX.jsx("span", { style: { fontSize: "11px", color: "#ffd479" }, children: "需要 N 网 Premium" }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => onOpenPage(premiumState.pageUrl || detail.pageUrl), disabled: installBusy, style: buttonStyle, children: "打开 N 网页面" }),
+                    ] }, "nexus_premium_actions") : null,
+                SP_JSX.jsxs(DFL.Focusable, { className: "fdc-nexus-detail-actions", "flow-children": "row", style: rowStyle, children: [
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onInstall(), disabled: installBusy || listBusy || detail.files.length === 0, style: buttonStyle, children: installBusy ? "正在安装..." : (installedIds[String(detail.modId)] ? "重新安装" : "安装") }),
+                        preferredDetailFile && preferredDetailFile.fileName ? SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "10px", opacity: 0.7 }, children: preferredDetailFile.fileName }) : null,
+                        detail.pageUrl ? SP_JSX.jsx(DFL.DialogButton, { onClick: () => onOpenPage(detail.pageUrl), disabled: installBusy, style: buttonStyle, children: "打开 Mod 页面" }) : null,
+                    ] }, "nexus_detail_actions"),
+            ] }, "nexus_detail"));
+    }
+    return (SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-nexus-market", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(760px, 92vw)", maxHeight: "72vh", overflowY: "auto", padding: "4px 2px 10px", fontSize: "12px", color: "#eaf2fa" }, children: SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+                SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }, children: [
+                        SP_JSX.jsx("span", { style: labelStyle, children: "N 网 Nexus：" }),
+                        status.configured
+                            ? SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+                                    SP_JSX.jsx("span", { style: { fontSize: "11px" }, children: "已配置" }),
+                                    status.keyTail ? SP_JSX.jsxs("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "10px", opacity: 0.7 }, children: ["（尾号 ", status.keyTail, "）"] }) : null,
+                                    status.user.name ? SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", opacity: 0.8 }, children: status.user.name }) : null,
+                                    status.user.isPremium ? SP_JSX.jsx("span", { style: { ...chipStyle, color: "#dff7e4" }, children: "Premium" }) : SP_JSX.jsx("span", { style: chipStyle, children: "免费账号" }),
+                                ] })
+                            : SP_JSX.jsx("span", { style: { fontSize: "11px", opacity: 0.8 }, children: "未配置" }),
+                        status.valid ? SP_JSX.jsx("span", { style: { ...chipStyle, color: "#9fe6a8" }, children: "Key 有效" }) : null,
+                        status.configured ? SP_JSX.jsx(DFL.DialogButton, { onClick: () => setKeyOpen((previous) => !previous), disabled: keyBusy || statusBusy, style: buttonStyle, children: keyOpen ? "收起 Key 输入" : "更换 Key" }) : null,
+                        status.configured ? SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onClearKey(), disabled: keyBusy || statusBusy, style: buttonStyle, children: "清除 Key" }) : null,
+                    ] }),
+                statusBusy ? SP_JSX.jsx("div", { style: infoStyle, children: "正在检查 N 网配置..." }) : null,
+                statusError ? SP_JSX.jsx("div", { style: errorStyle, children: SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: statusError }) }) : null,
+                !status.configured && !statusBusy ? SP_JSX.jsx("div", { style: infoStyle, children: "N 网需要免费申请个人 API Key 才能浏览与安装 Mod。Key 只保存在本机插件设置目录（权限 0600），不会上传；免费账号下载直链会被 N 网拒绝，需要 Premium 或打开网页手动下载。" }) : null,
+                !status.configured && !statusBusy ? SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenKeyPage, disabled: keyBusy, style: buttonStyle, children: "打开 N 网 API Key 申请页" }),
+                    ] }, "nexus_apply_actions") : null,
+                ...keyFormRows,
+                status.configured && !status.valid && status.error && !statusBusy ? SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: status.error }) }) : null,
+                status.configured && status.valid ? SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+                        ...gameRows,
+                        matchBusy && !game ? SP_JSX.jsx("div", { style: infoStyle, children: "正在匹配 N 网游戏..." }) : null,
+                        SP_JSX.jsx(DFL.TextField, { label: "搜索 N 网 Mod", placeholder: "输入 Mod 名称 / 关键词", value: query, disabled: listBusy || installBusy || !game, onChange: (event) => setQuery(getTextFieldValue(event)), onKeyDown: (event) => { if (event.key === "Enter") { event.preventDefault?.(); onSearch(); } } }, "nexus_query_input"),
+                        SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                                SP_JSX.jsx(DFL.DialogButton, { onClick: onSearch, disabled: listBusy || installBusy || !game, style: buttonStyle, children: listBusy ? "搜索中..." : "搜索" }),
+                                modeRows,
+                            ] }, "nexus_search_actions"),
+                        mode === "updated" ? SP_JSX.jsx("div", { style: infoStyle, children: "最近更新需要逐个补全 Mod 详情，列表加载可能稍慢。" }) : null,
+                        listing.fallback === "latest" ? SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: "热门接口不可用，已回退到最新发布。" }) : null,
+                        listBusy && listing.results.length === 0 ? SP_JSX.jsx("div", { style: infoStyle, children: "正在读取 N 网 Mod 列表..." }) : null,
+                        listError ? SP_JSX.jsx("div", { style: errorStyle, children: SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: listError }) }) : null,
+                        !game && !matchBusy ? SP_JSX.jsx("div", { style: infoStyle, children: "请先选择 N 网游戏，再浏览 Mod。" }) : null,
+                        !listBusy && !listError && game && listing.results.length === 0 ? SP_JSX.jsx("div", { style: infoStyle, children: query ? "没有匹配的 Mod，可打开 N 网搜索页查看更多。" : "暂无 Mod" }) : null,
+                        resultRows.length > 0 ? SP_JSX.jsx(DFL.Focusable, { className: "fdc-nexus-results", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "8px", width: "100%" }, children: resultRows }, "nexus_results") : null,
+                        ...detailRows,
+                        installError ? SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", alignItems: "baseline", flexWrap: "wrap", fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: [SP_JSX.jsx("span", { style: { flex: "0 0 auto" }, children: "安装失败：" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0 }, children: installError })] }) : null,
+                        statusMessage ? SP_JSX.jsx("div", { style: okStyle, children: SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: statusMessage }) }) : null,
+                        SP_JSX.jsxs(DFL.Focusable, { className: "fdc-nexus-actions", "flow-children": "row", style: { ...rowStyle, justifyContent: "space-between" }, children: [
+                                SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                                        SP_JSX.jsx(DFL.DialogButton, { onClick: onPrevPage, disabled: listBusy || installBusy || listing.page <= 1, style: buttonStyle, children: "上一页" }),
+                                        SP_JSX.jsx(DFL.DialogButton, { onClick: onNextPage, disabled: listBusy || installBusy || !listing.next, style: buttonStyle, children: "下一页" }),
+                                        SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, disabled: installBusy, style: buttonStyle, children: "关闭" }),
+                                    ] }),
+                                SP_JSX.jsx("span", { style: { fontSize: "10px", opacity: 0.7 }, children: listing.page >= 1 ? `第 ${listing.page} 页` : "" }),
+                            ] }, "nexus_actions"),
+                    ] }) : null,
+                SP_JSX.jsx("div", { style: infoStyle, children: "Mod 来自 Nexus Mods（N 网），可能包含可执行代码；安装前请确认文件与来源，只安装可信来源。" }),
+            ] }) }));
+}
 function GameModSection({ item, installed }) {
     const gameId = String(item?.game_id || "").trim();
     const modGameTitle = String(item?.title || "").trim();
@@ -8502,6 +9227,38 @@ function GameModSection({ item, installed }) {
                 },
             }), undefined, {
                 strTitle: translateString("香蕉网 Mod 市场"),
+                bNeverPopOut: true,
+                fnOnClose: () => {
+                    modal = null;
+                },
+            });
+        }
+        catch (err) {
+            toastError(err);
+        }
+    }, [addBusy, busyKey, gameId, item, load, loadDependencies, urlBusy]);
+    // N 网（Nexus Mods）原生市场：API Key 配置 / 游戏匹配 / 列表 / 详情 / 安装。
+    const onOpenNexusMarket = SP_REACT.useCallback(() => {
+        if (!gameId || addBusy || urlBusy || Boolean(busyKey))
+            return;
+        let modal = null;
+        try {
+            modal = DFL.showModal(SP_JSX.jsx(NexusMarketModal, {
+                gameId,
+                gameTitle: String(item?.title || ""),
+                onInstalled: async () => {
+                    await Promise.all([load(), loadDependencies()]);
+                },
+                onClose: () => {
+                    try {
+                        modal?.Close();
+                    }
+                    catch {
+                        // 忽略关闭失败。
+                    }
+                },
+            }), undefined, {
+                strTitle: translateString("N 网市场"),
                 bNeverPopOut: true,
                 fnOnClose: () => {
                     modal = null;
@@ -9549,6 +10306,7 @@ function GameModSection({ item, installed }) {
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onToggleUrlInstall, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy, style: buttonStyle, children: "从链接安装" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenThunderstoreMarket, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "Thunderstore 市场" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenGamebananaMarket, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "香蕉网 Mod" }),
+                                    SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenNexusMarket, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "N网 Nexus" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: openNexusSearch, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "N网搜索" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: openSteamWorkshop, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "Steam 创意工坊" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onRefreshAll, disabled: loading || addBusy || urlBusy || Boolean(busyKey) || Boolean(profileBusy), style: buttonStyle, children: loading ? "刷新中..." : "刷新" }),

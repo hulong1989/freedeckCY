@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import gzip
 import hashlib
 import io
 import json
@@ -269,6 +270,53 @@ def _restore_catalog_target(target_path: str, backup_path: str, link_target: str
 
 class CatalogFlowMixin:
     """Domain mixin; inherited by TianyiService."""
+
+    async def restore_bundled_catalog_seed(self) -> bool:
+        """目录为空且远程更新失败时，用安装包内的离线目录种子兜底。"""
+        if getattr(self.catalog, "entries", None):
+            return False
+        if str(os.environ.get("FREEDECKCY_DISABLE_CATALOG_SEED", "") or "").strip().lower() in {"1", "true", "yes"}:
+            return False
+        seed_path = Path(__file__).resolve().parent.parent / "defaults" / "tianyi_catalog" / "catalog-seed.csv.gz"
+        try:
+            if not seed_path.is_file():
+                return False
+            data = await asyncio.to_thread(seed_path.read_bytes)
+            csv_data = await asyncio.to_thread(gzip.decompress, data)
+            validation = self._validate_catalog_csv(csv_data)
+            if int(validation.get("row_count", 0) or 0) <= 0:
+                config.logger.warning("内置目录种子无有效行: %s", seed_path)
+                return False
+            state_dir = os.path.dirname(self.store.state_file)
+            target_path = os.path.join(state_dir, "catalog.csv")
+            os.makedirs(state_dir, exist_ok=True)
+            await asyncio.to_thread(self._atomic_write_catalog_bytes, target_path, csv_data)
+            await asyncio.to_thread(self.catalog.load)
+            total = len(getattr(self.catalog, "entries", []) or [])
+            config.logger.info("已加载内置离线目录种子: rows=%s total=%s", validation.get("row_count", 0), total)
+            return total > 0
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            config.logger.warning("加载内置目录种子失败: %s", exc)
+            return False
+
+    def _atomic_write_catalog_bytes(self, target_path: str, data: bytes) -> None:
+        directory = os.path.dirname(target_path)
+        fd, temp_path = tempfile.mkstemp(prefix=".catalog_seed_", suffix=".csv", dir=directory)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(temp_path, 0o600)
+            os.replace(temp_path, target_path)
+        finally:
+            if os.path.exists(temp_path):
+                try:
+                    os.unlink(temp_path)
+                except OSError:
+                    pass
 
     async def _auto_update_catalog(self, url: str) -> None:
         """后台检查并更新服务器目录；失败只记日志，不阻塞插件启动。"""

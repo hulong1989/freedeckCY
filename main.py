@@ -2120,6 +2120,122 @@ class Plugin:
         except Exception as exc:
             return self._feature_error(exc)
 
+    # ------------------- Nexus Mods（N 网）Mod 市场 -------------------
+
+    async def get_nexus_status(self, payload=None) -> dict:
+        """N 网配置状态（是否配置 / Key 是否有效 / 用户 / 游戏数 / 尾号后 4 位）。
+
+        绝不返回完整 API Key；未配置时 ``configured=False``。
+        """
+        try:
+            data = await self._get_tianyi_service().get_nexus_status()
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def set_nexus_api_key(self, payload=None, api_key: str = "") -> dict:
+        """校验并保存 N 网 API Key（只落盘到插件设置目录 nexus.json，0600）。"""
+        try:
+            if isinstance(payload, dict):
+                api_key = str(payload.get("api_key", api_key) or "")
+            elif isinstance(payload, str) and not api_key:
+                api_key = payload
+            data = await self._get_tianyi_service().set_nexus_api_key(api_key=api_key)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def clear_nexus_api_key(self, payload=None) -> dict:
+        """清除本机保存的 N 网 API Key。"""
+        try:
+            data = await self._get_tianyi_service().clear_nexus_api_key()
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def search_nexus_games(self, payload=None, title: str = "") -> dict:
+        """按游戏标题匹配 N 网游戏，返回 ``match`` 与候选 ``candidates``。"""
+        try:
+            if isinstance(payload, dict):
+                title = str(payload.get("title", title) or "")
+            elif isinstance(payload, str) and not title:
+                title = payload
+            data = await self._get_tianyi_service().search_nexus_games(title=title)
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def list_nexus_mods(
+        self,
+        payload=None,
+        game_domain: str = "",
+        mode: str = "latest",
+        page: int = 1,
+        query: str = "",
+        period: str = "1w",
+    ) -> dict:
+        """列出 N 网 Mod（latest / trending / updated，客户端关键词过滤 + 分页）。"""
+        try:
+            if isinstance(payload, dict):
+                game_domain = str(payload.get("game_domain", game_domain) or "")
+                mode = str(payload.get("mode", mode) or "latest")
+                page = payload.get("page", page)
+                query = str(payload.get("query", query) or "")
+                period = str(payload.get("period", period) or "1w")
+            data = await self._get_tianyi_service().list_nexus_mods(
+                game_domain=game_domain,
+                mode=mode,
+                page=page,
+                query=query,
+                period=period,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def get_nexus_mod(self, payload=None, game_domain: str = "", mod_id: str = "") -> dict:
+        """N 网 Mod 详情 + 文件列表。"""
+        try:
+            if isinstance(payload, dict):
+                game_domain = str(payload.get("game_domain", game_domain) or "")
+                mod_id = str(payload.get("mod_id", mod_id) or "")
+            data = await self._get_tianyi_service().get_nexus_mod(
+                game_domain=game_domain,
+                mod_id=mod_id,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def install_nexus_mod(
+        self,
+        payload=None,
+        game_id: str = "",
+        game_domain: str = "",
+        mod_id: str = "",
+        file_id: str = "",
+    ) -> dict:
+        """从 N 网安装 Mod 到指定游戏（Premium 直链复用 URL 安装链路）。
+
+        非 Premium / 无权限时返回 ``needs_premium=True`` 与 ``page_url``（成功外壳），
+        UI 据此展示「打开 N 网页面」按钮。
+        """
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                game_domain = str(payload.get("game_domain", game_domain) or "")
+                mod_id = str(payload.get("mod_id", mod_id) or "")
+                file_id = str(payload.get("file_id", file_id) or "")
+            data = await self._get_tianyi_service().install_nexus_mod(
+                game_id=game_id,
+                game_domain=game_domain,
+                mod_id=mod_id,
+                file_id=file_id,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
     async def set_tianyi_game_mod_enabled(
         self,
         payload=None,
