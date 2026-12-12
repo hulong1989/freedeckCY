@@ -1,3 +1,7 @@
+## v0.58.9
+
+- Added Nexus Mods search and Steam Workshop shortcuts in the mod market.
+
 ## v0.58.8
 
 - Added the GameBanana mod market: game auto-match, search/pagination, details/file selection, NSFW filtering and one-click install alongside Thunderstore.

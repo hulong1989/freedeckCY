@@ -7790,6 +7790,20 @@ function GamebananaMarketModal(props) {
 }
 function GameModSection({ item, installed }) {
     const gameId = String(item?.game_id || "").trim();
+    const modGameTitle = String(item?.title || "").trim();
+    const modSteamAppId = String(item?.steam_appid || item?.steamAppId || "").trim();
+    const openNexusSearch = SP_REACT.useCallback(() => {
+        if (!modGameTitle)
+            return;
+        openExternalUrl(`https://www.nexusmods.com/search/?gsearch=${encodeURIComponent(modGameTitle)}`);
+    }, [modGameTitle]);
+    const openSteamWorkshop = SP_REACT.useCallback(() => {
+        const query = encodeURIComponent(modGameTitle || "");
+        const url = modSteamAppId
+            ? `https://steamcommunity.com/workshop/browse/?appid=${encodeURIComponent(modSteamAppId)}&browsesort=trend&section=readytouseitems`
+            : `https://steamcommunity.com/workshop/browse/?searchtext=${query}&browsesort=trend&section=readytouseitems`;
+        openExternalUrl(url);
+    }, [modGameTitle, modSteamAppId]);
     const [loading, setLoading] = SP_REACT.useState(Boolean(gameId));
     const [error, setError] = SP_REACT.useState("");
     const [data, setData] = SP_REACT.useState(null);
@@ -9535,6 +9549,8 @@ function GameModSection({ item, installed }) {
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onToggleUrlInstall, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy, style: buttonStyle, children: "从链接安装" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenThunderstoreMarket, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "Thunderstore 市场" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenGamebananaMarket, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "香蕉网 Mod" }),
+                                    SP_JSX.jsx(DFL.DialogButton, { onClick: openNexusSearch, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "N网搜索" }),
+                                    SP_JSX.jsx(DFL.DialogButton, { onClick: openSteamWorkshop, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "Steam 创意工坊" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onRefreshAll, disabled: loading || addBusy || urlBusy || Boolean(busyKey) || Boolean(profileBusy), style: buttonStyle, children: loading ? "刷新中..." : "刷新" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onRestoreVanilla, disabled: !canManage || actionBusy || mods.length === 0, style: buttonStyle, children: "恢复原版" }),
                                 ] }) }),
