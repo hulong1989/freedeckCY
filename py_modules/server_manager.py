@@ -175,6 +175,21 @@ def _normalize_port(port: int) -> int:
     return value
 
 
+def _pick_fallback_port(preferred: int, attempts: int = 50) -> int:
+    """首选端口被占用时，顺序尝试相邻端口；全部占用返回 0。"""
+    start = max(1, min(65535, int(preferred)))
+    for offset in range(1, max(1, int(attempts)) + 1):
+        candidate = start + offset
+        if candidate > 65535:
+            break
+        try:
+            if not utils.is_port_in_use(candidate):
+                return candidate
+        except Exception:
+            continue
+    return 0
+
+
 async def start_server(plugin: Any, port: int = config.DEFAULT_SERVER_PORT) -> dict:
     """启动本地 HTTP 服务。"""
     try:
@@ -202,8 +217,16 @@ async def _start_server_locked(plugin: Any, target_port: int) -> dict:
         await _cleanup_server(plugin)
 
     if utils.is_port_in_use(target_port):
-        config.logger.warning("Local web start rejected: port %s already in use", target_port)
-        return {"status": "error", "message": f"端口 {target_port} 已被占用"}
+        fallback = _pick_fallback_port(target_port)
+        if fallback:
+            config.logger.warning(
+                "Local web port %s already in use; fallback to %s", target_port, fallback
+            )
+            target_port = fallback
+            plugin.server_port = fallback
+        else:
+            config.logger.warning("Local web start rejected: port %s already in use", target_port)
+            return {"status": "error", "message": f"端口 {target_port} 已被占用"}
 
     try:
         plugin.server_port = target_port

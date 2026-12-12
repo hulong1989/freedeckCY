@@ -1,3 +1,7 @@
+## v0.58.7
+
+- Fixed QR-login/local Web port conflicts: when the preferred port is busy, automatically pick and persist a nearby free port instead of failing.
+
 ## v0.58.6
 
 - Thunderstore one-click dependency install: recursive dependency tree, topological ordering, cycle/depth guards, installed/version handling, failure details and progress.
