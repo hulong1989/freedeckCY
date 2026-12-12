@@ -10,7 +10,7 @@
 > its version numbers start at **0.1.0** and are currently at **0.58.2**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
 > Differences from upstream (already aligned / stronger here / not adopted) are documented in [docs/ARCHITECTURE.en.md](docs/ARCHITECTURE.en.md) §13.
 >
-> QQ group: **1136434612** (usage discussion / issue reports; please mention freedeckCY when joining)
+> Community: see Issues / Discussions
 
 freedeckCY is a game-library downloader for **Steam Deck and Windows**: start from a community-maintained catalog, then browse → download from Tianyi / Baidu / Quark / Xunlei Drive → extract and install → add to the Steam library, with emulators, BIOS/firmware, save vault and cloud saves, game updates, community ratings and auto-updates.
 
@@ -26,8 +26,8 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 - **Saves & community**: Save Vault snapshots, per-game cloud saves, cross-device sync, ratings/comments and shared launch profiles.
 - **Maintenance**: signed catalogs, game update detection, auto-update, diagnostics and backups.
 
-> Web: <http://171.215.30.40:8088> (catalog, submissions, accounts, cloud saves, community, covers and update delivery)
-> Current versions: plugin **0.58.2** / Windows **0.12.25** / Web **1.76.0**
+> Web: <https://<your-freedeckcy-server>> (catalog, submissions, accounts, cloud saves, community, covers and update delivery)
+> Current versions: plugin **0.58.2** / Windows **0.12.26** / Web **1.76.0**
 
 > ⚠️ **Disclaimer**
 > This project collects game resource share links from the Internet; it constitutes **distribution of pirated resources**, violates cloud-drive terms of service, and involves copyright risk. The engineering work in this repository only covers dependencies, packaging, bug fixes, documentation and tests, and does **not recommend or endorse** deploying or using it on actual devices. Please support genuine copies.

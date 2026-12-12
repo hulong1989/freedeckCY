@@ -1,11 +1,11 @@
 > Windows 客户端源代码不在本仓库；这里同步当前 Windows 端软件说明、架构、数据目录与发布信息。
-> 当前版本：Win **0.12.25** / 插件 **0.58.2** / Web **1.76.0**
+> 当前版本：Win **0.12.26** / 插件 **0.58.2** / Web **1.76.0**
 
 # freedeckCY Windows
 
 Windows 桌面客户端，功能对齐 freedeckCY Decky 插件与 Web 游戏库。
 
-**当前版本：0.12.25**
+**当前版本：0.12.26**
 
 ## 软件简介
 
@@ -26,7 +26,7 @@ freedeckCY Windows 是面向 PC 的游戏库与下载客户端：
 - 安全自动更新：签名清单、SHA256、Authenticode 校验、失败重试与日志
 - 目录封面代理、自动生成封面兜底
 
-Web 系统：<http://171.215.30.40:8088>
+Web 系统：<https://<your-freedeckcy-server>>
 
 ## 技术架构
 

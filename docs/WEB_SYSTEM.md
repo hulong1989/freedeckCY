@@ -6,7 +6,7 @@
 freedeckCY 的 Web 服务端，为 Windows 客户端与 Steam Deck Decky 插件提供统一的游戏目录、账号、云存档与更新分发。
 
 **当前版本：1.76.0**  
-**线上地址：<http://171.215.30.40:8088>**
+**线上地址：<https://<your-freedeckcy-server>>**
 
 ## 软件简介
 
@@ -82,7 +82,7 @@ server {
   - 品牌首页 + 实时目录统计
   - 「游戏目录」可搜索标题/英文名/game_id、按平台筛选；只展示元数据，不返回下载链接
   - 提交表单分区填写，自动识别天翼/百度链接、名称查重、草稿自动保存、提交编号复制
-- 管理页：`https://submit.example.com/canyue1989`
+- 管理页：`https://submit.example.com/<admin-path>`
   - 用 `.env` 里的管理员用户名/密码登录
   - 侧边栏：仪表盘 / 提交审核 / 游戏目录 / 插件更新 / 社区管理 / 配置分享 / 账号管理 / 系统
   - 仪表盘聚合目录、待审核、通过/拒绝、评论/举报/封禁/待审配置/用户统计与平台分布
@@ -128,14 +128,14 @@ server {
 4. 完成后访问：
 
    ```text
-   http://你的公网IP:8088/
-   http://你的公网IP:8088/canyue1989
+   https://<your-freedeckcy-server>/
+   https://<your-freedeckcy-server>/<admin-path>
    ```
 
 5. 插件目录地址：
 
    ```text
-   http://你的公网IP:8088/catalog.csv
+   https://<your-freedeckcy-server>/catalog.csv
    ```
 
 如果 8088 被占用，用记事本打开 `install.bat`，把：
@@ -192,7 +192,7 @@ uninstall.bat
    ```text
    目标 URL：http://127.0.0.1:8080
    ```
-4. 申请 SSL，访问 `/` 和 `/canyue1989`。
+4. 申请 SSL，访问 `/` 和 `/<admin-path>`。
 
 如果面板 Python 项目需要填写启动命令：
 
@@ -225,7 +225,7 @@ bash /www/wwwroot/freedeck-submit-web/start.sh
        proxy_set_header X-Forwarded-Proto $scheme;
    }
    ```
-6. 小皮面板申请 SSL，访问 `/canyue1989` 登录。
+6. 小皮面板申请 SSL，访问 `/<admin-path>` 登录。
 
 > Windows 下如果 `python` 命令不可用，把 Python 安装目录和 `Scripts` 加入 PATH，或把 `start.bat` 里的 `python` 改成绝对路径。
 
@@ -277,14 +277,14 @@ data/
 - `POST /api/admin/update/asset/{filename}`：上传更新包（管理员）
 - `POST /api/admin/update/publish`：发布版本（管理员）
 
-后台 `/canyue1989` 登录后，在「插件更新」面板填写版本号、说明，选择 x86_64 / ARM64 两个 zip，点击「上传并发布更新」。
+后台 `/<admin-path>` 登录后，在「插件更新」面板填写版本号、说明，选择 x86_64 / ARM64 两个 zip，点击「上传并发布更新」。
 
 也可以在电脑上运行：
 
 ```bash
 python tools/publish_update.py \
-  --server http://171.215.30.40:8088 \
-  --admin-path canyue1989 --username admin \
+  --server https://<your-freedeckcy-server> \
+  --admin-path <admin-path> --username admin \
   --version 0.26.42 --notes "插件更新" \
   --x64 freedeckCY-v0.26.42.zip \
   --arm64 freedeckCY-v0.26.42-arm64.zip
@@ -355,7 +355,7 @@ python tools/publish_update.py \
 防滥用：评论 5 次/分钟、100 次/天；反应 60 次/分钟；评论点赞 60 次/分钟/设备；举报 10 次/小时/设备；同设备 30 秒内重复文本拒绝。
 有效期内被封禁的设备发表评论/反应/点赞/举报/删除评论会返回 403「该设备已被限制发言」。限流为进程内内存计数，多 worker/多实例不共享，重启后清零。
 
-后台 `/canyue1989` 登录后使用「社区管理」面板：查看统计卡片，按 game_id/关键字搜索评论，删除评论、封禁设备（弹窗填写原因与时长），处理举报，解封设备。所有操作走管理员 session，不在前端保存或暴露 `ADMIN_TOKEN`。
+后台 `/<admin-path>` 登录后使用「社区管理」面板：查看统计卡片，按 game_id/关键字搜索评论，删除评论、封禁设备（弹窗填写原因与时长），处理举报，解封设备。所有操作走管理员 session，不在前端保存或暴露 `ADMIN_TOKEN`。
 
 ## 游戏启动配置分享（1.10.0+）
 
@@ -457,7 +457,7 @@ UPGRADE_ENABLED=1
 CLI（本机运行，密码读 `FREEDECK_ADMIN_PASSWORD`）：
 
 ```bash
-python tools/upgrade_web.py   --server http://171.215.30.40:8088   --admin-path canyue1989   --zip dist/freedeck-submit-web-upgrade-1.13.0.zip
+python tools/upgrade_web.py   --server https://<your-freedeckcy-server>   --admin-path <admin-path>   --zip dist/freedeck-submit-web-upgrade-1.13.0.zip
 ```
 
 接口：
@@ -481,7 +481,7 @@ python tools/upgrade_web.py   --server http://171.215.30.40:8088   --admin-path 
 | 变量 | 必填 | 说明 |
 |---|---|---|
 | `ADMIN_USERNAME` | 是 | 初始管理员用户名，默认 `admin` |
-| `ADMIN_PATH` | 否 | 后台页面/API 路径，默认 `canyue1989`；不能用 `admin` |
+| `ADMIN_PATH` | 否 | 后台页面/API 路径，默认 `<admin-path>`；不能用 `admin` |
 | `ADMIN_PASSWORD` | 是 | 初始管理员密码，至少 8 位 |
 | `SECRET_KEY` | 是 | session cookie 签名密钥，重启后旧登录失效 |
 | `REVIEWER_USERNAME` | 否 | 初始审核员用户名 |
@@ -573,7 +573,7 @@ https://你的域名/api/health
 https://你的域名/api/catalog/meta
 ```
 
-后台 `/canyue1989` 确认目录行数、账号和待审核记录仍在。
+后台 `/<admin-path>` 确认目录行数、账号和待审核记录仍在。
 
 ## 手工测试
 
@@ -596,10 +596,10 @@ curl -X POST http://127.0.0.1:8080/api/submit \
 
 ```bash
 # 先登录拿 cookie，再调用；也支持 ADMIN_TOKEN Bearer
-curl -c /tmp/cookies -X POST http://127.0.0.1:8080/api/canyue1989/login \
+curl -c /tmp/cookies -X POST http://127.0.0.1:8080/api/<admin-path>/login \
   -H 'Content-Type: application/json' \
   -d '{"username":"admin","password":"你的密码"}'
-curl -b /tmp/cookies http://127.0.0.1:8080/api/canyue1989/submissions?status=pending
+curl -b /tmp/cookies http://127.0.0.1:8080/api/<admin-path>/submissions?status=pending
 ```
 
 ## 安全说明

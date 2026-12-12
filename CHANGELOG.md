@@ -182,7 +182,7 @@
 - 新增 `library_flow.py`（`LibraryFlowMixin`，7 方法 / 112 行）：收藏/隐藏/最近游玩/我的游戏。
 - `tianyi_service.py` 从 5,027 行降到 3,123 行（净减 1,904 行）；基类追加 4 个 mixin，`main.py` / `tianyi_http.py` 的 RPC/HTTP 契约不变。
 - `_format_playtime_seconds` 下沉 `service_common.py`；任务/已安装/时长/库偏好的测试 patch 目标同步迁移。
-- **Web 联调**：确认插件默认目录地址已指向 `http://171.215.30.40:8088/catalog.csv`，目录签名校验通过（7,084 行）；实测 Web 的 `/api/update/latest` 仍停留在 v0.36.0，插件更新检查改为「自有服务器有更新时优先，否则回退 GitHub」，避免旧 Web 清单压住 GitHub 新版本。
+- **Web 联调**：确认插件默认目录地址已指向 `https://<your-freedeckcy-server>/catalog.csv`，目录签名校验通过（7,084 行）；实测 Web 的 `/api/update/latest` 仍停留在 v0.36.0，插件更新检查改为「自有服务器有更新时优先，否则回退 GitHub」，避免旧 Web 清单压住 GitHub 新版本。
 - 新增 `tests/test_phase4_flow_mixins.py`（4 个契约测试）与 `test_update_flow.py` 回退测试。
 - 2913 → 2931 tests（Linux CI）。
 
