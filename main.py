@@ -1993,15 +1993,60 @@ class Plugin:
         namespace: str = "",
         name: str = "",
         version: str = "",
+        include_dependencies: bool = True,
+        dependency_policy: str = "install",
     ) -> dict:
-        """从 Thunderstore 下载并安装 Mod 到指定游戏（复用 URL 安装链路）。"""
+        """从 Thunderstore 下载并安装 Mod 到指定游戏（可选一键安装依赖）。
+
+        - ``include_dependencies``：是否同时安装依赖，默认 True；
+        - ``dependency_policy``：``install``（默认）安装缺失依赖 / ``skip`` 只解析提示；
+        返回详细结果（installed / skipped / failed / order / warnings / root），
+        外层 ``{status,message,data}`` 外壳保持不变。
+        """
         try:
             if isinstance(payload, dict):
                 game_id = str(payload.get("game_id", game_id) or "")
                 namespace = str(payload.get("namespace", namespace) or "")
                 name = str(payload.get("name", name) or "")
                 version = str(payload.get("version", version) or "")
+                include_dependencies = payload.get(
+                    "include_dependencies", include_dependencies
+                )
+                dependency_policy = payload.get(
+                    "dependency_policy", dependency_policy
+                )
             data = await self._get_tianyi_service().install_thunderstore_mod(
+                game_id=game_id,
+                namespace=namespace,
+                name=name,
+                version=version,
+                include_dependencies=self._feature_bool(include_dependencies, True),
+                dependency_policy=str(dependency_policy or "install"),
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def resolve_thunderstore_dependencies(
+        self,
+        payload=None,
+        game_id: str = "",
+        namespace: str = "",
+        name: str = "",
+        version: str = "",
+    ) -> dict:
+        """只解析 Thunderstore 包依赖（不安装），供 UI 预览 / 确认。
+
+        返回依赖条目（含已安装状态与计划动作）、拓扑安装顺序、循环依赖与
+        warnings；``game_id`` 可选，提供时按该游戏已安装 Mod 判断依赖是否满足。
+        """
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                namespace = str(payload.get("namespace", namespace) or "")
+                name = str(payload.get("name", name) or "")
+                version = str(payload.get("version", version) or "")
+            data = await self._get_tianyi_service().resolve_thunderstore_dependencies(
                 game_id=game_id,
                 namespace=namespace,
                 name=name,

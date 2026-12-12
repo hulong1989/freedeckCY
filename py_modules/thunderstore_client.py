@@ -6,8 +6,9 @@
 - :func:`find_community`：按游戏标题 / 别名模糊匹配社区；
 - :func:`search_mods`：社区内搜索 / 分页浏览 Mod；
 - :func:`get_mod`：包详情 + latest；
+- :func:`get_mod_version`：指定版本的详情（含该版本 ``dependencies``）；
 - :func:`list_versions`：版本列表；
-- :func:`resolve_install`：解析某个版本的下载直链与文件名。
+- :func:`resolve_install`：解析某个版本的下载直链与文件名（latest 时附带依赖）。
 
 安全与稳定性约束：
 
@@ -37,6 +38,7 @@ __all__ = [
     "find_community",
     "search_mods",
     "get_mod",
+    "get_mod_version",
     "list_versions",
     "resolve_install",
     "clear_cache",
@@ -55,6 +57,8 @@ SITE_HOST = "thunderstore.io"
 
 API_COMMUNITIES_PATH = "/api/experimental/community/"
 API_PACKAGE_DETAIL_TEMPLATE = "/api/experimental/package/{namespace}/{name}/"
+API_PACKAGE_VERSION_TEMPLATE = "/api/experimental/package/{namespace}/{name}/{version}/"
+"""指定版本详情：版本级 dependencies 的可靠来源（experimental 版本接口）。"""
 API_LISTING_TEMPLATE = "/api/cyberstorm/listing/{community}/"
 API_VERSIONS_TEMPLATE = "/api/cyberstorm/package/{namespace}/{name}/versions/"
 
@@ -610,6 +614,31 @@ def _normalize_version_item(raw: Mapping[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _normalize_version_detail(raw: Mapping[str, Any]) -> Dict[str, Any]:
+    """归一化 experimental 版本详情（含该版本自己的依赖列表）。"""
+    namespace = str(raw.get("namespace") or "").strip()
+    name = str(raw.get("name") or "").strip()
+    version = str(raw.get("version_number") or raw.get("version") or "").strip()
+    full_name = str(raw.get("full_name") or "").strip()
+    if not full_name and namespace and name:
+        full_name = f"{namespace}-{name}"
+    return {
+        "namespace": namespace,
+        "name": name,
+        "full_name": full_name,
+        "version": version,
+        "description": str(raw.get("description") or "").strip(),
+        "icon": str(raw.get("icon") or raw.get("icon_url") or "").strip(),
+        # 版本级依赖才是「指定版本安装」的准确依赖集合。
+        "dependencies": _normalize_dependencies(raw.get("dependencies")),
+        "download_url": _safe_download_url(raw.get("download_url")),
+        "website_url": str(raw.get("website_url") or "").strip(),
+        "downloads": max(0, _safe_int(raw.get("downloads"), 0)),
+        "created": str(raw.get("date_created") or "").strip(),
+        "is_active": bool(raw.get("is_active", True)),
+    }
+
+
 def _version_sort_key(item: Mapping[str, Any]) -> Tuple[int, str]:
     """版本列表按创建时间倒序（ISO 8601 字符串可直接比较；缺失时排最后）。"""
     created = str(item.get("created") or "").strip()
@@ -836,6 +865,28 @@ async def get_mod(namespace: str, name: str) -> Dict[str, Any]:
     return _normalize_package_detail(payload)
 
 
+async def get_mod_version(namespace: str, name: str, version: str) -> Dict[str, Any]:
+    """指定版本详情（``namespace`` / ``name`` / ``version`` / ``dependencies`` ...）。
+
+    Thunderstore 的 experimental 版本接口
+    ``/api/experimental/package/<namespace>/<name>/<version>/`` 是「某个版本的
+    准确依赖列表」的可靠来源；包详情接口只返回 latest 的依赖。
+    """
+    namespace_value = _normalize_package(namespace, "namespace")
+    name_value = _normalize_package(name, "name")
+    version_value = _normalize_version(version)
+    path = API_PACKAGE_VERSION_TEMPLATE.format(
+        namespace=namespace_value,
+        name=name_value,
+        version=version_value,
+    )
+    url = _build_api_url(path)
+    payload = await _request_json(url)
+    if not isinstance(payload, Mapping):
+        raise ThunderstoreError("Thunderstore Mod 版本详情格式异常")
+    return _normalize_version_detail(payload)
+
+
 async def list_versions(namespace: str, name: str) -> List[Dict[str, Any]]:
     """版本列表（按发布时间倒序）。"""
     namespace_value = _normalize_package(namespace, "namespace")
@@ -863,10 +914,13 @@ async def list_versions(namespace: str, name: str) -> List[Dict[str, Any]]:
 
 
 async def resolve_install(namespace: str, name: str, version: str = "") -> Dict[str, Any]:
-    """解析安装所需的下载直链 / 版本 / 文件名。
+    """解析安装所需的下载直链 / 版本 / 文件名 / 依赖信息。
 
-    - ``version`` 为空：使用 latest 版本；
+    - ``version`` 为空：使用 latest 版本，``dependencies`` 直接取 latest 的依赖；
     - 指定版本：在版本列表中按 ``version_number``（大小写不敏感）查找；
+      ``dependencies`` 为 ``None``（版本级依赖需要调用方用 :func:`get_mod_version`
+      按版本获取，避免这里多发一次请求），同时返回 ``latest_version`` /
+      ``latest_dependencies`` 供调用方在「目标版本就是 latest」时免费回退；
     - 下载地址优先用接口返回的 ``download_url``（仅接受 thunderstore.io 域），
       否则回退到 ``/package/download/<ns>/<name>/<version>/``。
     """
@@ -876,7 +930,11 @@ async def resolve_install(namespace: str, name: str, version: str = "") -> Dict[
     detail = await get_mod(namespace_value, name_value)
     latest = detail.get("latest") if isinstance(detail.get("latest"), Mapping) else {}
     resolved_version = str((latest or {}).get("version") or "").strip()
+    latest_version = resolved_version
+    latest_dependencies = list((latest or {}).get("dependencies") or [])
     download_url = _safe_download_url((latest or {}).get("download_url"))
+    dependencies: Optional[List[str]] = latest_dependencies
+    dependencies_known = True
     if version_value:
         versions = await list_versions(namespace_value, name_value)
         matched = None
@@ -890,6 +948,8 @@ async def resolve_install(namespace: str, name: str, version: str = "") -> Dict[
             )
         resolved_version = str(matched.get("version") or "").strip()
         download_url = _safe_download_url(matched.get("download_url"))
+        dependencies = None
+        dependencies_known = False
     if not resolved_version:
         raise ThunderstoreError("Thunderstore 未返回可用的版本号")
     if not download_url:
@@ -906,4 +966,8 @@ async def resolve_install(namespace: str, name: str, version: str = "") -> Dict[
         "page_url": page_url,
         "community": str(detail.get("community") or "").strip(),
         "source": "thunderstore",
+        "dependencies": dependencies,
+        "dependencies_known": dependencies_known,
+        "latest_version": latest_version,
+        "latest_dependencies": latest_dependencies,
     }

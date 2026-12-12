@@ -1,3 +1,7 @@
+## v0.58.6
+
+- Thunderstore one-click dependency install: recursive dependency tree, topological ordering, cycle/depth guards, installed/version handling, failure details and progress.
+
 ## v0.58.5
 
 - Added the Thunderstore mod market: community auto-match, search/pagination, details/versions, dependency display, and one-click download/install into the existing mod manager.

@@ -233,6 +233,7 @@ const listThunderstoreCommunities = callable("list_thunderstore_communities");
 const searchThunderstoreMods = callable("search_thunderstore_mods");
 const getThunderstoreMod = callable("get_thunderstore_mod");
 const installThunderstoreMod = callable("install_thunderstore_mod");
+const resolveThunderstoreDependencies = callable("resolve_thunderstore_dependencies");
 const setTianyiGameModEnabled = callable("set_tianyi_game_mod_enabled");
 const setTianyiGameModPriority = callable("set_tianyi_game_mod_priority");
 const uninstallTianyiGameMod = callable("uninstall_tianyi_game_mod");
@@ -6653,6 +6654,346 @@ function thunderstoreCountText(value) {
     const count = Math.max(0, Math.floor(Number(value || 0) || 0));
     return count.toLocaleString("en-US");
 }
+// 解析 Thunderstore 依赖标识（"Author-Mod-1.2.3" / "Author-Mod"）为名称与版本。
+function thunderstoreParseDependency(value) {
+    const text = String(value || "").trim();
+    if (!text)
+        return null;
+    const parts = text.split("-").filter((part) => part.trim().length > 0);
+    let dependencyVersion = "";
+    if (parts.length >= 3 && /^\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.]+)?$/.test(parts[parts.length - 1]))
+        dependencyVersion = parts.pop();
+    if (parts.length < 2)
+        return { namespace: "", name: text, version: dependencyVersion, fullName: text };
+    const dependencyNamespace = parts[0];
+    const dependencyName = parts.slice(1).join("-");
+    return { namespace: dependencyNamespace, name: dependencyName, version: dependencyVersion, fullName: `${dependencyNamespace}-${dependencyName}` };
+}
+function normalizeThunderstoreDependencyPlan(data) {
+    const payload = (data && typeof data === "object") ? data : {};
+    const items = [];
+    for (const entry of Array.isArray(payload.items) ? payload.items : []) {
+        if (!entry || typeof entry !== "object")
+            continue;
+        const itemNamespace = String(entry.namespace || "").trim();
+        const itemName = String(entry.name || "").trim();
+        items.push({
+            key: String(entry.key || "").trim() || `${itemNamespace}-${itemName}`.toLowerCase(),
+            namespace: itemNamespace,
+            name: itemName,
+            version: String(entry.version || "").trim(),
+            fullName: String(entry.full_name || `${itemNamespace}-${itemName}`).trim(),
+            isRoot: Boolean(entry.is_root),
+            installed: Boolean(entry.installed),
+            installedVersion: String(entry.installed_version || "").trim(),
+            action: String(entry.action || "").trim(),
+            reason: String(entry.reason || "").trim(),
+            dependencies: Array.isArray(entry.dependencies) ? entry.dependencies.map((item) => String(item || "").trim()).filter(Boolean) : [],
+        });
+    }
+    const cycles = [];
+    for (const cycle of Array.isArray(payload.cycles) ? payload.cycles : []) {
+        if (!Array.isArray(cycle))
+            continue;
+        const labels = cycle.map((item) => String(item || "").trim()).filter(Boolean);
+        if (labels.length > 0)
+            cycles.push(labels.join(" → "));
+    }
+    return {
+        ok: Boolean(payload.ok),
+        items,
+        order: Array.isArray(payload.order) ? payload.order.map((item) => String(item || "").trim()).filter(Boolean) : [],
+        warnings: Array.isArray(payload.warnings) ? payload.warnings.map((item) => String(item || "").trim()).filter(Boolean) : [],
+        cycles,
+        total: Math.max(0, Math.floor(Number(payload.total || items.length) || 0)),
+        installCount: Math.max(0, Math.floor(Number(payload.install_count || 0) || 0)),
+        skipCount: Math.max(0, Math.floor(Number(payload.skip_count || 0) || 0)),
+        gameId: String(payload.game_id || "").trim(),
+    };
+}
+function normalizeThunderstoreProgressPayload(value) {
+    const payload = (value && typeof value === "object") ? value : {};
+    return {
+        phase: String(payload.phase || "").trim(),
+        gameId: String(payload.game_id || "").trim(),
+        index: Math.max(0, Math.floor(Number(payload.index || 0) || 0)),
+        total: Math.max(0, Math.floor(Number(payload.total || 0) || 0)),
+        namespace: String(payload.namespace || "").trim(),
+        name: String(payload.name || "").trim(),
+        version: String(payload.version || "").trim(),
+        fullName: String(payload.full_name || "").trim(),
+        isRoot: Boolean(payload.is_root),
+        ok: Boolean(payload.ok),
+        installed: Math.max(0, Math.floor(Number(payload.installed || 0) || 0)),
+        skipped: Math.max(0, Math.floor(Number(payload.skipped || 0) || 0)),
+        failed: Math.max(0, Math.floor(Number(payload.failed || 0) || 0)),
+    };
+}
+function thunderstoreDependencyActionText(item) {
+    const action = String(item?.action || "").trim();
+    if (action === "skip")
+        return item?.installed ? "已安装，跳过" : "已跳过";
+    if (action === "failed")
+        return "解析失败";
+    if (item?.installed)
+        return "已安装，将覆盖";
+    return "将安装";
+}
+// Thunderstore 安装确认弹窗：勾选是否同时安装依赖、依赖预览、解析依赖、
+// 安装进度（第 N/M 个）与失败清单。安装本身仍走后端批量安装 RPC。
+function ThunderstoreInstallConfirmModal(props) {
+    const rootRef = SP_REACT.useRef(null);
+    useI18nRoot(rootRef);
+    const gameId = String(props?.gameId || "").trim();
+    const entry = (props?.entry && typeof props.entry === "object") ? props.entry : {};
+    const namespace = String(entry.namespace || "").trim();
+    const name = String(entry.name || "").trim();
+    const targetVersion = String(props?.version || "").trim();
+    const dependencyCount = Math.max(0, Math.floor(Number(props?.dependencyCount || 0) || 0));
+    const [includeDependencies, setIncludeDependencies] = SP_REACT.useState(true);
+    const [plan, setPlan] = SP_REACT.useState(null);
+    const [planBusy, setPlanBusy] = SP_REACT.useState(false);
+    const [planError, setPlanError] = SP_REACT.useState("");
+    const [installBusy, setInstallBusy] = SP_REACT.useState(false);
+    const [installError, setInstallError] = SP_REACT.useState("");
+    const [failedItems, setFailedItems] = SP_REACT.useState([]);
+    const [progress, setProgress] = SP_REACT.useState(null);
+    const planSeqRef = SP_REACT.useRef(0);
+    const autoResolvedRef = SP_REACT.useRef(false);
+    const mountedRef = SP_REACT.useRef(true);
+    const dependencyCheckboxComponent = DFL.DialogCheckbox || DFL.ToggleField;
+    const onClose = SP_REACT.useCallback(() => {
+        try {
+            if (typeof props?.onClose === "function")
+                props.onClose();
+        }
+        catch {
+            // 忽略关闭失败。
+        }
+    }, [props?.onClose]);
+    SP_REACT.useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+    const onProgressEvent = SP_REACT.useCallback((payload) => {
+        if (!mountedRef.current)
+            return;
+        const normalized = normalizeThunderstoreProgressPayload(payload);
+        if (normalized.gameId && gameId && normalized.gameId !== gameId)
+            return;
+        setProgress(normalized);
+    }, [gameId]);
+    SP_REACT.useEffect(() => {
+        if (!api || typeof api.addEventListener !== "function")
+            return undefined;
+        let unsubscribe = null;
+        try {
+            unsubscribe = api.addEventListener("thunderstore_install_progress", onProgressEvent);
+        }
+        catch {
+            unsubscribe = null;
+        }
+        return () => {
+            try {
+                if (typeof unsubscribe === "function")
+                    unsubscribe();
+                else if (api && typeof api.removeEventListener === "function")
+                    api.removeEventListener("thunderstore_install_progress", onProgressEvent);
+            }
+            catch {
+                // 忽略取消订阅失败。
+            }
+        };
+    }, [onProgressEvent]);
+    const resolvePlan = SP_REACT.useCallback(async () => {
+        if (planBusy || installBusy)
+            return;
+        const sequence = planSeqRef.current + 1;
+        planSeqRef.current = sequence;
+        setPlanBusy(true);
+        setPlanError("");
+        try {
+            const result = await withTimeout(resolveThunderstoreDependencies({
+                game_id: gameId,
+                namespace,
+                name,
+                version: targetVersion,
+            }), 60000, "解析 Thunderstore 依赖超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "解析 Thunderstore 依赖失败");
+            if (!mountedRef.current || planSeqRef.current !== sequence)
+                return;
+            setPlan(normalizeThunderstoreDependencyPlan(result.data));
+        }
+        catch (err) {
+            if (mountedRef.current && planSeqRef.current === sequence)
+                setPlanError(errorText(err));
+        }
+        finally {
+            if (mountedRef.current && planSeqRef.current === sequence)
+                setPlanBusy(false);
+        }
+    }, [gameId, installBusy, name, namespace, planBusy, targetVersion]);
+    SP_REACT.useEffect(() => {
+        if (autoResolvedRef.current || dependencyCount <= 0)
+            return;
+        autoResolvedRef.current = true;
+        void resolvePlan();
+    }, [dependencyCount, resolvePlan]);
+    const onToggleIncludeDependencies = SP_REACT.useCallback((checked) => {
+        if (installBusy)
+            return;
+        const next = Boolean(checked);
+        setIncludeDependencies(next);
+        if (next && !plan && !planBusy)
+            void resolvePlan();
+    }, [installBusy, plan, planBusy, resolvePlan]);
+    const doInstall = SP_REACT.useCallback(async () => {
+        if (installBusy)
+            return;
+        setInstallBusy(true);
+        setInstallError("");
+        setFailedItems([]);
+        setProgress(null);
+        try {
+            const result = await withTimeout(installThunderstoreMod({
+                game_id: gameId,
+                namespace,
+                name,
+                version: targetVersion,
+                include_dependencies: includeDependencies,
+                dependency_policy: "install",
+            }), includeDependencies ? 900000 : 360000, "从 Thunderstore 安装 Mod 超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "从 Thunderstore 安装 Mod 失败");
+            if (!mountedRef.current)
+                return;
+            const payload = (result.data && typeof result.data === "object") ? result.data : {};
+            const failed = Array.isArray(payload.failed) ? payload.failed : [];
+            const installed = Array.isArray(payload.installed) ? payload.installed : [];
+            const skipped = Array.isArray(payload.skipped) ? payload.skipped : [];
+            if (payload.ok === false || failed.length > 0) {
+                const failureText = String(payload.message || "依赖安装失败，整体未完成");
+                setFailedItems(failed);
+                setInstallError(failureText);
+                setProgress(null);
+                toastError(new Error(failureText));
+                return;
+            }
+            const successText = installed.length > 1 ? `已安装 ${installed.length} 个 Mod，跳过 ${skipped.length} 个依赖` : `已安装 Mod：${name || namespace}`;
+            toaster.toast({ title: "freedeckCY", body: successText });
+            setProgress(null);
+            if (typeof props?.onSuccess === "function") {
+                try {
+                    props.onSuccess(payload);
+                }
+                catch {
+                    // 列表状态更新失败不阻断安装结果。
+                }
+            }
+            if (typeof props?.onInstalled === "function") {
+                try {
+                    await props.onInstalled();
+                }
+                catch {
+                    // 列表刷新失败不阻断安装结果展示。
+                }
+            }
+            onClose();
+        }
+        catch (err) {
+            if (mountedRef.current) {
+                setInstallError(errorText(err));
+                toastError(err);
+            }
+        }
+        finally {
+            if (mountedRef.current)
+                setInstallBusy(false);
+        }
+    }, [gameId, includeDependencies, installBusy, name, namespace, onClose, props?.onInstalled, props?.onSuccess, targetVersion]);
+    const infoStyle = { fontSize: "11px", lineHeight: 1.5, color: "#9eacbb", wordBreak: "break-word" };
+    const errorStyle = { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" };
+    const rowStyle = { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" };
+    const actionStyle = { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", width: "100%", justifyContent: "flex-end" };
+    const previewStyle = { display: "flex", flexDirection: "column", gap: "4px", width: "100%", padding: "8px 10px", border: "1px solid rgba(255,255,255,0.10)", borderRadius: "10px", background: "rgba(255,255,255,0.04)", maxHeight: "220px", overflowY: "auto", fontSize: "11px", lineHeight: 1.45 };
+    const dependencyRows = [];
+    if (planBusy) {
+        dependencyRows.push(SP_JSX.jsx("div", { key: "thunderstore_dep_loading", style: infoStyle, children: "正在解析依赖..." }));
+    }
+    else if (planError) {
+        dependencyRows.push(SP_JSX.jsx("div", { key: "thunderstore_dep_error", style: errorStyle, children: SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: planError }) }));
+    }
+    else if (plan) {
+        dependencyRows.push(SP_JSX.jsx("div", { key: "thunderstore_dep_stats", style: infoStyle, children: `共 ${plan.total} 个依赖，将安装 ${plan.installCount} 个，跳过 ${plan.skipCount} 个` }));
+        if (plan.items.length === 0)
+            dependencyRows.push(SP_JSX.jsx("div", { key: "thunderstore_dep_empty", style: infoStyle, children: "暂无依赖" }));
+        for (const item of plan.items) {
+            const versionSuffix = item.version && !item.fullName.endsWith(item.version) ? ` ${item.version}` : "";
+            dependencyRows.push(SP_JSX.jsxs("div", { style: { display: "flex", gap: "8px", alignItems: "baseline", flexWrap: "wrap", minWidth: 0 }, children: [
+                    SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-word" }, children: `${item.fullName}${versionSuffix}` }),
+                    SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.86 }, children: item.isRoot ? "选中的 Mod" : thunderstoreDependencyActionText(item) }),
+                    item.reason && item.action === "skip" ? SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { flex: "1 1 120px", opacity: 0.66, wordBreak: "break-word" }, children: item.reason }) : null,
+                ] }, `thunderstore_dep_${item.key}_${item.action}`));
+        }
+        for (let warningIndex = 0; warningIndex < Math.min(3, plan.warnings.length); warningIndex += 1) {
+            dependencyRows.push(SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { color: "#ffd479", wordBreak: "break-word" }, children: `• ${plan.warnings[warningIndex]}` }, `thunderstore_dep_warning_${warningIndex}`));
+        }
+        for (let cycleIndex = 0; cycleIndex < Math.min(2, plan.cycles.length); cycleIndex += 1) {
+            dependencyRows.push(SP_JSX.jsxs("div", { style: { color: "#ffd479", wordBreak: "break-word" }, children: [
+                    SP_JSX.jsx("span", { children: "循环依赖：" }),
+                    SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: plan.cycles[cycleIndex] }),
+                ] }, `thunderstore_dep_cycle_${cycleIndex}`));
+        }
+    }
+    else {
+        dependencyRows.push(SP_JSX.jsx("div", { key: "thunderstore_dep_hint", style: infoStyle, children: "尚未解析依赖" }));
+    }
+    const failedRows = [];
+    for (let failedIndex = 0; failedIndex < failedItems.length; failedIndex += 1) {
+        const failedItem = failedItems[failedIndex] || {};
+        const failedLabel = String(failedItem.full_name || `${failedItem.namespace || ""}-${failedItem.name || ""}`).trim();
+        const failedError = String(failedItem.error || "").trim();
+        failedRows.push(SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap", fontSize: "11px", lineHeight: 1.45 }, children: [
+                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: `• ${failedLabel}` }),
+                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { color: "#ffb4a8", wordBreak: "break-word" }, children: failedError }),
+            ] }, `thunderstore_failed_${failedIndex}`));
+    }
+    const progressLabel = progress && progress.phase === "install" ? (progress.total > 0 ? `第 ${progress.index}/${progress.total} 个：${progress.fullName || progress.name || ""}` : (progress.fullName || progress.name || "")) : "";
+    const progressView = installBusy ? (SP_JSX.jsxs("div", { style: infoStyle, children: [
+            SP_JSX.jsx("span", { children: "正在安装依赖" }),
+            progressLabel ? SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { marginLeft: "6px" }, children: progressLabel }) : null,
+        ] })) : null;
+    return (SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-thunderstore-confirm", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(680px, 90vw)", fontSize: "12px", color: "#eaf2fa" }, children: SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+                SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "2px" }, children: [
+                        SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "13px", fontWeight: 700, wordBreak: "break-word" }, children: `${namespace}-${name}${targetVersion ? ` ${targetVersion}` : ""}` }),
+                        SP_JSX.jsx("span", { style: infoStyle, children: "将从 Thunderstore 下载该版本的 Mod 压缩包并写入游戏目录；Mod 可能包含可执行代码，请只安装可信来源。" }),
+                    ] }),
+                SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                        SP_JSX.jsx(dependencyCheckboxComponent, { label: "同时安装依赖", description: "默认开启：先安装被依赖的 Mod，再安装选中的 Mod", checked: includeDependencies, controlled: dependencyCheckboxComponent === DFL.DialogCheckbox ? true : undefined, onChange: (value) => onToggleIncludeDependencies(value), disabled: installBusy }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void resolvePlan(), disabled: planBusy || installBusy, style: { width: "auto", minWidth: "96px", flex: "0 0 auto" }, children: planBusy ? "正在解析依赖..." : "解析依赖" }),
+                    ] }),
+                includeDependencies ? (SP_JSX.jsx(DFL.Focusable, { className: "fdc-thunderstore-dependency-preview", "flow-children": "column", style: previewStyle, children: SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+                            SP_JSX.jsx("div", { style: { fontWeight: 700, opacity: 0.9 }, children: "依赖预览" }),
+                            ...dependencyRows,
+                        ] }) })) : null,
+                installError ? (SP_JSX.jsxs("div", { style: errorStyle, children: [
+                        SP_JSX.jsx("span", { children: "安装失败：" }),
+                        SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: installError }),
+                    ] })) : null,
+                failedRows.length > 0 ? (SP_JSX.jsxs("div", { style: previewStyle, children: [
+                        SP_JSX.jsx("div", { style: errorStyle, children: "失败清单" }),
+                        ...failedRows,
+                    ] })) : null,
+                progressView,
+                SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: actionStyle, children: [
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, disabled: installBusy, style: { width: "auto", minWidth: "96px", flex: "0 0 auto" }, children: "取消" }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void doInstall(), disabled: installBusy || !name, style: { width: "auto", minWidth: "96px", flex: "0 0 auto" }, children: installBusy ? "正在安装..." : "开始安装" }),
+                    ] }),
+            ] }) }));
+}
 // Thunderstore 市场弹窗：社区选择 / 自动匹配、搜索分页、详情版本与安装。
 // 所有网络与下载都走后端 RPC；装完后通过 onInstalled 刷新 GameModSection 的 Mod 列表。
 function ThunderstoreMarketModal(props) {
@@ -6792,65 +7133,50 @@ function ThunderstoreMarketModal(props) {
                 setDetailBusy(false);
         }
     }, [community]);
-    const doInstall = SP_REACT.useCallback(async () => {
-        if (!selected || installBusy)
+    const onInstallSuccess = SP_REACT.useCallback((payload) => {
+        if (!selected)
             return;
-        setInstallBusy(true);
+        const data = (payload && typeof payload === "object") ? payload : {};
+        const installed = Array.isArray(data.installed) ? data.installed.length : 0;
+        const skipped = Array.isArray(data.skipped) ? data.skipped.length : 0;
+        setInstalledKeys((previous) => ({ ...previous, [`${selected.namespace}/${selected.name}`]: true }));
         setInstallError("");
-        setStatusMessage("");
-        try {
-            const result = await withTimeout(installThunderstoreMod({
-                game_id: gameId,
-                namespace: selected.namespace,
-                name: selected.name,
-                version: String(version || "").trim(),
-            }), 360000, "从 Thunderstore 安装 Mod 超时");
-            if (!result || result.status !== "success")
-                throw new Error((result && result.message) || "从 Thunderstore 安装 Mod 失败");
-            if (!mountedRef.current)
-                return;
-            const payload = (result.data && typeof result.data === "object") ? result.data : {};
-            const modName = String((payload.mod && payload.mod.name) || selected.name || "").trim();
-            const successText = modName ? `已安装 Mod：${modName}` : "已安装 Mod";
-            setInstalledKeys((previous) => ({ ...previous, [`${selected.namespace}/${selected.name}`]: true }));
-            setStatusMessage(successText);
-            toaster.toast({ title: "freedeckCY", body: successText });
-            if (typeof props?.onInstalled === "function") {
-                try {
-                    await props.onInstalled();
-                }
-                catch {
-                    // 列表刷新失败不阻断安装结果展示。
-                }
-            }
-        }
-        catch (err) {
-            if (mountedRef.current) {
-                setInstallError(errorText(err));
-                toastError(err);
-            }
-        }
-        finally {
-            if (mountedRef.current)
-                setInstallBusy(false);
-        }
-    }, [gameId, installBusy, props?.onInstalled, selected, version]);
+        setStatusMessage(installed > 1 ? `已安装 ${installed} 个 Mod，跳过 ${skipped} 个依赖` : `已安装 Mod：${selected.name || selected.namespace}`);
+    }, [selected]);
     const onInstall = SP_REACT.useCallback(() => {
         if (!selected || installBusy)
             return;
         const targetVersion = String(version || "").trim();
-        const title = selected.fullName || `${selected.namespace}-${selected.name}`;
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
-            strTitle: translateString("确认从 Thunderstore 安装 Mod？"),
-            strDescription: `${title}${targetVersion ? " " + targetVersion : ""}\n${translateString("将从 Thunderstore 下载该版本的 Mod 压缩包并写入游戏目录；Mod 可能包含可执行代码，请只安装可信来源。")}`,
-            strOKButtonText: translateString("继续安装"),
-            strCancelButtonText: translateString("取消"),
-            onOK: () => {
-                void doInstall();
-            },
-            onCancel: () => { },
-        }));
-    }, [doInstall, installBusy, selected, version]);
+        const dependencyCount = detail ? detail.dependencies.length : 0;
+        let modal = null;
+        try {
+            modal = DFL.showModal(SP_JSX.jsx(ThunderstoreInstallConfirmModal, {
+                gameId,
+                entry: selected,
+                version: targetVersion,
+                dependencyCount,
+                onSuccess: onInstallSuccess,
+                onInstalled: props?.onInstalled,
+                onClose: () => {
+                    try {
+                        modal?.Close();
+                    }
+                    catch {
+                        // 忽略关闭失败。
+                    }
+                },
+            }), undefined, {
+                strTitle: translateString("确认从 Thunderstore 安装 Mod？"),
+                bNeverPopOut: true,
+                fnOnClose: () => {
+                    modal = null;
+                },
+            });
+        }
+        catch (err) {
+            toastError(err);
+        }
+    }, [detail, gameId, installBusy, onInstallSuccess, props?.onInstalled, selected, version]);
     const onPickCommunity = SP_REACT.useCallback((option) => {
         if (!option || searchBusy)
             return;

@@ -636,6 +636,8 @@ def test_plugin_install_mod_payload():
         "namespace": "BepInEx",
         "name": "BepInExPack",
         "version": "5.4.2100",
+        "include_dependencies": True,
+        "dependency_policy": "install",
     }
 
 
