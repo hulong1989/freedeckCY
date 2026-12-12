@@ -25,7 +25,7 @@ freedeckCY 是面向 **Steam Deck 与 Windows** 的游戏库下载客户端：�
 - **存档与社区**：Save Vault 快照、游戏级云存档、跨端同步、评分评论、共享启动配置。
 - **维护能力**：目录签名校验、游戏更新检测、客户端/插件自动更新、诊断与备份。
 
-> Web 系统：<https://<your-freedeckcy-server>>（目录、提交审核、账号、云存档、社区、封面与更新分发）
+> Web 系统：https://your-freedeckcy-server.example（目录、提交审核、账号、云存档、社区、封面与更新分发）
 > 当前版本：插件 **0.58.2** / Windows **0.12.26** / Web **1.76.0**
 
 > ⚠️ **免责声明**

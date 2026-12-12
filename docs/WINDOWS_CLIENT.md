@@ -26,7 +26,7 @@ freedeckCY Windows 是面向 PC 的游戏库与下载客户端：
 - 安全自动更新：签名清单、SHA256、Authenticode 校验、失败重试与日志
 - 目录封面代理、自动生成封面兜底
 
-Web 系统：<https://<your-freedeckcy-server>>
+Web 系统：https://your-freedeckcy-server.example
 
 ## 技术架构
 

@@ -26,7 +26,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 - **Saves & community**: Save Vault snapshots, per-game cloud saves, cross-device sync, ratings/comments and shared launch profiles.
 - **Maintenance**: signed catalogs, game update detection, auto-update, diagnostics and backups.
 
-> Web: <https://<your-freedeckcy-server>> (catalog, submissions, accounts, cloud saves, community, covers and update delivery)
+> Web: https://your-freedeckcy-server.example (catalog, submissions, accounts, cloud saves, community, covers and update delivery)
 > Current versions: plugin **0.58.2** / Windows **0.12.26** / Web **1.76.0**
 
 > ⚠️ **Disclaimer**
