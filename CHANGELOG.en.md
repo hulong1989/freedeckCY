@@ -1,3 +1,7 @@
+## v0.58.3
+
+- End-to-end redaction: QR sign-in logs, error messages and RPC status never expose cookies/authorization/tokens; repository docs now redact server/admin/contact details.
+
 ## v0.58.2
 
 - Added Quark and Xunlei QR sign-in: QAM shows the QR code, polls scan status, and stores Cookie/Authorization on success; manual credentials remain available.
