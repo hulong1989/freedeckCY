@@ -1,3 +1,7 @@
+## v0.58.5
+
+- Added the Thunderstore mod market: community auto-match, search/pagination, details/versions, dependency display, and one-click download/install into the existing mod manager.
+
 ## v0.58.4
 
 - Web account/save-vault default base URL is now derived from the built-in catalog URL instead of a hard-coded server address.

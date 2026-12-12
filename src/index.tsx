@@ -229,6 +229,10 @@ const getTianyiPlaytimeStats = callable("get_tianyi_playtime_stats");
 const listTianyiGameMods = callable("list_tianyi_game_mods");
 const installTianyiGameMod = callable("install_tianyi_game_mod");
 const installTianyiGameModFromUrl = callable("install_tianyi_game_mod_from_url");
+const listThunderstoreCommunities = callable("list_thunderstore_communities");
+const searchThunderstoreMods = callable("search_thunderstore_mods");
+const getThunderstoreMod = callable("get_thunderstore_mod");
+const installThunderstoreMod = callable("install_thunderstore_mod");
 const setTianyiGameModEnabled = callable("set_tianyi_game_mod_enabled");
 const setTianyiGameModPriority = callable("set_tianyi_game_mod_priority");
 const uninstallTianyiGameMod = callable("uninstall_tianyi_game_mod");
@@ -6537,6 +6541,463 @@ function gameModDependencyIssueRows(report, modNameOf, keyPrefix, limit) {
     }
     return rows;
 }
+function normalizeThunderstoreCommunity(value) {
+    if (!value || typeof value !== "object")
+        return null;
+    const identifier = String(value.identifier || "").trim();
+    if (!identifier)
+        return null;
+    const rawCount = value.package_count;
+    const packageCount = rawCount === undefined || rawCount === null ? null : Math.max(0, Math.floor(Number(rawCount) || 0));
+    return {
+        identifier,
+        name: String(value.name || identifier).trim() || identifier,
+        packageCount,
+    };
+}
+function normalizeThunderstoreCommunities(value, limit) {
+    const seen = new Set();
+    const items = [];
+    for (const entry of Array.isArray(value) ? value : []) {
+        const option = normalizeThunderstoreCommunity(entry);
+        if (!option || seen.has(option.identifier))
+            continue;
+        seen.add(option.identifier);
+        items.push(option);
+    }
+    const max = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.floor(Number(limit)) : items.length;
+    return items.slice(0, max);
+}
+function normalizeThunderstoreModEntry(value) {
+    if (!value || typeof value !== "object")
+        return null;
+    const namespace = String(value.namespace || "").trim();
+    const name = String(value.name || "").trim();
+    if (!namespace || !name)
+        return null;
+    return {
+        namespace,
+        name,
+        fullName: String(value.full_name || `${namespace}-${name}`).trim(),
+        description: String(value.description || "").trim(),
+        icon: String(value.icon || value.icon_url || "").trim(),
+        url: String(value.url || "").trim(),
+        downloads: Math.max(0, Math.floor(Number(value.downloads || value.download_count || 0) || 0)),
+        rating: Math.max(0, Math.floor(Number(value.rating || value.rating_count || 0) || 0)),
+        updated: String(value.updated || value.last_updated || "").trim(),
+        deprecated: Boolean(value.deprecated || value.is_deprecated),
+        nsfw: Boolean(value.nsfw || value.is_nsfw),
+        categories: Array.isArray(value.categories) ? value.categories.map((entry) => String(entry || "").trim()).filter(Boolean) : [],
+    };
+}
+function normalizeThunderstoreVersion(value) {
+    if (!value || typeof value !== "object")
+        return null;
+    const version = String(value.version || value.version_number || "").trim();
+    if (!version)
+        return null;
+    return {
+        version,
+        created: String(value.created || value.datetime_created || "").trim(),
+        downloads: Math.max(0, Math.floor(Number(value.downloads || value.download_count || 0) || 0)),
+        downloadUrl: String(value.download_url || "").trim(),
+    };
+}
+function normalizeThunderstoreVersions(value) {
+    return (Array.isArray(value) ? value : []).map(normalizeThunderstoreVersion).filter(Boolean);
+}
+function normalizeThunderstoreSearchPayload(data) {
+    const payload = (data && typeof data === "object") ? data : {};
+    const rawNext = payload.next;
+    let next = null;
+    if (rawNext !== undefined && rawNext !== null && rawNext !== "") {
+        const parsedNext = Math.floor(Number(rawNext) || 0);
+        next = parsedNext > 0 ? parsedNext : null;
+    }
+    return {
+        needsCommunity: Boolean(payload.needs_community),
+        gameTitle: String(payload.game_title || "").trim(),
+        community: normalizeThunderstoreCommunity(payload.community),
+        communityAuto: Boolean(payload.community_auto),
+        communities: normalizeThunderstoreCommunities(payload.communities, 300),
+        query: String(payload.query || "").trim(),
+        page: Math.max(1, Math.floor(Number(payload.page || 1) || 1)),
+        pageSize: Math.max(1, Math.floor(Number(payload.page_size || 20) || 20)),
+        total: Math.max(0, Math.floor(Number(payload.total || 0) || 0)),
+        next,
+        results: (Array.isArray(payload.results) ? payload.results : []).map(normalizeThunderstoreModEntry).filter(Boolean),
+        message: String(payload.message || "").trim(),
+    };
+}
+function normalizeThunderstoreDetailPayload(data) {
+    const payload = (data && typeof data === "object") ? data : {};
+    const mod = payload.mod && typeof payload.mod === "object" ? payload.mod : {};
+    const latest = mod.latest && typeof mod.latest === "object" ? mod.latest : {};
+    const versions = normalizeThunderstoreVersions(payload.versions);
+    return {
+        namespace: String(payload.namespace || mod.namespace || "").trim(),
+        name: String(payload.name || mod.name || "").trim(),
+        fullName: String(mod.full_name || "").trim(),
+        owner: String(mod.owner || "").trim(),
+        pageUrl: String(payload.page_url || mod.page_url || "").trim(),
+        description: String(latest.description || "").trim(),
+        websiteUrl: String(latest.website_url || "").trim(),
+        dependencies: Array.isArray(latest.dependencies) ? latest.dependencies.map((entry) => String(entry || "").trim()).filter(Boolean) : [],
+        latestVersion: String(latest.version || "").trim(),
+        icon: String(latest.icon || "").trim(),
+        versions,
+        warnings: Array.isArray(payload.warnings) ? payload.warnings.map((entry) => String(entry || "").trim()).filter(Boolean) : [],
+    };
+}
+function thunderstoreCountText(value) {
+    const count = Math.max(0, Math.floor(Number(value || 0) || 0));
+    return count.toLocaleString("en-US");
+}
+// Thunderstore 市场弹窗：社区选择 / 自动匹配、搜索分页、详情版本与安装。
+// 所有网络与下载都走后端 RPC；装完后通过 onInstalled 刷新 GameModSection 的 Mod 列表。
+function ThunderstoreMarketModal(props) {
+    const rootRef = SP_REACT.useRef(null);
+    useI18nRoot(rootRef);
+    const gameId = String(props?.gameId || "").trim();
+    const [community, setCommunity] = SP_REACT.useState(null);
+    const [communityAuto, setCommunityAuto] = SP_REACT.useState(false);
+    const [communityPickerOpen, setCommunityPickerOpen] = SP_REACT.useState(false);
+    const [communities, setCommunities] = SP_REACT.useState([]);
+    const [communityFilter, setCommunityFilter] = SP_REACT.useState("");
+    const [query, setQuery] = SP_REACT.useState("");
+    const [search, setSearch] = SP_REACT.useState(normalizeThunderstoreSearchPayload({}));
+    const [searchBusy, setSearchBusy] = SP_REACT.useState(false);
+    const [searchError, setSearchError] = SP_REACT.useState("");
+    const [selected, setSelected] = SP_REACT.useState(null);
+    const [detail, setDetail] = SP_REACT.useState(null);
+    const [detailBusy, setDetailBusy] = SP_REACT.useState(false);
+    const [detailError, setDetailError] = SP_REACT.useState("");
+    const [version, setVersion] = SP_REACT.useState("");
+    const [installBusy, setInstallBusy] = SP_REACT.useState(false);
+    const [installError, setInstallError] = SP_REACT.useState("");
+    const [installedKeys, setInstalledKeys] = SP_REACT.useState({});
+    const [statusMessage, setStatusMessage] = SP_REACT.useState("");
+    const searchSeqRef = SP_REACT.useRef(0);
+    const detailSeqRef = SP_REACT.useRef(0);
+    const mountedRef = SP_REACT.useRef(true);
+    SP_REACT.useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+    const onClose = SP_REACT.useCallback(() => {
+        try {
+            if (typeof props?.onClose === "function")
+                props.onClose();
+        }
+        catch {
+            // 忽略关闭失败。
+        }
+    }, [props?.onClose]);
+    const runSearch = SP_REACT.useCallback(async (nextPage, nextCommunity, nextQuery) => {
+        const requestSeq = searchSeqRef.current + 1;
+        searchSeqRef.current = requestSeq;
+        setSearchBusy(true);
+        setSearchError("");
+        setInstallError("");
+        setStatusMessage("");
+        try {
+            const pageValue = Math.max(1, Math.floor(Number(nextPage) || 1));
+            const payload = {
+                game_id: gameId,
+                query: String(nextQuery || "").trim(),
+                community: String(nextCommunity || "").trim(),
+                page: pageValue,
+            };
+            const result = await withTimeout(searchThunderstoreMods(payload), 25000, "搜索 Thunderstore Mod 超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "搜索 Thunderstore Mod 失败");
+            if (!mountedRef.current || searchSeqRef.current !== requestSeq)
+                return;
+            const normalized = normalizeThunderstoreSearchPayload(result.data);
+            setSearch(normalized);
+            setCommunity(normalized.community || (payload.community ? { identifier: payload.community, name: "", packageCount: null } : null));
+            setCommunityAuto(normalized.communityAuto);
+            if (normalized.needsCommunity) {
+                setCommunities(normalized.communities);
+                setCommunityPickerOpen(true);
+            }
+            setSelected(null);
+            setDetail(null);
+            setDetailError("");
+            setVersion("");
+        }
+        catch (err) {
+            if (mountedRef.current && searchSeqRef.current === requestSeq) {
+                setSearchError(errorText(err));
+                setSearch((previous) => ({ ...previous, results: [], total: 0, next: null, needsCommunity: false }));
+            }
+        }
+        finally {
+            if (mountedRef.current && searchSeqRef.current === requestSeq)
+                setSearchBusy(false);
+        }
+    }, [gameId]);
+    const loadCommunityOptions = SP_REACT.useCallback(async () => {
+        setCommunityPickerOpen(true);
+        if (communities.length > 0)
+            return;
+        try {
+            const result = await withTimeout(listThunderstoreCommunities({ query: "", limit: 500 }), 25000, "读取 Thunderstore 社区超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "读取 Thunderstore 社区失败");
+            if (!mountedRef.current)
+                return;
+            const payload = (result.data && typeof result.data === "object") ? result.data : {};
+            setCommunities(normalizeThunderstoreCommunities(payload.items, 500));
+        }
+        catch (err) {
+            if (mountedRef.current)
+                setSearchError(errorText(err));
+        }
+    }, [communities.length]);
+    const loadDetail = SP_REACT.useCallback(async (entry) => {
+        if (!entry)
+            return;
+        const requestSeq = detailSeqRef.current + 1;
+        detailSeqRef.current = requestSeq;
+        setSelected(entry);
+        setDetail(null);
+        setDetailError("");
+        setInstallError("");
+        setStatusMessage("");
+        setVersion("");
+        setDetailBusy(true);
+        try {
+            const result = await withTimeout(getThunderstoreMod({
+                namespace: entry.namespace,
+                name: entry.name,
+                community: community ? community.identifier : "",
+            }), 25000, "读取 Thunderstore Mod 详情超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "读取 Thunderstore Mod 详情失败");
+            if (!mountedRef.current || detailSeqRef.current !== requestSeq)
+                return;
+            const normalized = normalizeThunderstoreDetailPayload(result.data);
+            setDetail(normalized);
+            setVersion(normalized.latestVersion || (normalized.versions[0] ? normalized.versions[0].version : ""));
+        }
+        catch (err) {
+            if (mountedRef.current && detailSeqRef.current === requestSeq)
+                setDetailError(errorText(err));
+        }
+        finally {
+            if (mountedRef.current && detailSeqRef.current === requestSeq)
+                setDetailBusy(false);
+        }
+    }, [community]);
+    const doInstall = SP_REACT.useCallback(async () => {
+        if (!selected || installBusy)
+            return;
+        setInstallBusy(true);
+        setInstallError("");
+        setStatusMessage("");
+        try {
+            const result = await withTimeout(installThunderstoreMod({
+                game_id: gameId,
+                namespace: selected.namespace,
+                name: selected.name,
+                version: String(version || "").trim(),
+            }), 360000, "从 Thunderstore 安装 Mod 超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "从 Thunderstore 安装 Mod 失败");
+            if (!mountedRef.current)
+                return;
+            const payload = (result.data && typeof result.data === "object") ? result.data : {};
+            const modName = String((payload.mod && payload.mod.name) || selected.name || "").trim();
+            const successText = modName ? `已安装 Mod：${modName}` : "已安装 Mod";
+            setInstalledKeys((previous) => ({ ...previous, [`${selected.namespace}/${selected.name}`]: true }));
+            setStatusMessage(successText);
+            toaster.toast({ title: "freedeckCY", body: successText });
+            if (typeof props?.onInstalled === "function") {
+                try {
+                    await props.onInstalled();
+                }
+                catch {
+                    // 列表刷新失败不阻断安装结果展示。
+                }
+            }
+        }
+        catch (err) {
+            if (mountedRef.current) {
+                setInstallError(errorText(err));
+                toastError(err);
+            }
+        }
+        finally {
+            if (mountedRef.current)
+                setInstallBusy(false);
+        }
+    }, [gameId, installBusy, props?.onInstalled, selected, version]);
+    const onInstall = SP_REACT.useCallback(() => {
+        if (!selected || installBusy)
+            return;
+        const targetVersion = String(version || "").trim();
+        const title = selected.fullName || `${selected.namespace}-${selected.name}`;
+        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+            strTitle: translateString("确认从 Thunderstore 安装 Mod？"),
+            strDescription: `${title}${targetVersion ? " " + targetVersion : ""}\n${translateString("将从 Thunderstore 下载该版本的 Mod 压缩包并写入游戏目录；Mod 可能包含可执行代码，请只安装可信来源。")}`,
+            strOKButtonText: translateString("继续安装"),
+            strCancelButtonText: translateString("取消"),
+            onOK: () => {
+                void doInstall();
+            },
+            onCancel: () => { },
+        }));
+    }, [doInstall, installBusy, selected, version]);
+    const onPickCommunity = SP_REACT.useCallback((option) => {
+        if (!option || searchBusy)
+            return;
+        setCommunity(option);
+        setCommunityAuto(false);
+        setCommunityPickerOpen(false);
+        setCommunityFilter("");
+        void runSearch(1, option.identifier, query);
+    }, [query, runSearch, searchBusy]);
+    const onSelectMod = SP_REACT.useCallback((entry) => {
+        if (installBusy)
+            return;
+        void loadDetail(entry);
+    }, [installBusy, loadDetail]);
+    const onSearch = SP_REACT.useCallback(() => {
+        if (searchBusy || installBusy)
+            return;
+        void runSearch(1, community ? community.identifier : "", query);
+    }, [community, installBusy, query, runSearch, searchBusy]);
+    const filteredCommunities = SP_REACT.useMemo(() => {
+        const keyword = communityFilter.trim().toLowerCase();
+        return communities
+            .filter((option) => !keyword || option.identifier.toLowerCase().includes(keyword) || option.name.toLowerCase().includes(keyword))
+            .slice(0, 60);
+    }, [communities, communityFilter]);
+    SP_REACT.useEffect(() => {
+        void runSearch(1, "", "");
+    }, [runSearch]);
+    const labelStyle = { fontSize: "11px", opacity: 0.72, flex: "0 0 auto" };
+    const infoStyle = { fontSize: "11px", lineHeight: 1.5, color: "#9eacbb", wordBreak: "break-word" };
+    const valueStyle = { fontSize: "11px", lineHeight: 1.5, color: "#dbe6f2", minWidth: 0, wordBreak: "break-word" };
+    const errorStyle = { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" };
+    const okStyle = { fontSize: "11px", lineHeight: 1.5, color: "#9fe6a8", wordBreak: "break-word" };
+    const chipStyle = { display: "inline-flex", alignItems: "center", gap: "4px", padding: "1px 8px", borderRadius: "999px", fontSize: "10px", fontWeight: 800, color: "#c3ccd6", background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.14)" };
+    const rowStyle = { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" };
+    const cardStyle = { display: "flex", gap: "10px", width: "100%", padding: "8px 10px", border: "1px solid rgba(255,255,255,0.10)", borderRadius: "10px", background: "rgba(255,255,255,0.04)", minWidth: 0 };
+    const buttonStyle = { width: "auto", minWidth: "96px", flex: "0 0 auto" };
+    const wideButtonStyle = { width: "100%", textAlign: "left", padding: "8px 10px", minHeight: "30px", flex: "0 0 auto" };
+    const currentCommunityId = community ? community.identifier : "";
+    const selectedKey = selected ? `${selected.namespace}/${selected.name}` : "";
+    const installedSelected = Boolean(selectedKey && installedKeys[selectedKey]);
+    const filteredVersionOptions = detail ? detail.versions : [];
+    const VersionDropdown = DFL.Dropdown || null;
+    const communityPickerRows = [];
+    if (communityPickerOpen) {
+        communityPickerRows.push(SP_JSX.jsx(DFL.TextField, { label: "搜索社区", placeholder: "输入社区名称 / 标识", value: communityFilter, disabled: searchBusy || installBusy, onChange: (event) => setCommunityFilter(getTextFieldValue(event)) }, "thunderstore_community_filter"));
+        communityPickerRows.push(SP_JSX.jsx(DFL.Focusable, { className: "fdc-thunderstore-communities", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "6px", width: "100%", maxHeight: "200px", overflowY: "auto" }, children: filteredCommunities.length === 0
+                ? SP_JSX.jsx("div", { style: infoStyle, children: "没有匹配的社区" })
+                : filteredCommunities.map((option) => (SP_JSX.jsx(DFL.Focusable, { onClick: () => onPickCommunity(option), onActivate: () => onPickCommunity(option), style: { ...wideButtonStyle, display: "flex", flexDirection: "column", gap: "1px", border: "1px solid rgba(255,255,255,0.10)", borderRadius: "8px", background: "rgba(255,255,255,0.03)" }, children: [SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontWeight: 700, wordBreak: "break-word" }, children: option.name }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "10px", opacity: 0.7 }, children: option.identifier })] }, `thunderstore_community_${option.identifier}`))) }, "thunderstore_community_choices"));
+        communityPickerRows.push(SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: SP_JSX.jsx(DFL.DialogButton, { onClick: () => setCommunityPickerOpen(false), disabled: searchBusy, style: buttonStyle, children: "收起社区列表" }) }, "thunderstore_community_close"));
+    }
+    const resultRows = search.results.map((entry) => {
+        const installedEntry = Boolean(installedKeys[`${entry.namespace}/${entry.name}`]);
+        const isSelected = Boolean(selected && selected.namespace === entry.namespace && selected.name === entry.name);
+        return SP_JSX.jsx(DFL.Focusable, {
+            onClick: () => onSelectMod(entry),
+            onActivate: () => onSelectMod(entry),
+            style: { ...wideButtonStyle, display: "flex", border: isSelected ? "1px solid rgba(101,214,192,0.55)" : "1px solid rgba(255,255,255,0.10)", borderRadius: "10px", background: isSelected ? "rgba(101,214,192,0.10)" : "rgba(255,255,255,0.04)" },
+            children: SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", width: "100%", minWidth: 0, alignItems: "center" }, children: [
+                    entry.icon ? SP_JSX.jsx("img", { src: entry.icon, alt: "", style: { width: "32px", height: "32px", borderRadius: "6px", objectFit: "cover", flex: "0 0 auto" }, onError: (event) => { event.currentTarget.style.display = "none"; } }) : null,
+                    SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "2px", minWidth: 0, flex: "1 1 auto", textAlign: "left" }, children: [
+                            SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", alignItems: "baseline", flexWrap: "wrap", minWidth: 0 }, children: [
+                                    SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "12px", fontWeight: 700, wordBreak: "break-word" }, children: entry.name }),
+                                    SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "10px", opacity: 0.72 }, children: entry.namespace }),
+                                    installedEntry ? SP_JSX.jsx("span", { style: { padding: "1px 8px", borderRadius: "999px", fontSize: "10px", fontWeight: 800, color: "#dff7e4", background: "rgba(20,105,56,0.72)", border: "1px solid rgba(160,255,190,0.42)" }, children: "已安装" }) : null,
+                                    entry.deprecated ? SP_JSX.jsx("span", { style: { padding: "1px 8px", borderRadius: "999px", fontSize: "10px", fontWeight: 800, color: "#ffd479", background: "rgba(255,212,121,0.12)", border: "1px solid rgba(255,212,121,0.35)" }, children: "已废弃" }) : null,
+                                ] }),
+                            entry.description ? SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.4, opacity: 0.78, maxHeight: "32px", overflow: "hidden", wordBreak: "break-word" }, children: entry.description }) : null,
+                            SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", flexWrap: "wrap", fontSize: "10px", opacity: 0.7 }, children: [
+                                    SP_JSX.jsxs("span", { children: ["下载量 ", thunderstoreCountText(entry.downloads)] }),
+                                    entry.rating > 0 ? SP_JSX.jsxs("span", { children: ["评分 ", thunderstoreCountText(entry.rating)] }) : null,
+                                    entry.updated ? SP_JSX.jsxs("span", { children: ["更新 ", formatBackupTimeText(entry.updated)] }) : null,
+                                ] }),
+                        ] }),
+                ] }),
+        }, `thunderstore_mod_${entry.namespace}_${entry.name}`);
+    });
+    const detailRows = [];
+    if (detailBusy) {
+        detailRows.push(SP_JSX.jsx("div", { style: infoStyle, children: "正在加载详情..." }, "thunderstore_detail_loading"));
+    }
+    else if (detailError) {
+        detailRows.push(SP_JSX.jsx("div", { key: "thunderstore_detail_error", style: errorStyle, children: SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: detailError }) }));
+    }
+    else if (detail) {
+        detailRows.push(SP_JSX.jsxs("div", { className: "fdc-thunderstore-detail", style: { display: "flex", flexDirection: "column", gap: "6px", width: "100%", padding: "10px 12px", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "10px", background: "rgba(255,255,255,0.05)" }, children: [
+                SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", alignItems: "center", minWidth: 0 }, children: [
+                        detail.icon ? SP_JSX.jsx("img", { src: detail.icon, alt: "", style: { width: "44px", height: "44px", borderRadius: "8px", objectFit: "cover", flex: "0 0 auto" }, onError: (event) => { event.currentTarget.style.display = "none"; } }) : null,
+                        SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "2px", minWidth: 0 }, children: [
+                                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "13px", fontWeight: 700, wordBreak: "break-word" }, children: detail.fullName || `${detail.namespace}-${detail.name}` }),
+                                detail.owner ? SP_JSX.jsxs("span", { style: { fontSize: "11px", opacity: 0.72 }, children: [SP_JSX.jsx("span", { children: "作者：" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: detail.owner })] }) : null,
+                            ] }),
+                    ] }),
+                detail.description ? SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.86, maxHeight: "120px", overflowY: "auto", wordBreak: "break-word", whiteSpace: "pre-wrap" }, children: detail.description }) : SP_JSX.jsx("div", { style: infoStyle, children: "暂无描述" }),
+                SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", flexWrap: "wrap", fontSize: "11px", opacity: 0.8 }, children: [
+                        SP_JSX.jsxs("span", { children: ["版本：", SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: version || detail.latestVersion || "-" })] }),
+                        SP_JSX.jsxs("span", { children: ["依赖：", SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: detail.dependencies.length > 0 ? String(detail.dependencies.length) : "0" })] }),
+                    ] }),
+                detail.dependencies.length > 0 ? SP_JSX.jsx("div", { style: { display: "flex", flexDirection: "column", gap: "2px", fontSize: "10px", lineHeight: 1.45, maxHeight: "80px", overflowY: "auto", opacity: 0.82 }, children: detail.dependencies.slice(0, 20).map((dependency, dependencyIndex) => (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { wordBreak: "break-word" }, children: `• ${dependency}` }, `thunderstore_dependency_${dependencyIndex}`))) }) : null,
+                filteredVersionOptions.length > 0 ? (VersionDropdown
+                    ? SP_JSX.jsx(VersionDropdown, { rgOptions: filteredVersionOptions.map((item) => ({ data: item.version, label: `${item.version} · ${thunderstoreCountText(item.downloads)}` })), selectedOption: version, onChange: (option) => { if (option && option.data) setVersion(String(option.data)); } }, "thunderstore_version_dropdown")
+                    : SP_JSX.jsx(DFL.Focusable, { className: "fdc-thunderstore-versions", "flow-children": "row", style: rowStyle, children: filteredVersionOptions.slice(0, 10).map((item) => (SP_JSX.jsx(DFL.DialogButton, { onClick: () => setVersion(item.version), disabled: installBusy, style: { width: "auto", minWidth: "0", flex: "0 0 auto", ...(item.version === version ? { border: "1px solid rgba(101,214,192,0.55)" } : {}) }, children: SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: item.version }) }, `thunderstore_version_${item.version}`))) }, "thunderstore_version_buttons")) : SP_JSX.jsx("div", { style: infoStyle, children: "暂无版本" }),
+                detail.warnings.length > 0 ? detail.warnings.slice(0, 3).map((item, warningIndex) => (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "10px", lineHeight: 1.45, color: "#ffd479", wordBreak: "break-word" }, children: `• ${item}` }, `thunderstore_detail_warning_${warningIndex}`))) : null,
+                SP_JSX.jsxs(DFL.Focusable, { className: "fdc-thunderstore-detail-actions", "flow-children": "row", style: rowStyle, children: [
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: onInstall, disabled: installBusy || !version, style: buttonStyle, children: installBusy ? "安装中..." : (installedSelected ? "重新安装" : "安装") }),
+                        detail.pageUrl && detail.pageUrl.startsWith("https://") ? SP_JSX.jsx(DFL.DialogButton, { onClick: () => openExternalUrl(detail.pageUrl), disabled: installBusy, style: buttonStyle, children: "打开 Mod 页面" }) : null,
+                        detail.websiteUrl && detail.websiteUrl.startsWith("https://") ? SP_JSX.jsx(DFL.DialogButton, { onClick: () => openExternalUrl(detail.websiteUrl), disabled: installBusy, style: buttonStyle, children: "打开网页" }) : null,
+                    ] }, "thunderstore_detail_actions"),
+            ] }, "thunderstore_detail"));
+    }
+    return (SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-thunderstore-market", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(760px, 92vw)", maxHeight: "72vh", overflowY: "auto", padding: "4px 2px 10px", fontSize: "12px", color: "#eaf2fa" }, children: SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+                SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }, children: [
+                        SP_JSX.jsx("span", { style: labelStyle, children: "社区：" }),
+                        community
+                            ? SP_JSX.jsxs(SP_JSX.Fragment, { children: [
+                                    SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "12px", fontWeight: 700, wordBreak: "break-word" }, children: community.name || community.identifier }),
+                                    SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "10px", opacity: 0.7 }, children: `(${community.identifier})` }),
+                                ] })
+                            : SP_JSX.jsx("span", { style: { fontSize: "11px", opacity: 0.8 }, children: "未选择" }),
+                        communityAuto ? SP_JSX.jsx("span", { style: chipStyle, children: "已自动匹配" }) : null,
+                        search.gameTitle ? SP_JSX.jsxs("span", { style: { marginLeft: "auto", fontSize: "10px", opacity: 0.7 }, children: [SP_JSX.jsx("span", { children: "游戏：" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: search.gameTitle })] }) : null,
+                    ] }),
+                search.needsCommunity ? SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: search.message || "未自动匹配到社区，请手动选择" }) : null,
+                ...communityPickerRows,
+                SP_JSX.jsx(DFL.TextField, { label: "搜索 Mod", placeholder: "输入 Mod 名称 / 关键词", value: query, disabled: searchBusy || installBusy, onChange: (event) => setQuery(getTextFieldValue(event)), onKeyDown: (event) => { if (event.key === "Enter") { event.preventDefault?.(); onSearch(); } } }, "thunderstore_query_input"),
+                SP_JSX.jsxs(DFL.Focusable, { className: "fdc-thunderstore-toolbar", "flow-children": "row", style: rowStyle, children: [
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: onSearch, disabled: searchBusy || installBusy, style: buttonStyle, children: searchBusy ? "搜索中..." : "搜索" }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadCommunityOptions(), disabled: searchBusy || installBusy, style: buttonStyle, children: "选择社区" }),
+                        search.total > 0 ? SP_JSX.jsxs("span", { style: { fontSize: "11px", opacity: 0.78 }, children: [translateString("共 "), String(search.total), translateString(" 条")] }) : null,
+                    ] }, "thunderstore_toolbar"),
+                searchBusy && search.results.length === 0 ? SP_JSX.jsx("div", { style: infoStyle, children: "正在搜索..." }) : null,
+                searchError ? SP_JSX.jsx("div", { style: errorStyle, children: SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: searchError }) }) : null,
+                !searchBusy && !searchError && search.results.length === 0 ? SP_JSX.jsx("div", { style: infoStyle, children: search.needsCommunity ? "请先选择社区，再搜索 Mod" : "没有匹配的 Mod" }) : null,
+                resultRows.length > 0 ? SP_JSX.jsx(DFL.Focusable, { className: "fdc-thunderstore-results", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "8px", width: "100%" }, children: resultRows }, "thunderstore_results") : null,
+                ...detailRows,
+                installError ? SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", alignItems: "baseline", flexWrap: "wrap", fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: [SP_JSX.jsx("span", { style: { flex: "0 0 auto" }, children: "安装失败：" }), SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0 }, children: installError })] }) : null,
+                statusMessage ? SP_JSX.jsx("div", { style: okStyle, children: SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: statusMessage }) }) : null,
+                SP_JSX.jsxs(DFL.Focusable, { className: "fdc-thunderstore-actions", "flow-children": "row", style: { ...rowStyle, justifyContent: "space-between" }, children: [
+                        SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                                SP_JSX.jsx(DFL.DialogButton, { onClick: () => void runSearch(search.page - 1, currentCommunityId, query), disabled: searchBusy || installBusy || search.page <= 1, style: buttonStyle, children: "上一页" }),
+                                SP_JSX.jsx(DFL.DialogButton, { onClick: () => { if (search.next) void runSearch(search.next, currentCommunityId, query); }, disabled: searchBusy || installBusy || !search.next, style: buttonStyle, children: "下一页" }),
+                            ] }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, disabled: installBusy, style: buttonStyle, children: "关闭" }),
+                    ] }, "thunderstore_actions"),
+                SP_JSX.jsx("div", { style: infoStyle, children: "Mod 来自 Thunderstore 社区，可能包含可执行代码；安装前请确认版本与依赖，只安装可信来源。" }),
+            ] }) }));
+}
 function GameModSection({ item, installed }) {
     const gameId = String(item?.game_id || "").trim();
     const [loading, setLoading] = SP_REACT.useState(Boolean(gameId));
@@ -7181,6 +7642,39 @@ function GameModSection({ item, installed }) {
         setUrlValidation("");
         setUrlError("");
     }, [urlBusy]);
+    // Thunderstore 市场：社区匹配 / 搜索 / 详情 / 安装都在弹窗内完成；
+    // 安装成功后刷新本游戏的 Mod 列表与依赖分析。
+    const onOpenThunderstoreMarket = SP_REACT.useCallback(() => {
+        if (!gameId || addBusy || urlBusy || Boolean(busyKey))
+            return;
+        let modal = null;
+        try {
+            modal = DFL.showModal(SP_JSX.jsx(ThunderstoreMarketModal, {
+                gameId,
+                gameTitle: String(item?.title || ""),
+                onInstalled: async () => {
+                    await Promise.all([load(), loadDependencies()]);
+                },
+                onClose: () => {
+                    try {
+                        modal?.Close();
+                    }
+                    catch {
+                        // 忽略关闭失败。
+                    }
+                },
+            }), undefined, {
+                strTitle: translateString("Thunderstore 市场"),
+                bNeverPopOut: true,
+                fnOnClose: () => {
+                    modal = null;
+                },
+            });
+        }
+        catch (err) {
+            toastError(err);
+        }
+    }, [addBusy, busyKey, gameId, item, load, loadDependencies, urlBusy]);
     const doInstallModFromUrl = SP_REACT.useCallback(async (modUrl) => {
         const value = String(modUrl || "").trim();
         if (!gameId || !installed || !value || urlBusy || addBusy)
@@ -8216,6 +8710,7 @@ function GameModSection({ item, installed }) {
                         SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-toolbar", "flow-children": "row", style: rowStyle, children: [
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onAddMod(), disabled: !canManage || actionBusy, style: buttonStyle, children: addBusy ? "添加中..." : "添加 Mod" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onToggleUrlInstall, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy, style: buttonStyle, children: "从链接安装" }),
+                                    SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenThunderstoreMarket, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "Thunderstore 市场" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onRefreshAll, disabled: loading || addBusy || urlBusy || Boolean(busyKey) || Boolean(profileBusy), style: buttonStyle, children: loading ? "刷新中..." : "刷新" }),
                                     SP_JSX.jsx(DFL.DialogButton, { onClick: onRestoreVanilla, disabled: !canManage || actionBusy || mods.length === 0, style: buttonStyle, children: "恢复原版" }),
                                 ] }) }),

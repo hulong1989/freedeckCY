@@ -80,6 +80,7 @@ from install_flow import (
 from mod_install_flow import ModInstallFlowMixin
 from mod_profile_flow import ModProfileFlowMixin
 from mods_flow import ModsFlowMixin
+from thunderstore_flow import ThunderstoreFlowMixin
 from service_common import (
     ArchiveRepairScheduled,
     InstallRetryable,
@@ -228,7 +229,7 @@ def _parse_version(value: str) -> Tuple[int, ...]:
 
 
 
-class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, CommunityFlowMixin, DiagnosticsFlowMixin, InstallFlowMixin, InstallPostFlowMixin, CloudSaveFlowMixin, CloudSaveRestoreFlowMixin, CloudPathFlowMixin, LoginCaptureFlowMixin, LoginFlowMixin, CatalogFlowMixin, CoverFlowMixin, PanelFlowMixin, TasksFlowMixin, InstalledFlowMixin, PlaytimeFlowMixin, LibraryFlowMixin, LocalImportFlowMixin, ProfilesFlowMixin, SaveVaultFlowMixin, WebAccountFlowMixin):
+class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, ThunderstoreFlowMixin, CommunityFlowMixin, DiagnosticsFlowMixin, InstallFlowMixin, InstallPostFlowMixin, CloudSaveFlowMixin, CloudSaveRestoreFlowMixin, CloudPathFlowMixin, LoginCaptureFlowMixin, LoginFlowMixin, CatalogFlowMixin, CoverFlowMixin, PanelFlowMixin, TasksFlowMixin, InstalledFlowMixin, PlaytimeFlowMixin, LibraryFlowMixin, LocalImportFlowMixin, ProfilesFlowMixin, SaveVaultFlowMixin, WebAccountFlowMixin):
     """天翼下载业务入口。"""
 
     def __init__(self, plugin: Any):

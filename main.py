@@ -1923,6 +1923,94 @@ class Plugin:
         except Exception as exc:
             return self._feature_error(exc)
 
+    # ------------------- Thunderstore Mod 市场 -------------------
+
+    async def list_thunderstore_communities(
+        self, payload=None, query: str = "", limit: int = 100
+    ) -> dict:
+        """Thunderstore 社区列表（可搜索 / 限制前 N 个）。"""
+        try:
+            if isinstance(payload, dict):
+                query = str(payload.get("query", query) or "")
+                limit = payload.get("limit", limit)
+            elif isinstance(payload, str) and not query:
+                query = payload
+            data = await self._get_tianyi_service().list_thunderstore_communities(
+                query=query,
+                limit=limit,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def search_thunderstore_mods(
+        self,
+        payload=None,
+        game_id: str = "",
+        query: str = "",
+        community: str = "",
+        page: int = 1,
+    ) -> dict:
+        """搜索 Thunderstore Mod；未指定社区时按 game_id 标题自动匹配。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                query = str(payload.get("query", query) or "")
+                community = str(payload.get("community", community) or "")
+                page = payload.get("page", page)
+            data = await self._get_tianyi_service().search_thunderstore_mods(
+                game_id=game_id,
+                query=query,
+                community=community,
+                page=page,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def get_thunderstore_mod(
+        self, payload=None, namespace: str = "", name: str = "", community: str = ""
+    ) -> dict:
+        """Thunderstore Mod 详情 + 版本列表。"""
+        try:
+            if isinstance(payload, dict):
+                namespace = str(payload.get("namespace", namespace) or "")
+                name = str(payload.get("name", name) or "")
+                community = str(payload.get("community", community) or "")
+            data = await self._get_tianyi_service().get_thunderstore_mod(
+                namespace=namespace,
+                name=name,
+                community=community,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def install_thunderstore_mod(
+        self,
+        payload=None,
+        game_id: str = "",
+        namespace: str = "",
+        name: str = "",
+        version: str = "",
+    ) -> dict:
+        """从 Thunderstore 下载并安装 Mod 到指定游戏（复用 URL 安装链路）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                namespace = str(payload.get("namespace", namespace) or "")
+                name = str(payload.get("name", name) or "")
+                version = str(payload.get("version", version) or "")
+            data = await self._get_tianyi_service().install_thunderstore_mod(
+                game_id=game_id,
+                namespace=namespace,
+                name=name,
+                version=version,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
     async def set_tianyi_game_mod_enabled(
         self,
         payload=None,
