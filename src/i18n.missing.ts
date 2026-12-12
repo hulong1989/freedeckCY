@@ -888,6 +888,8 @@ export const EN_MISSING: Record<string, string> = {
   "下载文件：": "Downloaded file: ",
   "Mod 可能包含可执行代码或覆盖游戏文件，请只安装来源可信的 Mod。": "Mods may contain executable code or overwrite game files; only install mods from trusted sources.",
   // 游戏详情 Mod：Thunderstore 市场（社区 / 搜索 / 详情 / 安装）
+  "N网搜索": "Nexus Mods search",
+  "Steam 创意工坊": "Steam Workshop",
   "Thunderstore 市场": "Thunderstore Market",
   "上一页": "Previous Page",
   "下一页": "Next Page",
