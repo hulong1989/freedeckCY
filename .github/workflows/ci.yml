@@ -196,6 +196,7 @@ jobs:
 
       - name: Install QEMU and arm64 sysroot
         run: |
+          sudo rm -f /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/azure-cli.list
           sudo apt-get update
           sudo apt-get install -y qemu-user gcc-aarch64-linux-gnu libstdc++6-arm64-cross libgcc-s1-arm64-cross
 

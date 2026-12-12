@@ -151,6 +151,7 @@ jobs:
 
       - name: Install zip/unzip
         run: |
+          sudo rm -f /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/azure-cli.list
           sudo apt-get update
           sudo apt-get install -y zip unzip
 
@@ -158,6 +159,8 @@ jobs:
         # aarch64 二进制要在 x86_64 runner 上实际执行（与 ci.yml 的 runtime-arm64 一致）。
         if: matrix.arch == 'aarch64'
         run: |
+          sudo rm -f /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/azure-cli.list
+          sudo apt-get update
           sudo apt-get install -y qemu-user gcc-aarch64-linux-gnu libstdc++6-arm64-cross libgcc-s1-arm64-cross
 
       - name: Download UI bundle
