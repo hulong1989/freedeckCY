@@ -1,3 +1,7 @@
+## v0.58.16
+
+- Baidu download token failures now return actionable login/security errors, with an HTML fallback to extract bdstoken.
+
 ## v0.58.15
 
 - Fixed emulator installs failing when openpath is empty: automatically pick a platform ROM or archive from the share, prioritizing title matches.

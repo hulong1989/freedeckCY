@@ -1,4 +1,4 @@
-﻿# baidu_client.py - 百度网盘分享解析与直链获取
+# baidu_client.py - 百度网盘分享解析与直链获取
 #
 # Phase 1: 仅供 Freedeck “自定义源导入”使用（分享解析 + 直链下载）。
 
@@ -268,6 +268,35 @@ def _has_bduss(cookie_dict: Dict[str, str]) -> bool:
         if str(name).startswith("BDUSS"):
             return True
     return False
+
+
+_BAIDU_TOKEN_ERRNO_HINTS = {
+    -6: "百度网盘登录已失效，请重新扫码登录百度网盘",
+    -7: "百度网盘账号被限制，请检查账号状态后重试",
+    -9: "百度网盘登录已失效，请重新扫码登录百度网盘",
+    -20: "百度网盘要求安全验证，请重新扫码登录百度网盘",
+    2: "百度网盘参数错误，可能是 Cookie 不完整，请重新扫码登录",
+}
+
+
+def _baidu_token_error_hint(errno: int) -> str:
+    return _BAIDU_TOKEN_ERRNO_HINTS.get(int(errno), f"百度网盘接口返回未知错误（errno={int(errno)}）")
+
+
+def _extract_bdstoken_from_html(text: str) -> str:
+    """从 pan 首页 HTML / 内嵌 JSON 中兜底提取 bdstoken。"""
+    raw = str(text or "")
+    for pattern in (
+        r'"bdstoken"\s*:\s*"([^"]+)"',
+        r"'bdstoken'\s*:\s*'([^']+)'",
+        r'\bbdstoken\s*=\s*"([^"]+)"',
+    ):
+        match = re.search(pattern, raw)
+        if match:
+            token = str(match.group(1) or "").strip()
+            if token:
+                return token
+    return ""
 
 
 async def _share_verify(
@@ -1162,17 +1191,25 @@ async def fetch_baidu_download_url(cookie: str, ctx: Dict[str, Any], file_id: st
             },
         )
         tpl_errno = int(tpl.get("errno", 0) or 0)
-        if tpl_errno != 0:
-            show_msg = str(tpl.get("show_msg") or tpl.get("err_msg") or "").strip()
-            raise BaiduApiError(
-                f"获取百度网盘参数失败：{show_msg or 'unknown'}（errno={tpl_errno}）",
-                diagnostics={"stage": "gettemplatevariable", "file_id": file_id, "ctx": ctx, "payload": tpl},
-        )
+        bdstoken = ""
         tpl_result = tpl.get("result") if isinstance(tpl.get("result"), dict) else {}
-        bdstoken = str(tpl_result.get("bdstoken") or "").strip()
+        if tpl_errno == 0:
+            bdstoken = str(tpl_result.get("bdstoken") or "").strip()
         if not bdstoken:
+            # 接口偶发/字段变更时，用 pan 首页 HTML 兜底；登录失效时这里也拿不到 token。
+            try:
+                async with session.get(
+                    "https://pan.baidu.com/disk/home",
+                    headers={**headers, "Referer": "https://pan.baidu.com/", "Accept": "text/html,application/xhtml+xml"},
+                ) as page_resp:
+                    page_text = await page_resp.text()
+                bdstoken = _extract_bdstoken_from_html(page_text)
+            except Exception:
+                bdstoken = ""
+        if not bdstoken:
+            hint = _baidu_token_error_hint(tpl_errno) if tpl_errno else "缺少 bdstoken"
             raise BaiduApiError(
-                "获取百度网盘参数失败：缺少 bdstoken",
+                f"获取百度网盘参数失败：{hint}（errno={tpl_errno}）",
                 diagnostics={"stage": "gettemplatevariable", "file_id": file_id, "ctx": ctx, "payload": tpl},
             )
 
