@@ -1,3 +1,7 @@
+## v0.58.17
+
+- Added an error boundary around GameModSection so a mod-section render failure shows a localized error and retry instead of crashing the whole Steam game detail page; hardened array normalization.
+
 ## v0.58.16
 
 - Baidu download token failures now return actionable login/security errors, with an HTML fallback to extract bdstoken.

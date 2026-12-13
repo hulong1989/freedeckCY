@@ -9128,6 +9128,34 @@ function SteamWorkshopModal(props) {
                 SP_JSX.jsx("div", { style: infoStyle, children: "工坊内容由 Steam 客户端订阅 / 下载；本插件只提供浏览与跳转，不修改游戏文件。" }),
             ] }) }));
 }
+class GameModSectionErrorBoundary extends SP_REACT.Component {
+    constructor(props) {
+        super(props);
+        this.state = { error: null };
+        this.reset = () => this.setState({ error: null });
+    }
+    static getDerivedStateFromError(error) {
+        return { error: error || new Error("Mod 区渲染失败") };
+    }
+    componentDidCatch(error, info) {
+        try {
+            console.error("[freedeckCY] GameModSection render failed", error, info);
+        }
+        catch {
+            // 忽略日志失败。
+        }
+    }
+    render() {
+        const error = this.state ? this.state.error : null;
+        if (error) {
+            return (SP_JSX.jsx(DFL.PanelSection, { title: "Mod", children: SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { className: "fdc-mod-error", style: { display: "flex", flexDirection: "column", gap: "8px", width: "100%", padding: "10px 12px" }, children: [
+                        SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, color: "#ffb4a8", wordBreak: "break-word" }, children: ["Mod 区加载失败：", SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: String(error && error.message ? error.message : error) })] }),
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: this.reset, style: { alignSelf: "flex-start" }, children: "重试" }),
+                    ] }) }) }));
+        }
+        return this.props.children;
+    }
+}
 function GameModSection({ item, installed }) {
     const gameId = String(item?.game_id || "").trim();
     const modGameTitle = String(item?.title || "").trim();
@@ -9493,9 +9521,9 @@ function GameModSection({ item, installed }) {
     SP_REACT.useEffect(() => {
         void refreshGameModUpdate(false);
     }, [refreshGameModUpdate]);
-    const mods = data ? data.items : [];
-    const conflicts = data ? data.conflicts : [];
-    const profiles = data ? data.profiles : [];
+    const mods = Array.isArray(data?.items) ? data.items : [];
+    const conflicts = Array.isArray(data?.conflicts) ? data.conflicts : [];
+    const profiles = Array.isArray(data?.profiles) ? data.profiles : [];
     const activeProfile = data ? data.active_profile : "";
     const gameRoot = data ? data.game_root : "";
     const backendMessage = data ? data.message : "";
@@ -11270,7 +11298,7 @@ function GameDetailModal(props) {
             }];
     const activeProvider = providerOptions.find((option) => String(option.game_id || "") === String(selectedProviderId || "")) || providerOptions[0];
     return (SP_JSX.jsxs(DFL.Focusable, { ref: detailRootRef, "data-fdc-i18n": "1", noFocusRing: true, onCancel: props.onClose, onButtonDown: handleDetailButton, onGamepadDirection: handleDetailDirection, onCancelActionDescription: "返回", onOKActionDescription: "选择", className: "fdc-detail", "flow-children": "column", children: [SP_JSX.jsx("div", { className: "fdc-detail-backdrop", style: coverUrl ? { backgroundImage: `url("${coverUrl.replace(/"/g, "%22")}")` } : {} }), SP_JSX.jsxs("div", { ref: detailScrollRef, className: "fdc-detail-scroll", children: [SP_JSX.jsxs("div", { className: "fdc-detail-top", children: [SP_JSX.jsxs("div", { className: "fdc-detail-poster", children: [coverUrl ? (SP_JSX.jsx("img", { src: coverUrl, alt: title, onError: () => setImageFailed(true), decoding: "async" })) : (SP_JSX.jsx("div", { className: "fdc-poster-fallback", children: primaryTitle.slice(0, 2) })), props.installed ? (SP_JSX.jsx("div", { className: "fdc-badge fdc-installed fdc-detail-installed", children: "已安装" })) : null] }), SP_JSX.jsxs("div", { className: "fdc-detail-info", children: [SP_JSX.jsx("div", { className: "fdc-detail-eyebrow", children: "freedeckCY 游戏库" }), SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-title", children: primaryTitle }), secondaryTitle ? (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-subtitle", children: secondaryTitle })) : null, SP_JSX.jsxs("div", { className: "fdc-detail-tags", children: [SP_JSX.jsx("span", { children: String(props.item.platform || "pc").toUpperCase() }), SP_JSX.jsx("span", { children: props.item.size_text || "大小未知" }), categoryTags.map((tag) => (SP_JSX.jsx("span", { children: tag }, tag)))] }), SP_JSX.jsx("div", { className: "fdc-detail-description", children: "下载完成后会自动解压并写入 Steam 快捷方式。双网盘资源可以选择更合适的下载源。" })] })] }), SP_JSX.jsxs("div", { className: "fdc-detail-section", children: [SP_JSX.jsx("div", { className: "fdc-detail-section-title", children: "下载源" }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-source-row", "flow-children": "row", children: [providerOptions.map((option) => (SP_JSX.jsxs(DFL.DialogButton, { className: "fdc-source" + (String(activeProvider?.game_id || "") === String(option.game_id || "") ? " fdc-source-active" : ""), onClick: () => setSelectedProviderId(option.game_id), style: { width: "auto", flex: "1 1 180px", minWidth: "160px", padding: "12px 14px", textAlign: "left" }, children: [SP_JSX.jsx("div", { className: "fdc-source-name", children: option.provider_label || "网盘" }), SP_JSX.jsx("div", { className: "fdc-source-meta", children: option.size_text || props.item.size_text || "大小未知" }), SP_JSX.jsx("div", { className: "fdc-source-check", children: String(activeProvider?.game_id || "") === String(option.game_id || "") ? "已选择" : "选择此源" })] }, option.game_id)))] })] }),
- SP_JSX.jsx(GameCommunitySection, { gameId: props.item.game_id }), SP_JSX.jsx(GameSaveVaultSection, { item: props.item }), SP_JSX.jsx(GameLaunchProfileSection, { item: props.item, installed: Boolean(props.installed) }), SP_JSX.jsx(GameModSection, { item: props.item, installed: Boolean(props.installed) })] }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-detail-actions", "flow-children": "row", children: [SP_JSX.jsx(DFL.DialogButton, { className: "fdc-install-button", onClick: () => props.onInstall(activeProvider), disabled: props.busy || props.installed, children: props.installed ? "已安装" : props.busy ? "处理中..." : providerOptions.length > 1 ? `安装（${activeProvider?.provider_label || "网盘"}）` : "安装" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("favorite"), disabled: Boolean(prefBusy), children: favorite ? "已收藏" : "收藏" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("hidden"), disabled: Boolean(prefBusy), children: hidden ? "取消隐藏" : "隐藏" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-secondary-button", onClick: props.onClose, children: "退出" })] })] }));
+ SP_JSX.jsx(GameCommunitySection, { gameId: props.item.game_id }), SP_JSX.jsx(GameSaveVaultSection, { item: props.item }), SP_JSX.jsx(GameLaunchProfileSection, { item: props.item, installed: Boolean(props.installed) }), SP_JSX.jsx(GameModSectionErrorBoundary, { children: SP_JSX.jsx(GameModSection, { item: props.item, installed: Boolean(props.installed) }) })] }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-detail-actions", "flow-children": "row", children: [SP_JSX.jsx(DFL.DialogButton, { className: "fdc-install-button", onClick: () => props.onInstall(activeProvider), disabled: props.busy || props.installed, children: props.installed ? "已安装" : props.busy ? "处理中..." : providerOptions.length > 1 ? `安装（${activeProvider?.provider_label || "网盘"}）` : "安装" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("favorite"), disabled: Boolean(prefBusy), children: favorite ? "已收藏" : "收藏" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("hidden"), disabled: Boolean(prefBusy), children: hidden ? "取消隐藏" : "隐藏" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-secondary-button", onClick: props.onClose, children: "退出" })] })] }));
 }
 const LIBRARY_CSS = `
 .fdc-root { scroll-padding-top: 84px; scroll-padding-bottom: 150px; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; --fdc-bg: #0b0f14; --fdc-panel: rgba(18,26,35,0.84); --fdc-line: rgba(255,255,255,0.10); --fdc-text: #f2f6fb; --fdc-muted: #9eacbb; --fdc-accent: #65d6c0; --fdc-blue: #72b8ff; background: radial-gradient(1100px 520px at 50% -20%, #162a33 0%, var(--fdc-bg) 55%); color: var(--fdc-text); }

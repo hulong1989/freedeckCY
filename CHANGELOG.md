@@ -1,3 +1,7 @@
+## v0.58.17
+
+- GameModSection 增加错误边界：Mod 区渲染异常时只显示错误与重试，不再导致 Steam 游戏详情整页崩溃；同时加固 items/conflicts/profiles 数组归一化。
+
 ## v0.58.16
 
 - 百度网盘下载参数失败时给出可操作提示（登录失效/风控/参数错误），并增加从 pan 首页 HTML 兜底提取 bdstoken。

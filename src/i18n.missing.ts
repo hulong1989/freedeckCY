@@ -1181,4 +1181,6 @@ export const EN_MISSING: Record<string, string> = {
   "输入 Mod / 地图 / 物品名称": "Enter mod / map / item name",
   "输入 Steam AppID（数字）": "Enter Steam AppID (number)",
   "页码：": "Page: ",
+  "Mod 区渲染失败": "Mod section failed to render",
+  "Mod 区加载失败：": "Failed to load Mod section: ",
 };
