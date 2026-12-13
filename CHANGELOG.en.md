@@ -1,3 +1,7 @@
+## v0.58.14
+
+- Fixed the bundled offline catalog seed not taking effect (empty game library) by updating GameCatalog.csv_path before loading the restored seed.
+
 ## v0.58.13
 
 - Installed mods now support update checks and one-click updates across Thunderstore/GameBanana/Nexus, with progress, failure details and a 5-minute cache.

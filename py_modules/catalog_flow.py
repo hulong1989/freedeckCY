@@ -291,6 +291,9 @@ class CatalogFlowMixin:
             target_path = os.path.join(state_dir, "catalog.csv")
             os.makedirs(state_dir, exist_ok=True)
             await asyncio.to_thread(self._atomic_write_catalog_bytes, target_path, csv_data)
+            # 初始没有本地目录时 GameCatalog.csv_path 可能是空串；写种子后必须指向新文件，
+            # 否则 load() 仍按空路径读取，种子等于没加载。
+            self.catalog.csv_path = target_path
             await asyncio.to_thread(self.catalog.load)
             total = len(getattr(self.catalog, "entries", []) or [])
             config.logger.info("已加载内置离线目录种子: rows=%s total=%s", validation.get("row_count", 0), total)

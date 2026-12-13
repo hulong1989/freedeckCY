@@ -38,12 +38,14 @@ def test_seed_file_is_valid_gzip_csv():
 def test_restore_seed_when_catalog_empty(tmp_path, monkeypatch):
     monkeypatch.delenv("FREEDECKCY_DISABLE_CATALOG_SEED", raising=False)
     catalog = _Catalog()
-    catalog.csv_path = str(tmp_path / "tianyi" / "catalog.csv")
+    # 模拟首次启动：本地还没有目录文件，GameCatalog.csv_path 为空。
+    catalog.csv_path = ""
     service = object.__new__(catalog_flow.CatalogFlowMixin)
     service.catalog = catalog
     service.store = _Store(tmp_path / "tianyi" / "state.json")
     assert asyncio.run(service.restore_bundled_catalog_seed()) is True
     assert catalog.entries
+    assert catalog.csv_path
     assert Path(catalog.csv_path).is_file()
 
 

@@ -1,3 +1,7 @@
+## v0.58.14
+
+- 修复内置离线目录种子未生效导致游戏库仍为空：种子写入后同步更新 GameCatalog 的 csv_path 再加载。
+
 ## v0.58.13
 
 - 已安装 Mod 支持版本检查与一键更新：Thunderstore/GameBanana/Nexus 来源、单项/全部更新、进度与失败清单、5 分钟缓存。
