@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shutil
 import time
 import uuid
@@ -28,7 +29,7 @@ from baidu_openapi_client import (
     is_baidu_openapi_auth_error,
     resolve_baidu_openapi_share_url,
 )
-from emulator_manager import emulator_name_for_platform, emulator_status
+from emulator_manager import emulator_name_for_platform, emulator_status, get_spec
 from quark_client import (
     QUARK_REFERER,
     QUARK_UA,
@@ -71,6 +72,42 @@ INSTALL_SPACE_ESTIMATE_FACTOR = 1.5
 PREFLIGHT_MIN_FREE_BYTES = 512 * 1024 * 1024
 # 批量安装：单次最多 20 个（先去重再截断）。
 BATCH_INSTALL_MAX_GAMES = 20
+
+
+def _pick_emulator_file_without_openpath(files: Sequence[Any], platform: str, game_title: str) -> Optional[Any]:
+    """openpath 缺失时，从分享文件列表中挑选最可能的目标 ROM/压缩包。"""
+    spec = get_spec(platform)
+    rom_exts = tuple(str(item).lower() for item in (getattr(spec, "rom_extensions", ()) or ()))
+    archive_exts = (".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz", ".tar.bz2", ".tar.xz")
+    title_tokens = {
+        token
+        for token in re.split(r"[^0-9a-z\u4e00-\u9fff]+", str(game_title or "").lower())
+        if token
+    }
+
+    def _candidate_rank(file_item: Any) -> tuple:
+        name = os.path.basename(str(getattr(file_item, "name", "") or "").replace("\\", "/"))
+        lower = name.lower()
+        if any(lower.endswith(ext) for ext in rom_exts):
+            group = 0
+        elif any(lower.endswith(ext) for ext in archive_exts):
+            group = 1
+        else:
+            group = 2
+        title_hits = sum(1 for token in title_tokens if token in lower)
+        return (group, -title_hits, -max(0, int(getattr(file_item, "size", 0) or 0)), lower)
+
+    files_only = [item for item in files if not getattr(item, "is_folder", False)]
+    graded = [
+        (rank, item)
+        for item in files_only
+        for rank in (_candidate_rank(item),)
+        if rank[0] < 2
+    ]
+    pool = [item for _rank, item in sorted(graded, key=lambda entry: entry[0])]
+    if not pool and len(files_only) == 1:
+        pool = files_only
+    return pool[0] if pool else None
 
 
 class InstallFlowMixin:
@@ -543,7 +580,8 @@ class InstallFlowMixin:
         if emulator:
             rom_target = os.path.basename(str(open_path or "").replace("\\", "/")).strip()
             if not rom_target:
-                raise ValueError("资源缺少 ROM 文件名（openpath），无法从分享中定位文件")
+                # 目录条目可能缺少 openpath：先允许解析分享，稍后从文件列表自动挑选 ROM/压缩包。
+                pass
         provider = _share_provider(share_url)
         if not provider:
             raise ValueError("分享链接来源不受支持")
@@ -643,6 +681,29 @@ class InstallFlowMixin:
                 diagnostics = dict(getattr(exc, "diagnostics", {}) or {})
                 diagnostics.setdefault("stage", "baidu_resolve_share")
                 raise TianyiApiError(f"百度网盘解析失败：{exc}", diagnostics=diagnostics) from exc
+        if emulator and not rom_target:
+            # 兼容目录里 openpath 缺失/为空的模拟器资源：在解析出的文件列表中自动挑选。
+            chosen = _pick_emulator_file_without_openpath(resolved.files, platform, game_title)
+            if chosen is None:
+                sample = "、".join(
+                    os.path.basename(str(getattr(item, "name", "") or ""))
+                    for item in resolved.files
+                    if not getattr(item, "is_folder", False)
+                )[:300]
+                raise TianyiApiError(
+                    "资源缺少 ROM 文件名（openpath），且分享中无法自动识别 ROM/压缩包"
+                    + (f"；已扫描：{sample}" if sample else "")
+                )
+            chosen_name = str(getattr(chosen, "name", "") or "").replace("\\", "/")
+            open_path = chosen_name
+            rom_target = os.path.basename(chosen_name)
+            config.logger.info(
+                "openpath 缺失，自动选择模拟器资源: game=%s platform=%s file=%s",
+                game_id,
+                platform,
+                chosen_name,
+            )
+
         if emulator:
             target_key = os.path.basename(rom_target).lower()
             matched = [
