@@ -53,10 +53,14 @@ def _timeout(total: float = 12.0) -> aiohttp.ClientTimeout:
 
 def _ssl_context():
     try:
-        return ssl.create_default_context()
+        from tianyi_client import build_tls_context
+        return build_tls_context()
     except Exception:
-        # None 表示使用 aiohttp/urllib 默认上下文，而不是静默关闭校验。
-        return None
+        try:
+            return ssl.create_default_context()
+        except Exception:
+            # None 表示使用 aiohttp/urllib 默认上下文，而不是静默关闭校验。
+            return None
 
 
 def _parse_jsonish(text: str) -> Dict[str, Any]:

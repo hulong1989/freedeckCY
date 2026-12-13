@@ -46,6 +46,7 @@ import aiohttp
 from yarl import URL
 
 from xunlei_client import XUNLEI_UA
+from tianyi_client import build_tls_context
 
 _LOGGER = logging.getLogger("freedeckcy")
 
@@ -234,6 +235,7 @@ class QrHttp:
         session = aiohttp.ClientSession(
             timeout=client_timeout,
             cookie_jar=aiohttp.CookieJar(unsafe=True),
+            connector=aiohttp.TCPConnector(ssl=build_tls_context()),
         )
         return cls(session)
 

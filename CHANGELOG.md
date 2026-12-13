@@ -1,3 +1,7 @@
+## v0.58.18
+
+- 修复 SteamOS 证书链导致的夸克扫码无二维码：扫码/百度扫码会话改用内置 CA；aria2 下载优先使用插件内置 cacert.pem。
+
 ## v0.58.17
 
 - GameModSection 增加错误边界：Mod 区渲染异常时只显示错误与重试，不再导致 Steam 游戏详情整页崩溃；同时加固 items/conflicts/profiles 数组归一化。

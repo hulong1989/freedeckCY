@@ -333,6 +333,7 @@ class Aria2Manager:
         ]
 
         for candidate in (
+            os.path.join(os.path.dirname(os.path.realpath(__file__)), "cacert.pem"),
             "/etc/ssl/certs/ca-certificates.crt",
             "/etc/pki/tls/certs/ca-bundle.crt",
             "/etc/ssl/cert.pem",

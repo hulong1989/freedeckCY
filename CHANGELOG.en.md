@@ -1,3 +1,7 @@
+## v0.58.18
+
+- Fixed Quark QR login failing on SteamOS certificate chains: QR/Baidu sessions now use the bundled CA, and aria2 downloads prefer the bundled cacert.pem.
+
 ## v0.58.17
 
 - Added an error boundary around GameModSection so a mod-section render failure shows a localized error and retry instead of crashing the whole Steam game detail page; hardened array normalization.
