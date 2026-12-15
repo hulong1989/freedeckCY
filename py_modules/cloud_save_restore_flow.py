@@ -857,7 +857,8 @@ class CloudSaveRestoreFlowMixin:
                     try:
                         os.makedirs(backup_root, exist_ok=True)
                         digest = hashlib.sha1(dst_file.encode("utf-8", "replace")).hexdigest()[:12]
-                        backup_path = os.path.join(backup_root, f"{digest}_{os.path.basename(dst_file.rstrip('/\\'))}")
+                        base_name = os.path.basename(dst_file.rstrip('/\\'))
+                        backup_path = os.path.join(backup_root, f"{digest}_{base_name}")
                         if os.path.exists(backup_path):
                             if os.path.isdir(backup_path):
                                 shutil.rmtree(backup_path, ignore_errors=True)
