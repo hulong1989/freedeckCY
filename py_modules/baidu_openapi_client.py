@@ -151,6 +151,13 @@ def _sanitize_diagnostics(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return diagnostics
 
 
+def _tls_connector():
+    try:
+        return aiohttp.TCPConnector(ssl=_build_ssl_context())
+    except Exception:
+        return None
+
+
 def _build_ssl_context() -> ssl.SSLContext:
     candidates: List[str] = []
     env_cert_file = str(os.environ.get("SSL_CERT_FILE", "") or "").strip()
@@ -260,7 +267,7 @@ async def _request_json(
         return await asyncio.to_thread(_run)
 
     try:
-        async with aiohttp.ClientSession(timeout=_DEFAULT_TIMEOUT) as session:
+        async with aiohttp.ClientSession(timeout=_DEFAULT_TIMEOUT, connector=_tls_connector()) as session:
             async with session.request(
                 method.upper(),
                 url,
@@ -928,7 +935,7 @@ async def _upload_openapi_tmpfile_part(
         content_type="application/octet-stream",
     )
     try:
-        async with aiohttp.ClientSession(timeout=_DEFAULT_TIMEOUT) as session:
+        async with aiohttp.ClientSession(timeout=_DEFAULT_TIMEOUT, connector=_tls_connector()) as session:
             async with session.post(
                 BAIDU_OPENAPI_PCS_SUPERFILE_URL,
                 params=params,

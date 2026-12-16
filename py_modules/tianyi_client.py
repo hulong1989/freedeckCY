@@ -869,8 +869,8 @@ def _headers(cookie: str) -> Dict[str, str]:
     }
 
 
-def _build_tls_context() -> ssl.SSLContext:
-    """构建统一 TLS 上下文，兼容 SteamOS 证书链差异。"""
+def _tls_ca_candidates() -> List[str]:
+    """返回按优先级排列的 CA 候选文件（已去重）。"""
     # 内置 CA 优先：部分 Decky 环境会把 SSL_CERT_FILE 指向不完整 CA，
     # 若先读环境变量会导致 GitHub 证书链验证失败。
     candidates: List[str] = [str(Path(__file__).resolve().with_name("cacert.pem"))]
@@ -879,7 +879,6 @@ def _build_tls_context() -> ssl.SSLContext:
         if env_cert_file:
             candidates.append(env_cert_file)
     candidates.extend(list(TLS_CA_CANDIDATE_FILES))
-
     try:
         import certifi  # type: ignore
 
@@ -888,6 +887,36 @@ def _build_tls_context() -> ssl.SSLContext:
             candidates.append(certifi_path)
     except Exception:
         pass
+    dedup: List[str] = []
+    seen = set()
+    for raw in candidates:
+        path = os.path.realpath(os.path.expanduser(str(raw).strip()))
+        if not path or path in seen:
+            continue
+        seen.add(path)
+        dedup.append(path)
+    return dedup
+
+
+def describe_tls_context() -> Dict[str, Any]:
+    """返回当前 TLS CA 选择与校验状态，供自检/诊断使用。"""
+    candidates = _tls_ca_candidates()
+    selected = next((path for path in candidates if os.path.isfile(path)), "")
+    context = _build_tls_context()
+    verify_mode = str(getattr(getattr(context, "verify_mode", None), "name", "") or "")
+    return {
+        "selected_ca_file": selected or "system_default",
+        "candidates": candidates,
+        "bundled_ca": str(Path(__file__).resolve().with_name("cacert.pem")),
+        "ca_count": len(context.get_ca_certs()),
+        "verify_mode": verify_mode,
+        "insecure": verify_mode == "CERT_NONE",
+    }
+
+
+def _build_tls_context() -> ssl.SSLContext:
+    """构建统一 TLS 上下文，兼容 SteamOS 证书链差异。"""
+    candidates = _tls_ca_candidates()
 
     dedup: List[str] = []
     seen = set()
@@ -919,6 +948,14 @@ def _build_tls_context() -> ssl.SSLContext:
 def build_tls_context() -> ssl.SSLContext:
     """公开的 TLS 上下文入口，诊断与下载共用同一 CA 选择逻辑。"""
     return _build_tls_context()
+
+
+def make_aiohttp_connector() -> Optional[aiohttp.TCPConnector]:
+    """优先构建带内置 CA 的 aiohttp 连接器；测试/受限环境回退 None。"""
+    try:
+        return aiohttp.TCPConnector(ssl=build_tls_context())
+    except Exception:
+        return None
 
 
 def _create_session(*, timeout: aiohttp.ClientTimeout) -> aiohttp.ClientSession:

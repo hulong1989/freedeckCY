@@ -36,7 +36,7 @@ from baidu_qr import BaiduQrError, complete_login, fetch_qr_image, poll_qr, requ
 from qr_login import PROVIDER_QUARK, PROVIDER_XUNLEI, QuarkQrSession, XunleiQrSession
 from quark_client import check_quark_health
 from service_common import _now_wall_ts, _safe_int
-from tianyi_client import TianyiApiError, get_user_account
+from tianyi_client import TianyiApiError, build_tls_context, get_user_account, make_aiohttp_connector
 from xunlei_client import (
     check_xunlei_health,
     normalize_authorization,
@@ -571,7 +571,7 @@ class LoginFlowMixin:
             if qrcode_url:
                 try:
                     timeout = aiohttp.ClientTimeout(total=15)
-                    async with aiohttp.ClientSession(timeout=timeout) as session:
+                    async with aiohttp.ClientSession(timeout=timeout, connector=make_aiohttp_connector()) as session:
                         async with session.get(qrcode_url, headers={"User-Agent": "pan.baidu.com"}) as response:
                             if response.status == 200:
                                 raw = await response.read()

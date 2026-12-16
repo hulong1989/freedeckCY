@@ -47,7 +47,7 @@ from steam_shortcuts import _find_steam_root, detect_proton_tool, is_droiddeck, 
 from storage_cleanup import clean_storage_cleanup as _clean_storage_cleanup
 from storage_cleanup import scan_storage_cleanup as _scan_storage_cleanup
 from storage_options import detect_storage_options
-from tianyi_client import CLOUD_IMPL_ENV_VAR, build_tls_context, resolve_cloud_impl
+from tianyi_client import CLOUD_IMPL_ENV_VAR, build_tls_context, describe_tls_context, resolve_cloud_impl
 
 # 纯 Python 云实现模块（P1.4 起为默认路径）；Node 版本仅作回退。
 _CLOUD_PYTHON_MODULES: Tuple[str, ...] = (
@@ -490,6 +490,41 @@ class DiagnosticsFlowMixin:
 
         # 网络 / 百度二维码
         if include_network:
+            try:
+                tls_info = describe_tls_context()
+                tls_ok = int(tls_info.get("ca_count", 0) or 0) >= 50 and not bool(tls_info.get("insecure"))
+                add(
+                    "tls_ca",
+                    "TLS CA 证书",
+                    "ok" if tls_ok else "warn",
+                    f"CA={_redact_text(str(tls_info.get('selected_ca_file', '')))}；"
+                    f"{int(tls_info.get('ca_count', 0) or 0)} 个证书；校验={tls_info.get('verify_mode', '')}",
+                    "内置 cacert.pem 缺失或校验被关闭；重新安装插件包",
+                )
+            except Exception as exc:
+                add("tls_ca", "TLS CA 证书", "warn", f"{type(exc).__name__}: {exc}", "检查插件 py_modules/cacert.pem")
+
+            try:
+                timeout = aiohttp.ClientTimeout(total=8, connect=5)
+                connector = aiohttp.TCPConnector(ssl=build_tls_context())
+                async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
+                    async with session.get("https://uop.quark.cn/") as response:
+                        add(
+                            "network_quark",
+                            "夸克扫码网络",
+                            "ok" if int(response.status) < 500 else "warn",
+                            f"HTTP {int(response.status)}",
+                            "检查网络/DNS/代理；如证书链失败，确认插件内置 cacert.pem 存在",
+                        )
+            except Exception as exc:
+                add(
+                    "network_quark",
+                    "夸克扫码网络",
+                    "fail",
+                    f"{type(exc).__name__}: {exc}",
+                    "检查 uop.quark.cn 连通性与内置 CA 证书",
+                )
+
             try:
                 timeout = aiohttp.ClientTimeout(total=8, connect=5)
                 connector = aiohttp.TCPConnector(ssl=build_tls_context())

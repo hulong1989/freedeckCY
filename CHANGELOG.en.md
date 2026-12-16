@@ -1,3 +1,7 @@
+## v0.58.19
+
+- Unified TLS/CA across cloud login/download, emulator assets, mod markets, cloud saves and covers using the bundled cacert.pem; self-check now reports TLS CA and Quark connectivity.
+
 ## v0.58.18
 
 - Fixed Quark QR login failing on SteamOS certificate chains: QR/Baidu sessions now use the bundled CA, and aria2 downloads prefer the bundled cacert.pem.

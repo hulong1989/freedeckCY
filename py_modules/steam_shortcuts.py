@@ -15,6 +15,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import aiohttp
 
+from tianyi_client import make_aiohttp_connector
+
 try:
     import vdf
 except Exception:
@@ -791,8 +793,8 @@ async def _download_image_to(path: str, url: str) -> bool:
     timeout = aiohttp.ClientTimeout(total=12)
     headers = {"User-Agent": "Mozilla/5.0 (freedeckCY/1.0; +https://cloud.189.cn)"}
     try:
-        async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
-            async with session.get(source, ssl=False) as resp:
+        async with aiohttp.ClientSession(timeout=timeout, headers=headers, connector=make_aiohttp_connector()) as session:
+            async with session.get(source) as resp:
                 if int(resp.status) < 200 or int(resp.status) >= 300:
                     return False
                 data = await resp.read()

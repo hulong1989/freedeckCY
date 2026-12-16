@@ -39,6 +39,8 @@ from urllib.parse import quote, quote_plus, urlencode, urlsplit, urlunsplit
 
 import aiohttp
 
+from tianyi_client import build_tls_context
+
 __all__ = [
     "NexusAuthError",
     "NexusError",
@@ -667,7 +669,7 @@ async def _fetch_once(url: str, api_key: str, *, allow_404: bool = False) -> Any
     )
     headers = _request_headers(api_key)
     try:
-        async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
+        async with aiohttp.ClientSession(timeout=timeout, headers=headers, connector=aiohttp.TCPConnector(ssl=build_tls_context())) as session:
             async with session.get(target, allow_redirects=False) as response:
                 status = _safe_int(getattr(response, "status", 0), 0)
                 if status == 200:

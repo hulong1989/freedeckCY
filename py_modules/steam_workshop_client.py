@@ -38,6 +38,8 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import aiohttp
 
+from tianyi_client import build_tls_context
+
 __all__ = [
     "SteamWorkshopAuthError",
     "SteamWorkshopError",
@@ -725,7 +727,7 @@ async def _fetch_once(
     )
     headers = _request_headers(api_key)
     try:
-        async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
+        async with aiohttp.ClientSession(timeout=timeout, headers=headers, connector=aiohttp.TCPConnector(ssl=build_tls_context())) as session:
             request = (
                 session.get(target, allow_redirects=False)
                 if str(method or "GET").upper() == "GET"

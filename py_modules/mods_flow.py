@@ -20,6 +20,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import quote, unquote, urljoin, urlparse
 
 import aiohttp
+
+from tianyi_client import make_aiohttp_connector
 import config
 from archive_bundle import looks_like_multi_volume_name
 from service_common import _launch_external, _safe_int
@@ -1234,7 +1236,7 @@ class ModsFlowMixin:
         try:
             async with self._mod_url_download_guard():
                 try:
-                    async with aiohttp.ClientSession(timeout=timeout) as session:
+                    async with aiohttp.ClientSession(timeout=timeout, connector=make_aiohttp_connector()) as session:
                         redirects = 0
                         while True:
                             async with session.get(

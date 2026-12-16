@@ -24,6 +24,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import aiohttp
 
+from tianyi_client import make_aiohttp_connector
+
 import config
 
 
@@ -720,7 +722,7 @@ async def _download_asset(spec: EmulatorSpec, arch: str) -> str:
         expected: Optional[int] = None
         received = 0
         try:
-            async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with aiohttp.ClientSession(timeout=timeout, connector=make_aiohttp_connector()) as session:
                 async with session.get(url, allow_redirects=True) as response:
                     status = int(response.status)
                     if status != 200:

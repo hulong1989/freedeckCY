@@ -25,7 +25,7 @@ from service_common import (
     _redact_text,
     _safe_int,
 )
-from tianyi_client import build_tls_context
+from tianyi_client import build_tls_context, make_aiohttp_connector
 
 CATALOG_COVER_CACHE_TTL_SECONDS = 7 * 24 * 3600
 
@@ -658,7 +658,7 @@ class CoverFlowMixin:
             }
             try:
                 timeout = aiohttp.ClientTimeout(total=HLTB_HTTP_TIMEOUT_SECONDS)
-                async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with aiohttp.ClientSession(timeout=timeout, connector=make_aiohttp_connector()) as session:
                     for term in terms:
                         payload = self._build_hltb_search_payload(term)
                         rows: List[Dict[str, Any]] = []

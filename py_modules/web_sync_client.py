@@ -57,6 +57,16 @@ from urllib.parse import quote, urlsplit
 
 import aiohttp
 
+from tianyi_client import build_tls_context
+
+
+def _tls_connector():
+    """构建带内置 CA 的连接器；测试假 aiohttp 无 TCPConnector 时回退为 None。"""
+    try:
+        return aiohttp.TCPConnector(ssl=build_tls_context())
+    except Exception:
+        return None
+
 # ---------------------------------------------------------------------------
 # 公共常量
 # ---------------------------------------------------------------------------
@@ -712,7 +722,7 @@ class WebSyncClient:
         content_type = ""
         temp_path = ""
         try:
-            async with aiohttp.ClientSession(timeout=self._timeout_object()) as session:
+            async with aiohttp.ClientSession(timeout=self._timeout_object(), connector=_tls_connector()) as session:
                 async with session.request("GET", url, headers=headers) as response:
                     status = int(getattr(response, "status", 0) or 0)
                     if status < 200 or status >= 300:
@@ -891,7 +901,7 @@ class WebSyncClient:
         if data is not None:
             request_kwargs["data"] = data
         try:
-            async with aiohttp.ClientSession(timeout=self._timeout_object()) as session:
+            async with aiohttp.ClientSession(timeout=self._timeout_object(), connector=_tls_connector()) as session:
                 async with session.request(method, url, **request_kwargs) as response:
                     status = int(getattr(response, "status", 0) or 0)
                     if status < 200 or status >= 300:
