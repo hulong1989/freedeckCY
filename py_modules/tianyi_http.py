@@ -677,12 +677,14 @@ async def handle_cloud_save_restore_plan(request: web.Request, plugin: Any) -> w
 
 
 async def handle_cloud_save_restore_apply(request: web.Request, plugin: Any) -> web.Response:
-    """执行云存档恢复计划。"""
+    """执行云存档恢复计划（支持 overwrite / skip / keep_both 冲突策略）。"""
     try:
         body = await request.json()
+        conflict_policy = str(body.get("conflict_policy", "overwrite") or "overwrite").strip()
         data = await _service(plugin).apply_cloud_save_restore(
             plan_id=str(body.get("plan_id", "")).strip(),
             confirm_overwrite=bool(body.get("confirm_overwrite", False)),
+            conflict_policy=conflict_policy or "overwrite",
         )
         return _json_ok({"data": data})
     except Exception as exc:

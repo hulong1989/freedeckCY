@@ -18,6 +18,10 @@ from typing import Any, Dict, Optional
 from tianyi_store import TianyiTaskRecord
 
 
+# 云存档恢复计划逐文件冲突明细上限；冲突总量仍由 conflict_count 报告。
+CLOUD_SAVE_RESTORE_CONFLICT_LIMIT = 200
+
+
 def _safe_int(value: Any, default: int = 0) -> int:
     """安全解析整数。"""
     try:

@@ -190,6 +190,17 @@ def test_psp_ps3_3ds_upload_then_restore_roundtrip(tmp_path, monkeypatch):
         assert plan["requires_confirmation"] is True
         assert plan["conflict_count"] >= 1
         assert plan["restorable_files"] >= 1
+        # 模拟器分支同样返回逐文件冲突明细（大小/时间/存在性）。
+        assert plan["conflicts"]
+        first_conflict = plan["conflicts"][0]
+        assert first_conflict["local_exists"] is True
+        assert first_conflict["cloud_exists"] is True
+        assert first_conflict["local_size"] > 0
+        assert first_conflict["cloud_size"] > 0
+        assert first_conflict["local_mtime"] > 0
+        assert first_conflict["cloud_mtime"] > 0
+        assert first_conflict["rel_path"].endswith("DATA.BIN")
+        assert ".." not in first_conflict["rel_path"].split("/")
 
         cancelled = await service.apply_cloud_save_restore(
             plan_id=plan["plan_id"], confirm_overwrite=False
@@ -209,6 +220,10 @@ def test_psp_ps3_3ds_upload_then_restore_roundtrip(tmp_path, monkeypatch):
         )
         assert result["status"] == "success"
         assert result["restored_files"] >= 1
+        assert result["conflict_policy"] == "overwrite"
+        assert result["skipped_conflicts_count"] == 0
+        assert result["kept_both_count"] == 0
+        assert result["conflicts_overwritten"] >= 1
         assert psp_save.read_bytes() == b"psp-v1"
         # 覆盖前备份：旧内容（local-v2）必须能在备份目录找到。
         backup_files = _backup_files(service)

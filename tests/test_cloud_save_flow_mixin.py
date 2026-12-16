@@ -1,6 +1,6 @@
 """云存档域拆分契约（P0 阶段 2B）。
 
-校验三类 mixin 进入 MRO、55 个方法可达、主文件不再重复定义、
+校验三类 mixin 进入 MRO、方法集合可达、主文件不再重复定义、
 常量归属/re-export 正确，且新模块不反向 import tianyi_service。
 """
 
@@ -47,6 +47,7 @@ PATH_METHODS = {
     "_collect_cloud_save_paths_from_proton", "_collect_cloud_save_paths_from_install",
     "_collect_cloud_save_candidates", "_download_and_extract_cloud_restore_version",
     "_resolve_cloud_restore_target_candidates", "_build_restore_copy_plan", "_compute_common_working_dir",
+    "_format_restore_rel_path", "_restore_path_stats", "_build_restore_conflict_detail",
 }
 
 
@@ -88,6 +89,7 @@ def test_constants_and_reexports() -> None:
     assert cloud_path_flow.CLOUD_SAVE_SCAN_MAX_MATCHES == 32
     assert cloud_path_flow.CLOUD_SAVE_MAX_SOURCE_PATHS == 24
     assert cloud_path_flow.CLOUD_SAVE_RESTORE_CONFLICT_SAMPLES == 16
+    assert cloud_path_flow.CLOUD_SAVE_RESTORE_CONFLICT_LIMIT == 200
     import tianyi_service
     assert tianyi_service.CLOUD_SAVE_DATE_FORMAT == cloud_path_flow.CLOUD_SAVE_DATE_FORMAT
     assert tianyi_service.CLOUD_SAVE_SCAN_MAX_DEPTH == cloud_path_flow.CLOUD_SAVE_SCAN_MAX_DEPTH

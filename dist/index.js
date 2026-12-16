@@ -1183,6 +1183,19 @@ const EN_MISSING = {
     "页码：": "Page: ",
     "Mod 区渲染失败": "Mod section failed to render",
     "Mod 区加载失败：": "Failed to load Mod section: ",
+    "恢复冲突处理": "Resolve Restore Conflicts",
+    "覆盖本地": "Overwrite Local",
+    "跳过已有文件": "Skip Existing Files",
+    "保留两份": "Keep Both",
+    "本地": "Local",
+    "云端": "Cloud",
+    "本地缺失": "Local file missing",
+    "云端缺失": "Cloud file missing",
+    "最近一次": "Last run",
+    "用户已取消覆盖恢复": "Overwrite restore cancelled by user",
+    "覆盖本地：先备份本地文件，再写入云端存档。": "Overwrite local: back up local files before writing the cloud saves.",
+    "跳过已有文件：只恢复本地不存在的文件，已有文件保持不动。": "Skip existing: restore only files that do not exist locally; leave existing files untouched.",
+    "保留两份：本地文件保持不动，云端文件另存为同目录的 .cloud-时间戳 副本。": "Keep both: leave local files untouched and save cloud files as .cloud-<timestamp> copies in the same folder.",
 };
 
 // @ts-nocheck
@@ -1708,6 +1721,14 @@ function useLanguage() {
 function translatePatterns(value) {
     let output = value;
     const rules = [
+        // 云存档恢复冲突：弹窗说明、冲突列表标题与恢复结果汇总（动态数字模板）。
+        [/检测到\s*(\d+)\s*个本地文件与云端版本冲突[，,]\s*请选择处理方式[：:]?/g, "$1 local files conflict with the cloud version. Choose how to handle them:"],
+        [/冲突文件[（(]\s*显示前\s*(\d+)\s*个[，,]\s*共\s*(\d+)\s*个[）)]/g, "Conflicting files (showing first $1 of $2)"],
+        [/…另有\s*(\d+)\s*个冲突未显示/g, "…and $1 more conflicts not shown"],
+        [/恢复\s*(\d+)\s*个[，,]\s*跳过\s*(\d+)\s*个[，,]\s*保留两份\s*(\d+)\s*个/g, "Restored $1, skipped $2, kept both $3"],
+        [/云存档恢复完成（恢复文件\s*(\d+)[，,]\s*跳过\s*(\d+)[，,]\s*保留两份\s*(\d+)）/g, "Cloud save restore complete (restored $1, skipped $2, kept both $3)"],
+        [/云存档恢复完成（恢复文件\s*(\d+)）/g, "Cloud save restore complete (restored $1)"],
+        [/[，,]\s*覆盖前已备份\s*(\d+)\s*个同名路径/g, ", backed up $1 existing path(s) before overwrite"],
         // Mod 更新：检查 / 全部更新进度、汇总与结果提示（动态数字模板）。
         [/有\s*(\d+)\s*个 Mod 可更新[，,]\s*(\d+)\s*个检查失败/g, "$1 mods can be updated, $2 checks failed"],
         [/有\s*(\d+)\s*个 Mod 可更新/g, "$1 mods can be updated"],
@@ -2294,6 +2315,7 @@ const EMPTY_CLOUD_SAVE_RESTORE_STATE = {
     requires_confirmation: false,
     conflict_count: 0,
     conflict_samples: [],
+    conflicts: [],
     restored_files: 0,
     restored_entries: 0,
     results: [],
@@ -2305,9 +2327,16 @@ const EMPTY_CLOUD_SAVE_RESTORE_STATE = {
         restored_files: 0,
         restored_entries: 0,
         conflicts_overwritten: 0,
+        backed_up_files: 0,
+        conflict_policy: "",
+        skipped_conflicts: [],
+        skipped_conflicts_count: 0,
+        kept_both: [],
+        kept_both_count: 0,
         results: [],
     },
 };
+const CLOUD_RESTORE_CONFLICT_PREVIEW_LIMIT = 20;
 const PAGE_SIZE_OPTIONS = [20, 30, 50, 80, 100, 150, 200].map((value) => ({
     data: value,
     label: `${value} / 页`,
@@ -2636,6 +2665,32 @@ function normalizeCloudSaveUploadState(raw) {
         },
     };
 }
+function normalizeRestoreConflictRows(raw) {
+    const rows = Array.isArray(raw) ? raw : [];
+    return rows
+        .filter((item) => item && typeof item === "object")
+        .map((item) => ({
+        rel_path: String(item.rel_path || ""),
+        local_size: Math.max(0, Number(item.local_size || 0)),
+        local_mtime: Math.max(0, Number(item.local_mtime || 0)),
+        cloud_size: Math.max(0, Number(item.cloud_size || 0)),
+        cloud_mtime: Math.max(0, Number(item.cloud_mtime || 0)),
+        local_exists: Boolean(item.local_exists),
+        cloud_exists: Boolean(item.cloud_exists),
+        copy_rel_path: String(item.copy_rel_path || ""),
+        copy_path: String(item.copy_path || ""),
+    }));
+}
+function formatRestoreMtime(value) {
+    const seconds = Number(value || 0);
+    if (!Number.isFinite(seconds) || seconds <= 0)
+        return "-";
+    const date = new Date(seconds * 1000);
+    if (Number.isNaN(date.getTime()))
+        return "-";
+    const pad = (part) => String(part).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
 function normalizeCloudSaveRestoreState(raw) {
     const source = raw || {};
     const lastRaw = source.last_result || EMPTY_CLOUD_SAVE_RESTORE_STATE.last_result;
@@ -2656,6 +2711,7 @@ function normalizeCloudSaveRestoreState(raw) {
         requires_confirmation: Boolean(source.requires_confirmation),
         conflict_count: Math.max(0, Number(source.conflict_count || 0)),
         conflict_samples: Array.isArray(source.conflict_samples) ? source.conflict_samples : [],
+        conflicts: normalizeRestoreConflictRows(source.conflicts),
         restored_files: Math.max(0, Number(source.restored_files || 0)),
         restored_entries: Math.max(0, Number(source.restored_entries || 0)),
         results: Array.isArray(source.results) ? source.results : [],
@@ -2669,6 +2725,12 @@ function normalizeCloudSaveRestoreState(raw) {
             restored_files: Math.max(0, Number(lastRaw.restored_files || 0)),
             restored_entries: Math.max(0, Number(lastRaw.restored_entries || 0)),
             conflicts_overwritten: Math.max(0, Number(lastRaw.conflicts_overwritten || 0)),
+            backed_up_files: Math.max(0, Number(lastRaw.backed_up_files || 0)),
+            conflict_policy: String(lastRaw.conflict_policy || ""),
+            skipped_conflicts: normalizeRestoreConflictRows(lastRaw.skipped_conflicts),
+            skipped_conflicts_count: Math.max(0, Number(lastRaw.skipped_conflicts_count ?? (Array.isArray(lastRaw.skipped_conflicts) ? lastRaw.skipped_conflicts.length : 0))),
+            kept_both: normalizeRestoreConflictRows(lastRaw.kept_both),
+            kept_both_count: Math.max(0, Number(lastRaw.kept_both_count ?? (Array.isArray(lastRaw.kept_both) ? lastRaw.kept_both.length : 0))),
             results: Array.isArray(lastRaw.results) ? lastRaw.results : [],
         },
     };
@@ -4940,20 +5002,35 @@ function SettingsPage() {
             return Array.from(set);
         });
     }, []);
-    const runRestoreApply = SP_REACT.useCallback(async (planId, confirmOverwrite) => {
+    const runRestoreApply = SP_REACT.useCallback(async (planId, conflictPolicy, confirmOverwrite) => {
         const normalizedPlanId = String(planId || "").trim();
         if (!normalizedPlanId)
             return;
+        const policy = String(conflictPolicy || "overwrite");
         setApplyingRestore(true);
         try {
             const result = await withTimeout(applyTianyiCloudSaveRestore({
                 plan_id: normalizedPlanId,
                 confirm_overwrite: Boolean(confirmOverwrite),
+                conflict_policy: policy,
             }), 120000, "执行恢复超时");
             if (result.status !== "success" || !result.data) {
                 throw new Error(result.message || "执行恢复失败");
             }
-            toaster.toast({ title: "freedeckCY", body: String(result.data.message || "恢复流程已结束") });
+            const data = result.data || {};
+            const outcome = String(data.status || "");
+            const restored = Math.max(0, Number(data.restored_files || 0));
+            const skipped = Math.max(0, Number(data.skipped_conflicts_count ?? (Array.isArray(data.skipped_conflicts) ? data.skipped_conflicts.length : 0)));
+            const keptBoth = Math.max(0, Number(data.kept_both_count ?? (Array.isArray(data.kept_both) ? data.kept_both.length : 0)));
+            const hasCounts = Object.prototype.hasOwnProperty.call(data, "skipped_conflicts_count") || Object.prototype.hasOwnProperty.call(data, "kept_both_count");
+            const message = String(data.message || "恢复流程已结束");
+            const success = outcome === "success" || (!outcome && hasCounts);
+            const backedUp = Math.max(0, Number(data.backed_up_files || 0));
+            const countsText = `恢复 ${restored} 个，跳过 ${skipped} 个，保留两份 ${keptBoth} 个` + (backedUp > 0 ? `，覆盖前已备份 ${backedUp} 个同名路径` : "");
+            toaster.toast({
+                title: "freedeckCY",
+                body: success && hasCounts ? countsText : message,
+            });
         }
         catch (error) {
             toastError(error);
@@ -5014,17 +5091,66 @@ function SettingsPage() {
             if (!planId) {
                 throw new Error("恢复计划缺少 plan_id");
             }
-            if (plan.requires_confirmation) {
-                const samples = Array.isArray(plan.conflict_samples) ? plan.conflict_samples.slice(0, 5) : [];
-                DFL.showModal(_local_SP_JSX.jsx(DFL.ConfirmModal, { strTitle: "\u786E\u8BA4\u8986\u76D6\u5B58\u6863", strDescription: `检测到 ${Number(plan.conflict_count || 0)} 个冲突文件，确认后会覆盖原有存档。` +
-                        (samples.length ? `\n\n示例：\n${samples.join("\n")}` : ""), strOKButtonText: "\u786E\u8BA4\u8986\u76D6", strCancelButtonText: "\u53D6\u6D88", onOK: () => {
-                        void runRestoreApply(planId, true);
-                    }, onCancel: () => {
-                        void runRestoreApply(planId, false);
-                    } }));
+            const planConflicts = normalizeRestoreConflictRows(plan.conflicts);
+            let conflictTotal = Math.max(0, Number(plan.conflict_count || 0), planConflicts.length);
+            const hasConflicts = Boolean(plan.requires_confirmation) || conflictTotal > 0;
+            if (hasConflicts) {
+                let modalConflicts = planConflicts;
+                if (!modalConflicts.length) {
+                    // 兼容旧后端：只有 conflict_samples 时也能展示冲突样例。
+                    const samplePaths = Array.isArray(plan.conflict_samples) ? plan.conflict_samples : [];
+                    modalConflicts = samplePaths.map((path) => ({
+                        rel_path: String(path || ""),
+                        local_size: 0,
+                        local_mtime: 0,
+                        cloud_size: 0,
+                        cloud_mtime: 0,
+                        local_exists: true,
+                        cloud_exists: true,
+                        copy_rel_path: "",
+                        copy_path: "",
+                    }));
+                }
+                conflictTotal = Math.max(conflictTotal, modalConflicts.length);
+                let modal = null;
+                let actionTaken = false;
+                const closeConflictModal = () => {
+                    try {
+                        modal?.Close();
+                    }
+                    catch {
+                        // 忽略关闭失败。
+                    }
+                };
+                const chooseConflictPolicy = (policy) => {
+                    actionTaken = true;
+                    closeConflictModal();
+                    void runRestoreApply(planId, policy, policy === "overwrite");
+                };
+                const cancelRestore = () => {
+                    actionTaken = true;
+                    closeConflictModal();
+                    void runRestoreApply(planId, "overwrite", false);
+                };
+                modal = DFL.showModal(_local_SP_JSX.jsx(CloudSaveRestoreConflictModal, {
+                    conflicts: modalConflicts,
+                    total: conflictTotal,
+                    onChoose: chooseConflictPolicy,
+                    onCancel: cancelRestore,
+                }), undefined, {
+                    strTitle: translateString("恢复冲突处理"),
+                    bNeverPopOut: true,
+                    fnOnClose: () => {
+                        modal = null;
+                        if (!actionTaken) {
+                            actionTaken = true;
+                            void runRestoreApply(planId, "overwrite", false);
+                        }
+                    },
+                });
             }
             else {
-                await runRestoreApply(planId, false);
+                await runRestoreApply(planId, "overwrite", false);
             }
             await refreshCloudSaveRestoreStatus();
         }
@@ -5065,6 +5191,16 @@ function SettingsPage() {
             return `${stage}：已恢复 ${current.restored_files} 个文件`;
         }
         const last = current.last_result;
+        const lastStatus = String(last?.status || "");
+        const hasCounts = Boolean(last) && Boolean(String(last?.conflict_policy || "")) && (Object.prototype.hasOwnProperty.call(last, "skipped_conflicts_count") || Object.prototype.hasOwnProperty.call(last, "kept_both_count"));
+        if (last && lastStatus === "success" && hasCounts) {
+            const restoredCount = Math.max(0, Number(last.restored_files || 0));
+            const skippedCount = Math.max(0, Number(last.skipped_conflicts_count || 0));
+            const keptCount = Math.max(0, Number(last.kept_both_count || 0));
+            const backedUpCount = Math.max(0, Number(last.backed_up_files || 0));
+            const countsText = `最近一次：恢复 ${restoredCount} 个，跳过 ${skippedCount} 个，保留两份 ${keptCount} 个`;
+            return backedUpCount > 0 ? `${countsText}，覆盖前已备份 ${backedUpCount} 个同名路径` : countsText;
+        }
         if (last && String(last.message || "").trim()) {
             return `最近一次：${last.message}`;
         }
@@ -6571,6 +6707,57 @@ function SaveVaultRestorePlanModal(props) {
                 files.length > 8 ? (_local_SP_JSX.jsx("div", { style: { fontSize: "11px", opacity: 0.7 }, children: `…另有 ${files.length - 8} 个` })) : null,
                 errors.length > 0 ? (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { color: "#ffb4a8", fontSize: "11px", lineHeight: 1.5, whiteSpace: "pre-wrap", wordBreak: "break-word" }, children: errors.slice(0, 5).join("\n") })) : null,
                 _local_SP_JSX.jsx(DFL.Focusable, { className: "fdc-vault-plan-actions", "flow-children": "row", style: { display: "flex", gap: "8px", justifyContent: "flex-end", width: "100%" }, children: _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, children: "关闭" }) }),
+            ] }) }));
+}
+function CloudSaveRestoreConflictModal(props) {
+    const rootRef = SP_REACT.useRef(null);
+    useI18nRoot(rootRef);
+    const conflicts = Array.isArray(props?.conflicts)
+        ? props.conflicts.filter((item) => item && typeof item === "object")
+        : [];
+    const total = Math.max(0, Number(props?.total || 0), conflicts.length);
+    const shown = conflicts.slice(0, CLOUD_RESTORE_CONFLICT_PREVIEW_LIMIT);
+    const remaining = Math.max(0, total - shown.length);
+    const onChoose = SP_REACT.useCallback((policy) => {
+        if (typeof props?.onChoose === "function")
+            props.onChoose(policy);
+    }, [props?.onChoose]);
+    const onCancel = SP_REACT.useCallback(() => {
+        if (typeof props?.onCancel === "function")
+            props.onCancel();
+    }, [props?.onCancel]);
+    const infoStyle = { fontSize: "11px", lineHeight: 1.5, color: "#9eacbb", wordBreak: "break-word" };
+    const actionStyle = { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", width: "100%", justifyContent: "flex-end" };
+    const rowStyle = { display: "flex", flexDirection: "column", gap: "2px", padding: "6px 8px", borderBottom: "1px solid rgba(255,255,255,0.06)", minWidth: 0 };
+    const metaStyle = { display: "flex", gap: "10px", flexWrap: "wrap", fontSize: "11px", lineHeight: 1.45, opacity: 0.82 };
+    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-cloud-conflict-modal", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(720px, 90vw)", fontSize: "12px", color: "#eaf2fa" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
+                _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: `检测到 ${total} 个本地文件与云端版本冲突，请选择处理方式：` }),
+                _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-cloud-conflict-list", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "4px", width: "100%", maxHeight: "260px", overflowY: "auto", padding: "6px 8px", border: "1px solid rgba(255,255,255,0.10)", borderRadius: "10px", background: "rgba(255,255,255,0.04)" }, children: [
+                        _local_SP_JSX.jsx("div", { style: { ...infoStyle, fontWeight: 700 }, children: `冲突文件（显示前 ${shown.length} 个，共 ${total} 个）` }),
+                        ...shown.map((row, index) => (_local_SP_JSX.jsxs("div", { style: rowStyle, children: [
+                                _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "11px", lineHeight: 1.45, wordBreak: "break-word", color: "#dbe7f3" }, children: String(row.rel_path || "-") }),
+                                _local_SP_JSX.jsxs("div", { style: metaStyle, children: [
+                                        _local_SP_JSX.jsx("span", { children: "本地" }),
+                                        _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: `${formatBytes(row.local_size)} · ${formatRestoreMtime(row.local_mtime)}` }),
+                                        _local_SP_JSX.jsx("span", { children: "云端" }),
+                                        _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: `${formatBytes(row.cloud_size)} · ${formatRestoreMtime(row.cloud_mtime)}` }),
+                                        !row.local_exists ? _local_SP_JSX.jsx("span", { style: { color: "#ffb4a8" }, children: "本地缺失" }) : null,
+                                        !row.cloud_exists ? _local_SP_JSX.jsx("span", { style: { color: "#ffb4a8" }, children: "云端缺失" }) : null,
+                                    ] }),
+                            ] }, `cloud_restore_conflict_${index}_${row.rel_path || ""}`))),
+                        remaining > 0 ? _local_SP_JSX.jsx("div", { style: { ...infoStyle, opacity: 0.72 }, children: `…另有 ${remaining} 个冲突未显示` }) : null,
+                    ] }),
+                _local_SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "4px", fontSize: "11px", lineHeight: 1.5, color: "#b9c0cc" }, children: [
+                        _local_SP_JSX.jsx("div", { children: "覆盖本地：先备份本地文件，再写入云端存档。" }),
+                        _local_SP_JSX.jsx("div", { children: "跳过已有文件：只恢复本地不存在的文件，已有文件保持不动。" }),
+                        _local_SP_JSX.jsx("div", { children: "保留两份：本地文件保持不动，云端文件另存为同目录的 .cloud-时间戳 副本。" }),
+                    ] }),
+                _local_SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: actionStyle, children: [
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onCancel, style: { width: "auto", minWidth: "88px", flex: "0 0 auto" }, children: "取消" }),
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => onChoose("overwrite"), style: { width: "auto", minWidth: "104px", flex: "0 0 auto" }, children: "覆盖本地" }),
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => onChoose("skip"), style: { width: "auto", minWidth: "104px", flex: "0 0 auto" }, children: "跳过已有文件" }),
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => onChoose("keep_both"), style: { width: "auto", minWidth: "104px", flex: "0 0 auto" }, children: "保留两份" }),
+                    ] }),
             ] }) }));
 }
 function QrLoginPanel({ appLabel, startCall, pollCall, cancelCall, onSuccess }) {

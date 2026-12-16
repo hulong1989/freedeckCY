@@ -1,3 +1,7 @@
+## v0.58.20
+
+- Cloud save restore now previews per-file conflicts and supports overwrite, skip, or keep both (cloud copy with UTC suffix).
+
 ## v0.58.19
 
 - Unified TLS/CA across cloud login/download, emulator assets, mod markets, cloud saves and covers using the bundled cacert.pem; self-check now reports TLS CA and Quark connectivity.

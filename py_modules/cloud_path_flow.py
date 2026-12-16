@@ -20,7 +20,12 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import config
 from emulator_saves import collect_emulator_save_paths, restore_roots
 from save_manifest import load_manifest, match_manifest, resolve_manifest_paths
-from service_common import _is_within_dir, _now_wall_ts, _safe_int
+from service_common import (
+    CLOUD_SAVE_RESTORE_CONFLICT_LIMIT,
+    _is_within_dir,
+    _now_wall_ts,
+    _safe_int,
+)
 from steam_shortcuts import resolve_tianyi_shortcut_sync
 from tianyi_client import TianyiApiError, download_cloud_archive, list_cloud_archives
 from tianyi_store import TianyiInstalledGame
@@ -1064,6 +1069,66 @@ class CloudPathFlowMixin:
             "diagnostics": diagnostics,
         }
 
+    def _format_restore_rel_path(self, dst_file: str, *roots: str) -> str:
+        """把恢复目标格式化为稳定、安全的相对路径（优先相对恢复根目录）。"""
+        raw_target = str(dst_file or "").strip()
+        if not raw_target:
+            return ""
+        target = os.path.realpath(os.path.expanduser(raw_target))
+        for raw_root in roots:
+            root = self._normalize_dir_path(str(raw_root or "").strip())
+            if not root or not target:
+                continue
+            if not _is_within_dir(target, root):
+                continue
+            try:
+                relative = os.path.relpath(target, root)
+            except Exception:
+                continue
+            relative = str(relative or "").replace("\\", "/").strip("/")
+            if relative and relative != "." and not relative.startswith("../"):
+                return relative
+        fallback = raw_target.replace("\\", "/").rstrip("/")
+        return os.path.basename(fallback)
+
+    def _restore_path_stats(self, path: str) -> Tuple[int, int, bool]:
+        """读取恢复相关文件的大小与 mtime（Unix 秒）；失败返回 (0, 0, False)。"""
+        try:
+            stat = os.stat(path)
+        except OSError:
+            return 0, 0, False
+        return (
+            max(0, _safe_int(getattr(stat, "st_size", 0), 0)),
+            max(0, _safe_int(getattr(stat, "st_mtime", 0), 0)),
+            True,
+        )
+
+    def _build_restore_conflict_detail(
+        self,
+        *,
+        src_file: str,
+        dst_file: str,
+        rel_path: str,
+    ) -> Dict[str, Any]:
+        """构建单个恢复冲突 / 跳过 / 保留两份明细。"""
+        local_exists = os.path.exists(dst_file)
+        cloud_exists = os.path.isfile(src_file)
+        local_size, local_mtime, _local_ok = (
+            self._restore_path_stats(dst_file) if local_exists else (0, 0, False)
+        )
+        cloud_size, cloud_mtime, _cloud_ok = (
+            self._restore_path_stats(src_file) if cloud_exists else (0, 0, False)
+        )
+        return {
+            "rel_path": str(rel_path or ""),
+            "local_size": max(0, local_size),
+            "local_mtime": max(0, local_mtime),
+            "cloud_size": max(0, cloud_size),
+            "cloud_mtime": max(0, cloud_mtime),
+            "local_exists": bool(local_exists),
+            "cloud_exists": bool(cloud_exists),
+        }
+
     def _build_restore_copy_plan(
         self,
         *,
@@ -1092,6 +1157,7 @@ class CloudPathFlowMixin:
             raise ValueError("未匹配到所选存档项")
 
         copy_pairs: List[Tuple[str, str]] = []
+        copy_pair_meta: List[Dict[str, Any]] = []
         plan_items: List[Dict[str, Any]] = []
         for entry in selected_entries:
             entry_id = str(entry.get("entry_id", "") or "").strip()
@@ -1111,11 +1177,13 @@ class CloudPathFlowMixin:
                 continue
 
             pairs_for_entry: List[Tuple[str, str]] = []
+            rels_for_entry: List[str] = []
             if os.path.isfile(entry_root):
                 if os.path.basename(entry_root) == "manifest.json":
                     continue
                 dest = os.path.join(entry_target_root, os.path.basename(entry_root))
                 pairs_for_entry.append((entry_root, dest))
+                rels_for_entry.append(self._format_restore_rel_path(dest, target_root, entry_target_root))
             else:
                 # 目录型存档：按游戏拆分的目录（SAVEDATA/<TITLEID>、title/<hi>/<lo>）
                 # 需要恢复出 entry_name 这一层；共享根（memcards）则直接回填内容。
@@ -1135,10 +1203,15 @@ class CloudPathFlowMixin:
                         if not _is_within_dir(dst_file, restore_root):
                             continue
                         pairs_for_entry.append((src_file, dst_file))
+                        rels_for_entry.append(
+                            self._format_restore_rel_path(dst_file, target_root, entry_target_root)
+                        )
 
             if not pairs_for_entry:
                 continue
-            copy_pairs.extend(pairs_for_entry)
+            for pair, rel_path in zip(pairs_for_entry, rels_for_entry):
+                copy_pairs.append(pair)
+                copy_pair_meta.append({"rel_path": rel_path, "entry_id": entry_id})
             plan_items.append(
                 {
                     "entry_id": entry_id,
@@ -1151,17 +1224,34 @@ class CloudPathFlowMixin:
         if not copy_pairs:
             raise ValueError("选中的存档项没有可恢复文件")
 
-        conflict_paths: List[str] = []
-        for _src, dst in copy_pairs:
-            if os.path.exists(dst):
-                conflict_paths.append(dst)
-        dedup_conflicts = sorted(set(conflict_paths))
+        # 逐文件冲突探测：以 realpath 去重，保留大小/mtime/存在性明细（总量不受明细上限影响）。
+        conflict_seen: Dict[str, Tuple[str, str, Dict[str, Any]]] = {}
+        for (src_file, dst_file), meta in zip(copy_pairs, copy_pair_meta):
+            if not os.path.exists(dst_file):
+                continue
+            key = os.path.normcase(os.path.realpath(dst_file))
+            if key not in conflict_seen:
+                conflict_seen[key] = (src_file, dst_file, meta)
+        conflict_rows = [
+            self._build_restore_conflict_detail(
+                src_file=src_file,
+                dst_file=dst_file,
+                rel_path=str(meta.get("rel_path", "") or ""),
+            )
+            for src_file, dst_file, meta in conflict_seen.values()
+        ]
+        conflict_rows.sort(key=lambda row: str(row.get("rel_path", "") or ""))
+        dedup_conflicts = sorted(
+            {os.path.realpath(dst_file) for _src_file, dst_file, _meta in conflict_seen.values()}
+        )
 
         return {
             "copy_pairs": copy_pairs,
+            "copy_pair_meta": copy_pair_meta,
             "plan_items": plan_items,
             "conflict_count": len(dedup_conflicts),
             "conflict_samples": dedup_conflicts[:CLOUD_SAVE_RESTORE_CONFLICT_SAMPLES],
+            "conflicts": conflict_rows[:CLOUD_SAVE_RESTORE_CONFLICT_LIMIT],
         }
 
     def _compute_common_working_dir(self, paths: Sequence[str]) -> str:

@@ -54,6 +54,14 @@ export function useLanguage(): Language {
 function translatePatterns(value: string): string {
     let output = value;
     const rules: Array<[RegExp, string]> = [
+        // 云存档恢复冲突：弹窗说明、冲突列表标题与恢复结果汇总（动态数字模板）。
+        [/检测到\s*(\d+)\s*个本地文件与云端版本冲突[，,]\s*请选择处理方式[：:]?/g, "$1 local files conflict with the cloud version. Choose how to handle them:"],
+        [/冲突文件[（(]\s*显示前\s*(\d+)\s*个[，,]\s*共\s*(\d+)\s*个[）)]/g, "Conflicting files (showing first $1 of $2)"],
+        [/…另有\s*(\d+)\s*个冲突未显示/g, "…and $1 more conflicts not shown"],
+        [/恢复\s*(\d+)\s*个[，,]\s*跳过\s*(\d+)\s*个[，,]\s*保留两份\s*(\d+)\s*个/g, "Restored $1, skipped $2, kept both $3"],
+        [/云存档恢复完成（恢复文件\s*(\d+)[，,]\s*跳过\s*(\d+)[，,]\s*保留两份\s*(\d+)）/g, "Cloud save restore complete (restored $1, skipped $2, kept both $3)"],
+        [/云存档恢复完成（恢复文件\s*(\d+)）/g, "Cloud save restore complete (restored $1)"],
+        [/[，,]\s*覆盖前已备份\s*(\d+)\s*个同名路径/g, ", backed up $1 existing path(s) before overwrite"],
         // Mod 更新：检查 / 全部更新进度、汇总与结果提示（动态数字模板）。
         [/有\s*(\d+)\s*个 Mod 可更新[，,]\s*(\d+)\s*个检查失败/g, "$1 mods can be updated, $2 checks failed"],
         [/有\s*(\d+)\s*个 Mod 可更新/g, "$1 mods can be updated"],

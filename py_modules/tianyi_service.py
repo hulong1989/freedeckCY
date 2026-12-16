@@ -369,6 +369,7 @@ class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProf
             "requires_confirmation": False,
             "conflict_count": 0,
             "conflict_samples": [],
+            "conflicts": [],
             "restored_files": 0,
             "restored_entries": 0,
             "results": [],

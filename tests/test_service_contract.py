@@ -209,6 +209,7 @@ RPC_METHOD_PAIRS: tuple[tuple[str, str, str], ...] = (
     ("install", "list_tianyi_installed_games", "list_installed_games"),
     ("install", "uninstall_tianyi_installed_game", "uninstall_installed_game"),
     ("cloud", "start_tianyi_cloud_save_upload", "start_cloud_save_upload"),
+    ("cloud", "plan_tianyi_cloud_save_restore", "plan_cloud_save_restore"),
     ("cloud", "apply_tianyi_cloud_save_restore", "apply_cloud_save_restore"),
     ("login", "get_tianyi_login_url", "get_login_url"),
     ("login", "clear_tianyi_login", "clear_login"),

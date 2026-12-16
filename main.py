@@ -1265,15 +1265,21 @@ class Plugin:
         payload=None,
         plan_id: str = "",
         confirm_overwrite: bool = False,
+        conflict_policy: str = "",
     ) -> dict:
-        """执行云存档恢复计划。"""
+        """执行云存档恢复计划（支持 overwrite / skip / keep_both 冲突策略）。"""
         try:
             if isinstance(payload, dict):
                 plan_id = str(payload.get("plan_id", plan_id))
-                confirm_overwrite = bool(payload.get("confirm_overwrite", confirm_overwrite))
+                confirm_overwrite = self._feature_bool(
+                    payload.get("confirm_overwrite", confirm_overwrite),
+                    bool(confirm_overwrite),
+                )
+                conflict_policy = str(payload.get("conflict_policy", conflict_policy) or "")
             data = await self._get_tianyi_service().apply_cloud_save_restore(
                 plan_id=plan_id,
                 confirm_overwrite=confirm_overwrite,
+                conflict_policy=conflict_policy or "overwrite",
             )
             return {"status": "success", "data": data}
         except Exception as exc:

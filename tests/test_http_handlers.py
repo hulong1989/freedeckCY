@@ -223,6 +223,20 @@ def test_cloud_restore_plan_apply_forward_payload():
         )
         assert apply_response.status == 200
         assert service.calls[-1][0] == "apply_cloud_save_restore"
+        # 旧调用不传 conflict_policy：默认按 overwrite 转发。
+        assert service.calls[-1][2]["conflict_policy"] == "overwrite"
+
+        # 新调用：policy 原样透传给 service。
+        skip_response = await client.post(
+            "/api/tianyi/cloud-save/restore/apply",
+            json={"plan_id": "plan-1", "confirm_overwrite": False, "conflict_policy": "skip"},
+        )
+        assert skip_response.status == 200
+        name, _args, kwargs = service.calls[-1]
+        assert name == "apply_cloud_save_restore"
+        assert kwargs["plan_id"] == "plan-1"
+        assert kwargs["confirm_overwrite"] is False
+        assert kwargs["conflict_policy"] == "skip"
 
     asyncio.run(_with_client(scenario))
 
