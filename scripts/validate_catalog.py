@@ -59,8 +59,15 @@ def _is_baidu_url(url: str) -> bool:
     return "/s/" in value or "surl=" in value
 
 
+def _is_quark_url(url: str) -> bool:
+    value = str(url or "").strip().lower()
+    if not value.startswith(("https://pan.quark.cn/", "http://pan.quark.cn/")):
+        return False
+    return "/s/" in value
+
+
 def _is_supported_share_url(url: str) -> bool:
-    return _is_tianyi_url(url) or _is_baidu_url(url)
+    return _is_tianyi_url(url) or _is_baidu_url(url) or _is_quark_url(url)
 
 
 def _load_cover_ids(path: str) -> set:
