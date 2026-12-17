@@ -51,7 +51,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 | Tests | **4448 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
 | CI | Python tests / UI build / frontend hooks scope check / x86_64 and aarch64 runtime smoke tests |
 | Data directory | `~/.local/share/freedeckCY/` (`state.json` permissions 0600, directory 0700) |
-| Game catalog data | **CSV is no longer synced to this repository**; clients/plugin fetch the Web catalog on first run (7753 live entries) |
+| Game catalog data | **CSV is no longer synced to this repository**; clients/plugin fetch the Web catalog on first run (about 14k live entries, continuously updated) |
 | Web system | A separate project, not in this repository and not included in the plugin package; currently **Web 1.77.1** (game catalog, four cloud providers, accounts and cloud saves, community comments, cover proxy, plugin/Windows update delivery); the plugin only pulls and verifies the server CSV via `catalog_url` |
 
 ### Documentation Index
