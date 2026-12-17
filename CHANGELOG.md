@@ -1,3 +1,11 @@
+## v0.58.21
+
+- QAM 设置 RPC 补齐 `auto_restart_steam` / `auto_check_updates`，HTTP 设置接口补齐 `catalog_url` / `community_nickname`；后台自动检查支持运行时启停，无需重启。
+- Web Save Vault 跨设备恢复：不再信任云端 `manifest.base`，按当前设备存档候选根映射；校验 manifest `game_id`、目标路径/符号链接与 zip 条目/总解压大小上限（5000 项 / 1GiB / 单文件 256MiB）。
+- TLS 降级默认关闭：GitHub 更新与百度扫码证书错误不再自动跳过校验，仅显式环境变量允许；百度 OpenAPI 接入内置 CA；补行为测试。
+- 发布对齐：GitHub 与 Web 更新清单统一使用无 Node 运行时包（`RUNTIME_ONLY=aria2,7z`）。
+- 4448 passed / 10 skipped。
+
 ## v0.58.20
 
 - 云存档恢复冲突逐文件预览：显示本地/云端大小与时间，支持覆盖本地、跳过已有文件、保留两份（云端副本带 UTC 时间戳）。

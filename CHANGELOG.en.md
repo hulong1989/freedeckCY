@@ -1,3 +1,11 @@
+## v0.58.21
+
+- QAM settings RPC now forwards `auto_restart_steam` / `auto_check_updates`; HTTP settings adds `catalog_url` / `community_nickname`; background update checks can be toggled at runtime without a restart.
+- Web Save Vault cross-device restore no longer trusts cloud `manifest.base`; maps to the current device's save roots, validates manifest `game_id`, target paths/symlinks and zip entry/total-size limits (5000 entries / 1 GiB / 256 MiB per file).
+- TLS downgrade is off by default: certificate errors in GitHub update and Baidu QR no longer auto-skip verification (explicit env only); Baidu OpenAPI uses the bundled CA; behavior tests added.
+- Release alignment: GitHub and Web update manifest both use the Node-free runtime package (`RUNTIME_ONLY=aria2,7z`).
+- 4448 passed / 10 skipped.
+
 ## v0.58.20
 
 - Cloud save restore now previews per-file conflicts and supports overwrite, skip, or keep both (cloud copy with UTC suffix).
