@@ -17,6 +17,7 @@ import logging
 import os
 import platform
 import re
+import ssl
 import tempfile
 import time
 from typing import Any, Dict, Optional
@@ -31,8 +32,41 @@ from tianyi_client import build_tls_context
 
 logger = logging.getLogger("freedeckcy")
 
+# 默认绝不因证书错误自动降级；只有显式设置该环境变量才允许跳过校验（排障用）。
+INSECURE_TLS_ENV = "FREEDECKCY_UPDATE_INSECURE_TLS"
+_TRUTHY_VALUES = {"1", "true", "yes", "on"}
+
 
 WIN_CLIENT_TAG_PREFIXES = ("win-", "win_", "winclient-", "desktop-")
+
+
+def update_insecure_tls_enabled() -> bool:
+    """是否显式允许 GitHub 更新检查/下载跳过 TLS 证书校验。"""
+    raw = str(os.environ.get(INSECURE_TLS_ENV, "") or "").strip().lower()
+    return raw in _TRUTHY_VALUES
+
+
+def _warn_update_insecure_tls(where: str) -> None:
+    logger.warning(
+        "%s=1 已启用：%s 将跳过 TLS 证书校验（仅限排障，存在中间人风险；"
+        "SHA256 仅能校验完整性，不能证明来源可信）",
+        INSECURE_TLS_ENV,
+        where,
+    )
+
+
+def _is_tls_cert_error(exc: BaseException) -> bool:
+    """识别证书链/校验失败（含 aiohttp 包装异常与 __cause__ 链）。"""
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return True
+    text = str(exc or "").upper()
+    if "CERTIFICATE" in text or "CERTIFICATE_VERIFY_FAILED" in text:
+        return True
+    for attr in ("__cause__", "__context__"):
+        nested = getattr(exc, attr, None)
+        if isinstance(nested, BaseException) and nested is not exc and _is_tls_cert_error(nested):
+            return True
+    return False
 
 
 def _is_windows_client_tag(tag: str) -> bool:
@@ -174,7 +208,13 @@ class UpdateFlowMixin:
         payload = None
         tls_insecure = False
         last_error = ""
-        for insecure in (False, True):
+        cert_failed = False
+        attempts = [False]
+        if update_insecure_tls_enabled():
+            attempts.append(True)
+        for insecure in attempts:
+            if insecure:
+                _warn_update_insecure_tls("GitHub 更新检查")
             try:
                 timeout = aiohttp.ClientTimeout(total=10)
                 connector = aiohttp.TCPConnector(ssl=False if insecure else build_tls_context())
@@ -194,19 +234,33 @@ class UpdateFlowMixin:
                                 "ok": False,
                                 "current": current,
                                 "message": "GitHub 上没有找到插件版本（已跳过 Windows 客户端发布）",
+                                "tls_insecure": bool(insecure),
                             }
                         payload = selected
                         tls_insecure = insecure
                         break
             except Exception as exc:
                 last_error = f"{type(exc).__name__}: {exc}"
-                # 仅证书链失败时做一次降级；连接超时/HTTP 错误不重试。
-                cert_failed = "CERTIFICATE_VERIFY_FAILED" in str(exc).upper() or "CERTIFICATE" in str(exc).upper()
-                if not insecure and cert_failed:
+                # 证书链失败时，只有显式环境开关才允许降级重试一次；默认直接失败，
+                # 由 check_update 保留自有服务器（签名清单）结果作为回退。
+                if not insecure and _is_tls_cert_error(exc) and update_insecure_tls_enabled():
                     continue
+                cert_failed = _is_tls_cert_error(exc)
                 break
         if payload is None:
-            return {"ok": False, "current": current, "message": f"检查更新失败: {last_error}"}
+            self._update_tls_insecure = False
+            message = f"检查更新失败: {last_error}"
+            if cert_failed and not update_insecure_tls_enabled():
+                message += (
+                    f"（TLS 证书校验失败；如确需排障可显式设置 {INSECURE_TLS_ENV}=1，"
+                    "但不会自动关闭校验）"
+                )
+            return {
+                "ok": False,
+                "current": current,
+                "message": message,
+                "tls_insecure": bool(tls_insecure),
+            }
         self._update_tls_insecure = bool(tls_insecure)
         latest = str(payload.get("tag_name") or "").strip().lstrip("vV")
         assets = []
@@ -242,6 +296,8 @@ class UpdateFlowMixin:
             return dict(self._update_cache)
 
         current = self._plugin_version() or "0.0.0"
+        # 每次检查先复位，避免上一次 GitHub 降级状态污染本次自有服务器（已验签）结果。
+        self._update_tls_insecure = False
         server_result = await self._check_server_update(current)
         if server_result and server_result.get("ok") and server_result.get("has_update"):
             self._update_cache = server_result
@@ -279,13 +335,23 @@ class UpdateFlowMixin:
         return candidates[0], ""
 
     async def _get_update_sha256(self, update: Dict[str, Any], asset: Dict[str, Any], insecure: bool) -> str:
-        """读取更新包 SHA256（asset.digest 或同名 .sha256 资产）。"""
+        """读取更新包 SHA256（asset.digest 或同名 .sha256 资产）。
+
+        ``insecure=True``（显式关闭 TLS 校验）时，不再把通过未校验通道下载的
+        ``.sha256`` 资产当作可信校验值；仅接受 Release 元数据自带的 digest，
+        且该 digest 只用于完整性校验，不构成来源认证。
+        """
         expected_sha = ""
         digest = str(asset.get("digest") or "").strip()
         if digest.lower().startswith("sha256:"):
             expected_sha = digest.split(":", 1)[1].strip().lower()
         if expected_sha:
             return expected_sha
+        if insecure:
+            logger.warning(
+                "TLS 证书校验已禁用：拒绝下载 .sha256 资产作为可信校验值（仅接受 Release 元数据 digest）"
+            )
+            return ""
         asset_name = str(asset.get("name") or "")
         sha_asset = next(
             (item for item in list(update.get("assets") or []) if str(item.get("name") or "") == asset_name + ".sha256"),
@@ -321,7 +387,12 @@ class UpdateFlowMixin:
         asset, error = self._select_update_asset(update)
         if error or asset is None:
             return {"ok": False, "message": error or "没有可用的更新包"}
-        insecure = bool(getattr(self, "_update_tls_insecure", False) or update.get("tls_insecure"))
+        insecure = bool(
+            (getattr(self, "_update_tls_insecure", False) or update.get("tls_insecure"))
+            and update_insecure_tls_enabled()
+        )
+        if insecure:
+            _warn_update_insecure_tls("更新安装信息准备")
         expected_sha = await self._get_update_sha256(update, asset, insecure)
         if not expected_sha:
             return {"ok": False, "message": "Release 缺少 SHA256 校验值，已拒绝安装"}
@@ -354,7 +425,12 @@ class UpdateFlowMixin:
         asset, error = self._select_update_asset(update)
         if error or asset is None:
             return {"ok": False, "message": error or "没有可用的更新包"}
-        update_insecure = bool(getattr(self, "_update_tls_insecure", False) or update.get("tls_insecure"))
+        update_insecure = bool(
+            (getattr(self, "_update_tls_insecure", False) or update.get("tls_insecure"))
+            and update_insecure_tls_enabled()
+        )
+        if update_insecure:
+            _warn_update_insecure_tls("更新包下载")
         asset_name = str(asset.get("name") or "")
         asset_url = str(asset.get("url") or "")
         expected_sha = await self._get_update_sha256(update, asset, update_insecure)
@@ -406,4 +482,3 @@ class UpdateFlowMixin:
             "tls_insecure": bool(update_insecure),
             "message": "更新包已下载并校验；请用 Decky → 开发者 → 从文件安装插件",
         }
-

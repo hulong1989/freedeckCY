@@ -34,6 +34,7 @@ _DOWNLOAD_UA = "pan.baidu.com"
 _SHARE_TRANSFER_ROOT = "/FreedeckTmp"
 _LEGACY_SHARE_TRANSFER_ROOTS = ("/freedeckDown",)
 _UPLOAD_PART_SIZE = 4 * 1024 * 1024
+_BUNDLED_CA_FILE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "cacert.pem")
 _CA_CANDIDATE_FILES = (
     "/etc/ssl/certs/ca-certificates.crt",
     "/etc/pki/tls/certs/ca-bundle.crt",
@@ -159,10 +160,19 @@ def _tls_connector():
 
 
 def _build_ssl_context() -> ssl.SSLContext:
-    candidates: List[str] = []
-    env_cert_file = str(os.environ.get("SSL_CERT_FILE", "") or "").strip()
-    if env_cert_file:
-        candidates.append(env_cert_file)
+    """构建 TLS 上下文：与其它客户端统一，优先使用内置 cacert.pem。"""
+    try:
+        from tianyi_client import build_tls_context
+
+        return build_tls_context()
+    except Exception:
+        pass
+
+    candidates: List[str] = [_BUNDLED_CA_FILE]
+    for env_var in ("FREEDECKCY_TLS_CA_FILE", "SSL_CERT_FILE"):
+        env_cert_file = str(os.environ.get(env_var, "") or "").strip()
+        if env_cert_file:
+            candidates.append(env_cert_file)
     candidates.extend(list(_CA_CANDIDATE_FILES))
     try:
         import certifi  # type: ignore

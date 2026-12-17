@@ -7,10 +7,24 @@ import json
 import ssl
 
 import aiohttp
+import pytest
 
 import baidu_openapi_client as openapi
 import baidu_qr
 from baidu_qr import parse_qr_poll_payload
+
+
+def _capture_warnings(monkeypatch, logger) -> list:
+    records = []
+
+    def _fake_warning(message, *args, **kwargs):
+        try:
+            records.append(str(message) % args if args else str(message))
+        except Exception:
+            records.append(f"{message} {args}")
+
+    monkeypatch.setattr(logger, "warning", _fake_warning)
+    return records
 
 
 def test_qr_poll_waiting():
@@ -131,7 +145,30 @@ def _install_fake_session(monkeypatch, *, attempts):
     return ssl_flags
 
 
-def test_request_qr_falls_back_to_unverified_tls_only_for_cert_errors(monkeypatch):
+def test_request_qr_cert_failure_does_not_downgrade_by_default(monkeypatch):
+    monkeypatch.delenv("FREEDECK_BAIDU_INSECURE_TLS", raising=False)
+    ssl_flags = _install_fake_session(
+        monkeypatch,
+        attempts=[
+            ssl.SSLCertVerificationError("certificate verify failed"),
+        ],
+    )
+
+    def _fail_urllib(*args, **kwargs):
+        raise ssl.SSLCertVerificationError("certificate verify failed")
+
+    monkeypatch.setattr(baidu_qr, "_urllib_get_text", _fail_urllib)
+    with pytest.raises(baidu_qr.BaiduQrError) as exc_info:
+        asyncio.run(baidu_qr.request_qr())
+    assert "获取百度二维码失败" in str(exc_info.value)
+    # 默认只在证书校验模式下尝试一次，绝不自动降级为 ssl=False。
+    assert len(ssl_flags) == 1
+    assert ssl_flags[0] is not False
+
+
+def test_request_qr_unverified_retry_only_with_explicit_env(monkeypatch):
+    monkeypatch.setenv("FREEDECK_BAIDU_INSECURE_TLS", "1")
+    warnings = _capture_warnings(monkeypatch, baidu_qr._LOGGER)
     ssl_flags = _install_fake_session(
         monkeypatch,
         attempts=[
@@ -141,9 +178,86 @@ def test_request_qr_falls_back_to_unverified_tls_only_for_cert_errors(monkeypatc
     )
     result = asyncio.run(baidu_qr.request_qr())
     assert result["sign"] == "sign-1"
-    # 第一次用系统 CA，第二次才降级为不校验证书（ssl=False）。
     assert ssl_flags[0] is not False
     assert ssl_flags[1] is False
+    assert any("FREEDECK_BAIDU_INSECURE_TLS" in record for record in warnings)
+
+
+def test_urllib_get_text_requires_env_for_insecure_retry(monkeypatch):
+    calls = []
+
+    def _fake_fetch(url, params=None, *, timeout=15.0, insecure=False):
+        calls.append(bool(insecure))
+        if insecure:
+            return "OK", {}
+        raise ssl.SSLCertVerificationError("certificate verify failed")
+
+    monkeypatch.setattr(baidu_qr, "_urllib_fetch", _fake_fetch)
+    monkeypatch.delenv("FREEDECK_BAIDU_INSECURE_TLS", raising=False)
+    with pytest.raises(ssl.SSLCertVerificationError):
+        baidu_qr._urllib_get_text("https://passport.baidu.com/x")
+    assert calls == [False]
+
+    calls.clear()
+    monkeypatch.setenv("FREEDECK_BAIDU_INSECURE_TLS", "1")
+    assert baidu_qr._urllib_get_text("https://passport.baidu.com/x") == ("OK", {})
+    assert calls == [False, True]
+
+
+def test_fetch_qr_image_does_not_downgrade_by_default(monkeypatch):
+    monkeypatch.delenv("FREEDECK_BAIDU_INSECURE_TLS", raising=False)
+    _install_fake_session(monkeypatch, attempts=[ssl.SSLCertVerificationError("certificate verify failed")])
+    called = []
+
+    def _fake_urlopen(*args, **kwargs):
+        called.append(kwargs.get("context"))
+        raise AssertionError("默认不应降级到不校验 TLS 的 urlopen")
+
+    monkeypatch.setattr(baidu_qr.urllib.request, "urlopen", _fake_urlopen)
+    assert asyncio.run(baidu_qr.fetch_qr_image("https://passport.baidu.com/qr.png")) == b""
+    assert called == []
+
+
+def test_fetch_qr_image_unverified_fallback_with_explicit_env(monkeypatch):
+    monkeypatch.setenv("FREEDECK_BAIDU_INSECURE_TLS", "1")
+    _install_fake_session(monkeypatch, attempts=[ssl.SSLCertVerificationError("certificate verify failed")])
+    contexts = []
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b"QRBYTES"
+
+    def _fake_urlopen(request, timeout=0, context=None):
+        contexts.append(context)
+        return _Resp()
+
+    monkeypatch.setattr(baidu_qr.urllib.request, "urlopen", _fake_urlopen)
+    assert asyncio.run(baidu_qr.fetch_qr_image("https://passport.baidu.com/qr.png")) == b"QRBYTES"
+    assert len(contexts) == 1
+    assert contexts[0] is not None
+    assert contexts[0].verify_mode == ssl.CERT_NONE
+
+
+def test_poll_qr_cert_failure_does_not_downgrade_by_default(monkeypatch):
+    monkeypatch.delenv("FREEDECK_BAIDU_INSECURE_TLS", raising=False)
+    ssl_flags = _install_fake_session(
+        monkeypatch, attempts=[ssl.SSLCertVerificationError("certificate verify failed")]
+    )
+
+    def _fail_urllib(*args, **kwargs):
+        raise ssl.SSLCertVerificationError("certificate verify failed")
+
+    monkeypatch.setattr(baidu_qr, "_urllib_get_text", _fail_urllib)
+    result = asyncio.run(baidu_qr.poll_qr("sign-1"))
+    assert result["status"] == "error"
+    assert len(ssl_flags) == 1
+    assert ssl_flags[0] is not False
 
 
 def test_request_qr_keeps_cookies_from_urllib_fallback(monkeypatch):

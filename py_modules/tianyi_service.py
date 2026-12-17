@@ -272,6 +272,7 @@ class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProf
         self._catalog_update_notice: Dict[str, Any] = {}
         self._installed_update_check_task: Optional[asyncio.Task] = None
         self._installed_updates_notice: Dict[str, Any] = {}
+        self._auto_update_check_managed: bool = False
         self._baidu_device_lock = asyncio.Lock()
         self._baidu_device_login: Dict[str, Any] = {}
         self._baidu_qr_lock = asyncio.Lock()
@@ -410,7 +411,10 @@ class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProf
             catalog_url = str(getattr(config, "DEFAULT_CATALOG_CSV_URL", "") or "").strip()
         if catalog_url.startswith(("http://", "https://")):
             self._catalog_auto_update_task = asyncio.create_task(self._auto_update_catalog(catalog_url))
-        self._schedule_installed_update_check()
+        # 初始化后接管后台更新检查：运行中切换 auto_check_updates 由
+        # update_settings / maintenance_tick 调用 _sync_installed_update_check 生效。
+        self._auto_update_check_managed = True
+        self._sync_installed_update_check()
 
     async def shutdown(self) -> None:
         """关闭后台资源。"""
@@ -483,6 +487,8 @@ class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProf
         由 `main.py` 的主循环周期调用，保证**不依赖 Decky 面板是否打开**：
         下载完成、插件重启、解压中断等场景都能继续推进安装。
         """
+        # 每轮维护都按最新设置同步后台更新检查（运行中开关自动启停）。
+        self._sync_installed_update_check()
         if self._maintenance_lock.locked():
             return {"ok": True, "skipped": "busy"}
 
@@ -728,6 +734,8 @@ class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProf
             community_nickname=community_nickname,
         )
         self._invalidate_panel_cache(all_data=True)
+        # 运行中切换 auto_check_updates 立即生效，无需重启插件。
+        self._sync_installed_update_check()
         return asdict(self.store.settings)
 
 

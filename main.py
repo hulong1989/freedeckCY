@@ -430,6 +430,8 @@ class Plugin:
         cloud_save_auto_upload: bool = True,
         cloud_save_include_emulators: bool = True,
         catalog_url: str = "",
+        auto_restart_steam: bool = False,
+        auto_check_updates: bool = True,
     ) -> dict:
         """保存天翼下载设置。"""
         community_nickname = None
@@ -445,6 +447,8 @@ class Plugin:
                 cloud_save_auto_upload = bool(payload.get("cloud_save_auto_upload", cloud_save_auto_upload))
                 cloud_save_include_emulators = bool(payload.get("cloud_save_include_emulators", cloud_save_include_emulators))
                 catalog_url = str(payload.get("catalog_url", catalog_url) or "")
+                auto_restart_steam = bool(payload.get("auto_restart_steam", auto_restart_steam))
+                auto_check_updates = bool(payload.get("auto_check_updates", auto_check_updates))
                 # 兼容前端把社区昵称一起放进设置 payload 保存；不传则保持原值。
                 if "community_nickname" in payload:
                     community_nickname = str(payload.get("community_nickname") or "")
@@ -458,7 +462,9 @@ class Plugin:
                 page_size=page_size,
                 auto_delete_package=auto_delete_package,
                 auto_install=auto_install,
+                auto_restart_steam=auto_restart_steam,
                 proton_tool=proton_tool,
+                auto_check_updates=auto_check_updates,
                 cloud_save_auto_upload=cloud_save_auto_upload,
                 cloud_save_include_emulators=cloud_save_include_emulators,
                 catalog_url=catalog_url,

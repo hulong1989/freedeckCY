@@ -77,8 +77,88 @@ AUTO_UPDATE_CHECK_INITIAL_DELAY_SECONDS = 45.0
 AUTO_UPDATE_CHECK_INTERVAL_SECONDS = 6 * 3600.0
 
 
+def _auto_check_updates_enabled(service: Any) -> bool:
+    """实时读取最新设置，供后台循环与维护 tick 共用。"""
+    settings = getattr(getattr(service, "store", None), "settings", None)
+    return bool(getattr(settings, "auto_check_updates", True))
+
+
+def _stop_installed_update_check(service: Any) -> None:
+    """停止后台更新检查任务（幂等）。"""
+    task = getattr(service, "_installed_update_check_task", None)
+    try:
+        setattr(service, "_installed_update_check_task", None)
+    except Exception:
+        pass
+    if task is not None and not task.done():
+        task.cancel()
+
+
+def _schedule_installed_update_check(service: Any) -> None:
+    """按当前设置启动后台更新检查；已运行或关闭时保持幂等。"""
+    if not _auto_check_updates_enabled(service):
+        return
+    existing = getattr(service, "_installed_update_check_task", None)
+    if existing is not None and not existing.done():
+        return
+
+    async def _run() -> None:
+        current = asyncio.current_task()
+        try:
+            await asyncio.sleep(AUTO_UPDATE_CHECK_INITIAL_DELAY_SECONDS)
+            while True:
+                # 每轮重新读取最新设置：运行中关闭开关后无需重启即可停止检查。
+                if not _auto_check_updates_enabled(service):
+                    config.logger.info("auto installed update check disabled; loop stopped")
+                    break
+                try:
+                    data = await service.check_installed_updates()
+                    service._installed_updates_notice = {
+                        "count": len(data.get("updates") or []),
+                        "checked": int(data.get("checked", 0) or 0),
+                        "updated_at": _now_wall_ts(),
+                        "message": str(data.get("message", "") or ""),
+                    }
+                    service._invalidate_panel_cache()
+                    config.logger.info(
+                        "auto installed update check: checked=%s updates=%s",
+                        data.get("checked"),
+                        len(data.get("updates") or []),
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    config.logger.warning("auto installed update check failed: %s", exc)
+                await asyncio.sleep(AUTO_UPDATE_CHECK_INTERVAL_SECONDS)
+        finally:
+            if getattr(service, "_installed_update_check_task", None) is current:
+                try:
+                    setattr(service, "_installed_update_check_task", None)
+                except Exception:
+                    pass
+
+    try:
+        setattr(service, "_installed_update_check_task", asyncio.create_task(_run()))
+    except RuntimeError:
+        # 没有运行中的事件循环时（例如同步测试）不创建任务，由下次 tick 再启动。
+        pass
+
+
 class InstalledFlowMixin:
     """已安装游戏编排；由 TianyiService 继承。"""
+
+    def _sync_installed_update_check(self) -> None:
+        """按最新 auto_check_updates 设置启停后台检查。
+
+        仅服务初始化后（``_auto_update_check_managed=True``）生效；维护 tick 与
+        ``update_settings`` 都会调用，因此运行中切换开关无需重启插件。
+        """
+        if not bool(getattr(self, "_auto_update_check_managed", False)):
+            return
+        if _auto_check_updates_enabled(self):
+            _schedule_installed_update_check(self)
+        else:
+            _stop_installed_update_check(self)
 
     def _build_installed_summary(self, limit: int = 8, persist: bool = True) -> Dict[str, Any]:
         """构建已安装游戏预览。
@@ -184,36 +264,7 @@ class InstalledFlowMixin:
 
     def _schedule_installed_update_check(self) -> None:
         """Start the periodic installed-game update check when enabled."""
-        if not bool(getattr(self.store.settings, "auto_check_updates", True)):
-            return
-        existing = getattr(self, "_installed_update_check_task", None)
-        if existing is not None and not existing.done():
-            return
-
-        async def _run() -> None:
-            await asyncio.sleep(AUTO_UPDATE_CHECK_INITIAL_DELAY_SECONDS)
-            while True:
-                try:
-                    data = await self.check_installed_updates()
-                    self._installed_updates_notice = {
-                        "count": len(data.get("updates") or []),
-                        "checked": int(data.get("checked", 0) or 0),
-                        "updated_at": _now_wall_ts(),
-                        "message": str(data.get("message", "") or ""),
-                    }
-                    self._invalidate_panel_cache()
-                    config.logger.info(
-                        "auto installed update check: checked=%s updates=%s",
-                        data.get("checked"),
-                        len(data.get("updates") or []),
-                    )
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    config.logger.warning("auto installed update check failed: %s", exc)
-                await asyncio.sleep(AUTO_UPDATE_CHECK_INTERVAL_SECONDS)
-
-        self._installed_update_check_task = asyncio.create_task(_run())
+        _schedule_installed_update_check(self)
 
     async def check_installed_updates(self) -> Dict[str, Any]:
         """检查已安装游戏在目录中是否有更新（只比对本地目录指纹，不联网）。

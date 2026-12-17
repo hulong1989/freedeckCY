@@ -65,6 +65,24 @@ def test_server_update_still_wins_when_newer():
     assert result["source"] == "server" and result["latest"] == "0.45.0"
 
 
+def test_server_result_resets_stale_insecure_flag():
+    """上一次 GitHub 降级状态不能污染本次自有服务器（已验签）更新结果。"""
+    service = _service()
+    service._update_tls_insecure = True
+
+    async def server(current):
+        return _update("0.45.0", "server")
+
+    async def github(current):
+        raise AssertionError("server 已有更新时不应再请求 GitHub")
+
+    service._check_server_update = server  # type: ignore[method-assign]
+    service._check_github_update = github  # type: ignore[method-assign]
+    result = asyncio.run(service.check_update(force=True))
+    assert result["source"] == "server"
+    assert service._update_tls_insecure is False
+
+
 def test_stale_server_falls_back_to_github():
     service = _service()
 

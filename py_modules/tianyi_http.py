@@ -600,6 +600,8 @@ async def handle_settings_set(request: web.Request, plugin: Any) -> web.Response
             auto_check_updates=body.get("auto_check_updates"),
             cloud_save_auto_upload=body.get("cloud_save_auto_upload"),
             cloud_save_include_emulators=body.get("cloud_save_include_emulators"),
+            catalog_url=body.get("catalog_url"),
+            community_nickname=body.get("community_nickname"),
         )
         return _json_ok({"data": data})
     except Exception as exc:

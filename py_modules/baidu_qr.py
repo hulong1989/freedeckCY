@@ -6,6 +6,8 @@ import asyncio
 import html
 import http.cookiejar
 import json
+import logging
+import os
 import re
 import ssl
 import time
@@ -33,6 +35,25 @@ _SENSITIVE_TEXT_RE = re.compile(
     r"session_key|session_secret|cookie|sign|pwd|randsk|sekey)\b(\s*[=:]\s*)([^\s&;，,]+)"
 )
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_LOGGER = logging.getLogger("freedeckcy")
+
+# 默认不因证书错误自动降级；只有显式设置该环境变量才允许跳过校验（排障用）。
+BAIDU_INSECURE_TLS_ENV = "FREEDECK_BAIDU_INSECURE_TLS"
+_TRUTHY_VALUES = {"1", "true", "yes", "on"}
+
+
+def baidu_insecure_tls_enabled() -> bool:
+    """是否显式允许百度扫码链路在证书校验失败时降级为不校验。"""
+    raw = str(os.environ.get(BAIDU_INSECURE_TLS_ENV, "") or "").strip().lower()
+    return raw in _TRUTHY_VALUES
+
+
+def _warn_baidu_insecure_tls(where: str) -> None:
+    _LOGGER.warning(
+        "%s=1 已启用：%s 将跳过 TLS 证书校验（仅限排障，存在中间人风险）",
+        BAIDU_INSECURE_TLS_ENV,
+        where,
+    )
 
 
 class BaiduQrError(RuntimeError):
@@ -122,12 +143,13 @@ def _urllib_get_text(
     *,
     timeout: float = 15.0,
 ) -> Tuple[str, Dict[str, str]]:
-    """先按系统 CA 校验；仅证书链失败时降级为不校验证书再试一次。"""
+    """默认按内置 CA 校验；仅显式开关允许证书失败后不校验重试一次。"""
     try:
         return _urllib_fetch(url, params, timeout=timeout)
     except Exception as exc:
-        if not _is_cert_failure(exc):
+        if not _is_cert_failure(exc) or not baidu_insecure_tls_enabled():
             raise
+        _warn_baidu_insecure_tls("百度扫码 urllib 回退")
         return _urllib_fetch(url, params, timeout=timeout, insecure=True)
 
 
@@ -169,10 +191,12 @@ async def request_qr() -> Dict[str, Any]:
                     break
         except Exception as exc:
             last_error = f"{type(exc).__name__}: {_safe_detail(exc, 200)}"
-            # 只在证书链失败时降级；HTTP/连接错误绝不跳过校验。
+            # 仅在显式环境开关下允许证书链失败后降级；HTTP/连接错误绝不跳过校验。
             if verify and _is_cert_failure(exc):
-                attempts.append(False)
-                continue
+                if baidu_insecure_tls_enabled():
+                    _warn_baidu_insecure_tls("百度二维码请求")
+                    attempts.append(False)
+                    continue
             break
     if not text.strip():
         try:
@@ -213,6 +237,9 @@ async def fetch_qr_image(imgurl: str) -> bytes:
     except Exception as exc:
         if not _is_cert_failure(exc):
             return b""
+        if not baidu_insecure_tls_enabled():
+            return b""
+        _warn_baidu_insecure_tls("百度二维码图片下载")
         try:
             request = urllib.request.Request(url, headers=HEADERS)
             with urllib.request.urlopen(request, timeout=12, context=ssl._create_unverified_context()) as response:
@@ -324,8 +351,10 @@ async def poll_qr(
             if "timeout" in str(exc).lower():
                 return {"status": "waiting"}
             if verify and _is_cert_failure(exc):
-                attempts.append(False)
-                continue
+                if baidu_insecure_tls_enabled():
+                    _warn_baidu_insecure_tls("百度二维码轮询")
+                    attempts.append(False)
+                    continue
             break
     if not text.strip():
         try:
@@ -439,8 +468,10 @@ async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) ->
         except Exception as exc:
             last_error = f"{type(exc).__name__}: {_safe_detail(exc, 200)}"
             if verify and _is_cert_failure(exc):
-                attempts.append(False)
-                continue
+                if baidu_insecure_tls_enabled():
+                    _warn_baidu_insecure_tls("百度扫码登录确认")
+                    attempts.append(False)
+                    continue
             break
     if not text.strip():
         try:
