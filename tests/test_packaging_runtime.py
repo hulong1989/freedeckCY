@@ -338,7 +338,7 @@ def _build_fake_repo(root: Path) -> Path:
         shutil.copy2(SCRIPTS / name, root / "scripts" / name)
     (root / "dist").mkdir()
     (root / "py_modules").mkdir()
-    (root / "backend").mkdir()
+    (root / "py_modules" / "node_fallback").mkdir()
     (root / "main.py").write_text("print('fake')\n", encoding="utf-8")
     (root / "plugin.json").write_text('{"name": "freedeckCY"}\n', encoding="utf-8")
     (root / "package.json").write_text(
@@ -346,9 +346,12 @@ def _build_fake_repo(root: Path) -> Path:
     )
     (root / "dist" / "index.js").write_text("console.log(1);\n", encoding="utf-8")
     (root / "py_modules" / "aria2_manager.py").write_text("X = 1\n", encoding="utf-8")
-    (root / "backend" / "tianyi_share_resolver.js").write_text(
-        "// fake\n", encoding="utf-8"
-    )
+    for js_name in (
+        "tianyi_share_resolver.js",
+        "tianyi_cloud_upload.js",
+        "tianyi_cloud_upload.cjs",
+    ):
+        (root / "py_modules" / "node_fallback" / js_name).write_text("// fake\n", encoding="utf-8")
 
     runtime = root / "defaults" / "runtime"
     for relative in ("aria2/x86_64/aria2c", "7z/x86_64/7zz", "node/x86_64/bin/node"):
@@ -405,6 +408,11 @@ def test_package_default_still_includes_node(tmp_path: Path) -> None:
         ).decode("utf-8")
     assert "freedeckCY/defaults/runtime/node/x86_64/bin/node" in names
     assert "node=24.22.3" in manifest
+    # v0.58.25 Store 适配：Node 回退从 backend/ 迁到 py_modules/node_fallback/。
+    # backend/ 存在但无 Dockerfile 会让 Decky CLI 0.0.7 直接拒绝构建。
+    assert "freedeckCY/py_modules/node_fallback/tianyi_share_resolver.js" in names
+    assert "freedeckCY/py_modules/node_fallback/tianyi_cloud_upload.js" in names
+    assert not any(name.startswith("freedeckCY/backend/") for name in names)
 
 
 def test_release_workflow_defaults_to_node_free_package() -> None:

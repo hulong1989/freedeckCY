@@ -4,7 +4,7 @@
 # 产物：dist-artifacts/freedeckCY-v<package.json version>.zip
 # zip 内顶层目录为 freedeckCY/（Decky 手动安装要求），其下包含：
 #   main.py plugin.json package.json LICENSE README.md
-#   dist/ py_modules/ backend/ defaults/
+#   dist/ py_modules/ defaults/（Node 回退脚本在 py_modules/node_fallback/）
 # 排除：__pycache__、*.pyc、.DS_Store、node_modules、.git、tests、scripts、
 #       .github、docs、gl、dist-artifacts（以及打包白名单之外的一切）。
 # 默认复用已提交的 dist/index.js；只有传入 --build-ui 才执行 pnpm build。
@@ -34,7 +34,7 @@ TMP_BASE="${TMP_BASE%/}"
 RUNTIME_ALL_COMPONENTS=(aria2 7z node)
 
 # 打包进入 zip 根的顶层目录（按顺序复制）。
-PACKAGE_DIRS=(dist py_modules backend defaults)
+PACKAGE_DIRS=(dist py_modules defaults)
 # 打包进入 zip 根的文件（前三个必需，其余存在才复制）。
 PACKAGE_FILES_REQUIRED=(main.py plugin.json package.json)
 PACKAGE_FILES_OPTIONAL=(LICENSE README.md)
@@ -52,7 +52,7 @@ usage() {
 
 组装 Decky 插件 zip 到 dist-artifacts/freedeckCY-v<version>.zip：
   - zip 顶层目录为 freedeckCY/，其下是 main.py / plugin.json / package.json /
-    LICENSE / README.md 以及 dist/、py_modules/、backend/、defaults/
+    LICENSE / README.md 以及 dist/、py_modules/、defaults/
   - 版本号取自 package.json
   - 默认复用已提交的 dist/index.js，不强制构建前端
   - 若 defaults/runtime 缺失只警告（提示先跑 fetch_runtime.sh），不中断
@@ -498,7 +498,9 @@ for _f in main.py plugin.json package.json dist/index.js; do
 done
 [[ -d "$PLUGIN_ROOT/py_modules" ]] || die "打包暂存目录缺少 py_modules/"
 [[ -d "$PLUGIN_ROOT/defaults" ]] || die "打包暂存目录缺少 defaults/"
-[[ -f "$PLUGIN_ROOT/backend/tianyi_share_resolver.js" ]] || warn "backend/tianyi_share_resolver.js 缺失：天翼 JS 分享解析可能不可用"
+for _js_fallback in tianyi_share_resolver.js tianyi_cloud_upload.js tianyi_cloud_upload.cjs; do
+    [[ -f "$PLUGIN_ROOT/py_modules/node_fallback/${_js_fallback}" ]] || warn "py_modules/node_fallback/${_js_fallback} 缺失：Node 回退可能不可用"
+done
 
 # ---- 生成 zip ---------------------------------------------------------------
 mkdir -p "$OUT_DIR"

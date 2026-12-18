@@ -20,6 +20,8 @@ import utils
 # 本地服务只服务本机页面：Host 必须是回环地址，跨站请求（含带副作用的 GET）直接拒绝。
 _ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _ALLOWED_ORIGIN_PORTS = {int(config.DEFAULT_SERVER_PORT)}
+# aiohttp 3.14 起字符串 app key 会触发 NotAppKeyWarning；用 AppKey 保持类型安全。
+_PLUGIN_STATE_KEY = web.AppKey("plugin_state", Any)
 
 
 def _set_allowed_origin_port(port: int) -> None:
@@ -142,6 +144,11 @@ async def _handle_health(request: web.Request) -> web.Response:
     return web.json_response({"status": "ok"})
 
 
+async def _handle_options(request: web.Request) -> web.Response:
+    """CORS 预检响应（aiohttp 3.14 起不再接受同步 handler）。"""
+    return web.Response(status=204)
+
+
 def setup_main_server_routes(app: web.Application, plugin: Any) -> None:
     """挂载 freedeckCY 需要的全部路由。"""
     app.router.add_get("/", _handle_index)
@@ -151,7 +158,7 @@ def setup_main_server_routes(app: web.Application, plugin: Any) -> None:
     tianyi_http.setup_routes(app, plugin)
 
     # CORS 预检
-    app.router.add_route("OPTIONS", "/{path:.*}", lambda request: web.Response(status=204))
+    app.router.add_route("OPTIONS", "/{path:.*}", _handle_options)
 
 
 async def _cleanup_server(plugin: Any) -> None:
@@ -235,7 +242,7 @@ async def _start_server_locked(plugin: Any, target_port: int) -> dict:
             # 本地 API 只需要传路径/ID/小 JSON，不需要 1GB 上限。
             client_max_size=16 * 1024 * 1024,
         )
-        plugin.app["plugin_state"] = plugin
+        plugin.app[_PLUGIN_STATE_KEY] = plugin
         setup_main_server_routes(plugin.app, plugin)
 
         plugin.runner = web.AppRunner(plugin.app)

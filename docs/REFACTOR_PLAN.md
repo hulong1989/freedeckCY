@@ -64,7 +64,7 @@ v0.26.43（commit `87bd1e2`）把更新检查/下载流程拆成 [`py_modules/up
    - `tianyi_http.py:15`：`LocalWebNotReadyError`, `_redact_text`
    - 测试：`TianyiService`、`TianyiInstalledGame`（5 个文件）、`_describe_exception`、`_is_within_dir`、`PREFLIGHT_MIN_FREE_BYTES`、`BATCH_INSTALL_MAX_GAMES`、`POST_PROCESS_MAX_ATTEMPTS`、`COMMUNITY_BANNED_MESSAGE`、`CLOUD_SAVE_DATE_FORMAT`。
 4. **测试的"隐形契约"——monkeypatch 目标**：本项目大量测试通过 `monkeypatch.setattr(tianyi_service, "<模块级名字>", fake)` / `setattr(svc, "<模块级函数>", fake)` 实现离线化。方法搬到新模块后，方法体引用的全局名解析到**新模块的 `__dict__`**，原 `tianyi_service.xxx` 上的 patch 不再生效——这是拆分最大的回归来源，处理规则见 §3.5。实测受影响 patch 点：mods 11、diagnostics 2、community 1、install ~20、login 9、cloudsave 1、profiles ~10；**playtime 与 covers/catalog 为 0**。
-5. **打包面**：[`scripts/package.sh`](../scripts/package.sh) 的 `PACKAGE_DIRS=(dist py_modules backend defaults)` 整目录复制 → `py_modules/` 下新增 `.py` 会被自动打进插件包，无需改构建脚本；后端拆分**不需要**重建 `dist/index.js`。
+5. **打包面**：[`scripts/package.sh`](../scripts/package.sh) 的 `PACKAGE_DIRS=(dist py_modules defaults)` 整目录复制 → `py_modules/` 下新增 `.py` 会被自动打进插件包，无需改构建脚本；后端拆分**不需要**重建 `dist/index.js`。
 
 ### 1.4 测试基线
 

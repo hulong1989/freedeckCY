@@ -5,7 +5,7 @@
 > 本文给出其精确契约与建议开关。
 >
 > 基线：`main @ 783d73c`（v0.46.0，工作区干净）。本文**只读**对照现有代码写成，不修改任何代码；
-> 文中 Node 行号锚定 `backend/*.js` 上述基线版本；`tianyi_client.py` 行号锚定基线；wave-1 新模块仍在并行迭代，
+> 文中 Node 行号锚定 `py_modules/node_fallback/*.js` 上述基线版本；`tianyi_client.py` 行号锚定基线；wave-1 新模块仍在并行迭代，
 > 因此各节只按**函数名**引用新模块，不写其行号（会漂移）。
 >
 > 目标读者：实现/评审「去掉 Node 依赖」的工程师，以及需要对照协议排查线上失败（签名、分片、目录、分享）的维护者。
@@ -16,7 +16,7 @@
 
 | 事项 | 结论 |
 | --- | --- |
-| Node 入口 | `backend/tianyi_cloud_upload.js`（ESM，3 个 action：`upload` / `list_versions` / `download_file`）、`backend/tianyi_cloud_upload.cjs`（CommonJS，**只有 `upload`**）、`backend/tianyi_share_resolver.js`（分享解析兜底） |
+| Node 入口 | `py_modules/node_fallback/tianyi_cloud_upload.js`（ESM，3 个 action：`upload` / `list_versions` / `download_file`）、`py_modules/node_fallback/tianyi_cloud_upload.cjs`（CommonJS，**只有 `upload`**）、`py_modules/node_fallback/tianyi_share_resolver.js`（分享解析兜底） |
 | 子进程契约 | stdin 一行 JSON → stdout 一行 JSON；云上传 `{ok:true,data}` / `{ok:false,error,diagnostics}`（失败进程退出码 1）；分享解析失败**退出码仍为 0**，只看 `ok` 字段 |
 | 现行 Python 织入点 | `py_modules/tianyi_client.py`：`_invoke_cloud_helper_via_js()` / `_resolve_share_via_js()` 启动 Node；公开 API 为 `upload_archive_to_cloud` / `list_cloud_archives` / `download_cloud_archive` / `resolve_share` |
 | 纯 Python 替代 | `cloud_crypto.py`（AES-128-ECB / RSA PKCS#1 v1.5 / MD5 / HMAC-SHA1 / uuid，纯 stdlib）、`tianyi_cloud_upload.py`（云盘 3 个 action + 分步函数）、`tianyi_share_resolver.py`（分享兜底链路 + JS 兼容信封） |
@@ -65,14 +65,14 @@ stdout: {"ok":true,"data":{"share_code","share_id","pwd","files":[...]},"diagnos
 | 项 | 值 |
 | --- | --- |
 | Node 可执行文件 | `FREEDECKCY_NODE_BIN` > `defaults/runtime/node/<arch>/bin/node` > `defaults/node/<arch>/bin/node` > `defaults/node/bin/node` > `shutil.which("node")`；找不到抛 `TianyiApiError("未找到 node 运行时…")` |
-| 脚本路径 | `DECKY_PLUGIN_DIR/backend/...` 优先，再 `py_modules/../backend/...`；找到后若不可执行会 `chmod 755`；找不到分别抛「JS 云上传脚本不存在」/「JS 解析器不存在」 |
+| 脚本路径 | `DECKY_PLUGIN_DIR/py_modules/node_fallback/...` 优先，再 `py_modules/../py_modules/node_fallback/...`（相对插件根的同一路径）；找到后若不可执行会 `chmod 755`；找不到分别抛「JS 云上传脚本不存在」/「JS 解析器不存在」 |
 | 环境变量清洗 | 继承父环境；`LD_LIBRARY_PATH_ORIG` 存在则恢复为 `LD_LIBRARY_PATH` 否则删除；删除 `PYTHONHOME`/`PYTHONPATH`/`_MEIPASS2`；`PATH` 为空时补 `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` |
 | 超时 | 分享解析 28 s；云上传 360 s；列版本 180 s；下载 600 s |
 | 结果处理 | 退出码非 0 **且** stdout 为空 → 抛「执行失败」；stdout 非空则解析 JSON；`ok=false` → 抛 `TianyiApiError(error, diagnostics=...)`；`data` 非 dict → 抛「缺少 data」 |
 
 ### 1.3 JS 文件选择与 action 支持矩阵
 
-`_get_js_cloud_upload_path()` 按 `("backend","tianyi_cloud_upload.js")` → `("backend","tianyi_cloud_upload.cjs")` 顺序**只按文件是否存在**择一（`.js` 存在就绝不用 `.cjs`；ESM 启动失败也不降级，已知问题见 `docs/ARCHITECTURE.md` 第 12 条）。
+`_get_js_cloud_upload_path()` 按 `("py_modules","node_fallback","tianyi_cloud_upload.js")` → `("py_modules","node_fallback","tianyi_cloud_upload.cjs")` 顺序**只按文件是否存在**择一（`.js` 存在就绝不用 `.cjs`；ESM 启动失败也不降级，已知问题见 `docs/ARCHITECTURE.md` 第 12 条）。
 
 | action | `.js`（ESM） | `.cjs`（CommonJS） | 纯 Python 模块 |
 | --- | --- | --- | --- |
@@ -581,7 +581,7 @@ tianyi_client.py（集成层，后续 wave；公开 API 签名不变）
  ├── cloud_crypto.py            # 纯 stdlib，无 I/O，无 aiohttp
  ├── tianyi_cloud_upload.py     # aiohttp + cloud_crypto；不 import tianyi_client
  ├── tianyi_share_resolver.py   # aiohttp；不 import tianyi_client（TLS 上下文为延迟导入，失败降级）
- └── （Node 回退）backend/tianyi_cloud_upload.{js,cjs} / tianyi_share_resolver.js
+ └── （Node 回退）py_modules/node_fallback/tianyi_cloud_upload.{js,cjs} / tianyi_share_resolver.js
 ```
 
 约束：
@@ -680,7 +680,7 @@ async def upload_archive_to_cloud(...):
 - `resolve_share` 的 Node 兜底调用点有两处（`shareId` 缺失、`listShareDir` 失败，`tianyi_client.py` 1374–1417/1504–1594），
   切换时把 `_resolve_share_via_js` 换成 `tianyi_share_resolver.resolve_share_result` 即可；
   `_build_resolved_share_from_payload` 可直接消费其 `data`（字段已对齐）。
-- 建议保留 `_invoke_cloud_helper_via_js` / `_resolve_share_via_js` 与 `backend/*.js` 文件，回退开关是发布回滚保险。
+- 建议保留 `_invoke_cloud_helper_via_js` / `_resolve_share_via_js` 与 `py_modules/node_fallback/*.js` 文件，回退开关是发布回滚保险。
 
 切换所依赖的**既有纯 Python 上游**（本轮不改、Node 协议也不涉及，列明便于完整性）：
 
@@ -715,13 +715,13 @@ async def upload_archive_to_cloud(...):
 
 ## 11. Node 函数 → Python 函数 → 测试 对照表
 
-> “Node 函数（行）”列行号锚定基线 `783d73c` 的 `backend/*.js`；Python 列只写函数名（wave-1 文件仍在并行迭代，
+> “Node 函数（行）”列行号锚定基线 `783d73c` 的 `py_modules/node_fallback/*.js`；Python 列只写函数名（wave-1 文件仍在并行迭代，
 > 行号会漂移）。测试列：`tests/test_cloud_crypto.py`（62 例）、`tests/test_cloud_upload_py.py`（115 例）、
 > `tests/test_share_resolver_py.py`（52 例）；写作时三文件合计 229 例、`223 passed / 6 skipped`
 > （Node 对拍用例在 node 不在 PATH 时 skip）。
 > `tests/sim/*` 是既有公共 API 流程测试（monkeypatch `tianyi_client` 的公开函数，不触 Node）。
 
-### 11.1 云上传 / 列版本 / 下载（`backend/tianyi_cloud_upload.js`）
+### 11.1 云上传 / 列版本 / 下载（`py_modules/node_fallback/tianyi_cloud_upload.js`）
 
 | Node 函数（行） | Node 现状（Python 织入） | 纯 Python 目标（`tianyi_cloud_upload.py` / `cloud_crypto.py`） | 测试 |
 | --- | --- | --- | --- |
@@ -757,7 +757,7 @@ async def upload_archive_to_cloud(...):
 | `readStdinJson` 876 / IIFE 892 | `_invoke_cloud_helper_via_js` 2022 | `run_action`（信封） | `tests/test_cloud_upload_py.py::test_run_action_*` |
 | （`.cjs` 仅 upload） | 兜底文件选择 `_get_js_cloud_upload_path` 1811 | 无对应（Python 无此限制） | `tests/test_cloud_crypto.py` 的“模块无 Node/子进程依赖”断言 |
 
-### 11.2 分享解析（`backend/tianyi_share_resolver.js` → `py_modules/tianyi_share_resolver.py`）
+### 11.2 分享解析（`py_modules/node_fallback/tianyi_share_resolver.js` → `py_modules/tianyi_share_resolver.py`）
 
 | Node 函数（行） | Python 目标（`tianyi_share_resolver.py`，按名引用；行号随并行迭代漂移） | 测试（`tests/test_share_resolver_py.py`） |
 | --- | --- | --- |
@@ -819,7 +819,7 @@ wave-1 并行任务仍可能调整用例；最终以合并后全量 `make test` 
 
 1. 对同一份 payload（cookie/access_token/session_key/文件/目录）分别跑
    `FREEDECKCY_CLOUD_IMPL=python` 与 `=node`（该开关为 §10.6 的建议契约，wave-2 落地后可用；
-   未落地前可直接分别调用 `tianyi_cloud_upload.run_action` 与 `backend/tianyi_cloud_upload.js`）；
+   未落地前可直接分别调用 `tianyi_cloud_upload.run_action` 与 `py_modules/node_fallback/tianyi_cloud_upload.js`）；
 2. 对比返回字段（§5.8/§6/§7.2）、服务端目录内容（文件名/大小/分片数）与 `ensure_trace`；
 3. 上传对拍重点：`user_file_id` 非空、`chunk_count` 一致、云端文件能被官方客户端正常下载（`sliceMd5` 校验通过）；
 4. 分享对拍：同一 `share_url` 的 `share_code/share_id/files[].file_id/size/is_folder` 一致（UA 不同不影响结果时以最终清单为准）。
@@ -872,7 +872,7 @@ wave-1 并行任务仍可能调整用例；最终以合并后全量 `make test` 
 
 ## 附录 B：参考向量（已验证）
 
-> 生成方式：直接调用 `backend/tianyi_cloud_upload.js` 中的同款 Node 公式（Node v24.21.0），
+> 生成方式：直接调用 `py_modules/node_fallback/tianyi_cloud_upload.js` 中的同款 Node 公式（Node v24.21.0），
 > 再用 `cloud_crypto.py` 复算比对，双向一致。可直接用于离线单测；RSA 夹具用测试私钥做“加密→私钥解密回原文”验证
 > （与 `tests/test_cloud_crypto.py` 中确定性生成密钥的 python↔node 双向对拍等价）。
 
@@ -946,7 +946,7 @@ sliceMd5（多分片）    = MD5("B6D81...E2C\n93B88...F71") = 6bc6ffabb53d3bd19
 空文件：fileMd5=d41d8cd98f00b204e9800998ecf8427e，md5_b64=1B2M2Y8AsgTpgAmY7PhCfg==
 ```
 
-## 附录 C：Node 行号锚点（`backend/`，基线 783d73c）
+## 附录 C：Node 行号锚点（`py_modules/node_fallback/`，基线 783d73c）
 
 | 文件 | 关键区域 |
 | --- | --- |

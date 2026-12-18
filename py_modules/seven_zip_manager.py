@@ -12,6 +12,8 @@ import subprocess
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
+import store_paths
+
 
 class SevenZipError(RuntimeError):
     """7z 相关异常。"""
@@ -38,17 +40,20 @@ class SevenZipManager:
         else:
             arch = machine
 
-        # 首选 scripts/fetch_runtime.sh 落地的统一运行时目录。
-        candidates: List[Path] = [
-            root / "defaults" / "runtime" / "7z" / arch / "7zz",
-            root / "defaults" / "runtime" / "7z" / "7zz",
-            root / "defaults" / "7z" / "linux-x86_64" / "7zz",
-            root / "defaults" / "7z" / "linux-x64" / "7zz",
-            root / "defaults" / "7z" / "7zz",
-            root / "defaults" / "7z" / "7z",
-            root / "defaults" / "7zz",
-            root / "defaults" / "7z",
-        ]
+        # 首选 scripts/fetch_runtime.sh 落地的统一运行时目录；再兼容 Store 构建把
+        # defaults/ 内容铺平到插件根的布局（defaults/ 优先，root 回退）。
+        candidates: List[Path] = []
+        for parts in (
+            ("runtime", "7z", arch, "7zz"),
+            ("runtime", "7z", "7zz"),
+            ("7z", "linux-x86_64", "7zz"),
+            ("7z", "linux-x64", "7zz"),
+            ("7z", "7zz"),
+            ("7z", "7z"),
+            ("7zz",),
+            ("7z",),
+        ):
+            candidates.extend(store_paths.defaults_candidates(root, *parts))
         for candidate in candidates:
             if candidate.is_file():
                 return str(candidate)

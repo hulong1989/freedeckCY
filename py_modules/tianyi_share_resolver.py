@@ -1,6 +1,6 @@
 # tianyi_share_resolver.py - 天翼云盘分享解析的纯 Python 兜底实现
 #
-# backend/tianyi_share_resolver.js（Node 子进程版）的替代：同一套兜底链路与请求
+# py_modules/node_fallback/tianyi_share_resolver.js（Node 子进程版）的替代：同一套兜底链路与请求
 # 画像，但只用 aiohttp + 标准库，不再依赖 Node。链路：
 #   1. 有提取码先 checkAccessCode.action 换 shareId；
 #   2. getShareInfoByCodeV2.action 取 shareId / rootFileId / isFolder；
@@ -533,7 +533,7 @@ async def resolve_share(
 ) -> Dict[str, object]:
     """解析天翼分享链接，返回规范化 dict；失败抛 :class:`ShareResolveError`。
 
-    兜底链与 backend/tianyi_share_resolver.js 一致：有提取码先 checkAccessCode，再
+    兜底链与 py_modules/node_fallback/tianyi_share_resolver.js 一致：有提取码先 checkAccessCode，再
     getShareInfoByCodeV2；仍无 shareId 时从响应文本 / 最终 URL 正则提取；最后
     listShareDir，空清单用 rootFileId 兜底单文件。
 

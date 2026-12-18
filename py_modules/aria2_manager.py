@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional
 import aiohttp
 
 import config
+import store_paths
 
 try:
     import fcntl
@@ -121,23 +122,20 @@ class Aria2Manager:
         else:
             arch = machine
 
-        # 首选 scripts/fetch_runtime.sh 落地的统一运行时目录。
-        candidates: List[Path] = [
-            root / "defaults" / "runtime" / "aria2" / arch / "aria2c",
-            root / "defaults" / "runtime" / "aria2" / "aria2c",
-        ]
-
+        # 首选 scripts/fetch_runtime.sh 落地的统一运行时目录；再兼容 Store 构建把
+        # defaults/ 内容铺平到插件根的布局（defaults/ 优先，root 回退）。
+        candidates: List[Path] = []
+        for parts in (
+            ("runtime", "aria2", arch, "aria2c"),
+            ("runtime", "aria2", "aria2c"),
+        ):
+            candidates.extend(store_paths.defaults_candidates(root, *parts))
         if arch == "x86_64":
-            candidates.append(root / "defaults" / "aria2" / "linux-x64" / "aria2c")
+            candidates.extend(store_paths.defaults_candidates(root, "aria2", "linux-x64", "aria2c"))
         if arch == "aarch64":
-            candidates.append(root / "defaults" / "aria2" / "linux-arm64" / "aria2c")
-
-        candidates.extend(
-            [
-                root / "defaults" / "aria2" / "aria2c",
-                root / "defaults" / "aria2c",
-            ]
-        )
+            candidates.extend(store_paths.defaults_candidates(root, "aria2", "linux-arm64", "aria2c"))
+        for parts in (("aria2", "aria2c"), ("aria2c",)):
+            candidates.extend(store_paths.defaults_candidates(root, *parts))
 
         for candidate in candidates:
             if candidate.is_file():

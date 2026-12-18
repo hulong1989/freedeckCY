@@ -20,6 +20,7 @@ Mod 文件。
 from __future__ import annotations
 
 import asyncio
+import inspect
 from typing import Any, Dict, List
 
 import pytest
@@ -512,7 +513,7 @@ def test_service_exposes_dependency_methods():
     for name in ("install_thunderstore_mod", "resolve_thunderstore_dependencies"):
         method = getattr(TianyiService, name, None)
         assert callable(method)
-        assert asyncio.iscoroutinefunction(method)
+        assert inspect.iscoroutinefunction(method)
 
 
 def test_install_without_dependencies(service, installed, env):
@@ -1146,7 +1147,7 @@ def test_plugin_exposes_dependency_rpc():
     for rpc in ("install_thunderstore_mod", "resolve_thunderstore_dependencies"):
         method = getattr(main.Plugin, rpc, None)
         assert callable(method)
-        assert asyncio.iscoroutinefunction(method)
+        assert inspect.iscoroutinefunction(method)
 
 
 def test_plugin_install_passes_dependency_params():

@@ -1,7 +1,8 @@
 # freedeckCY CI
 #
 # 互不依赖、可并行的独立 job（按类别）：
-#   - python：Python 3.12 跑 pytest + 目录/提交校验 + 运行时脚本离线自检 + 打包冒烟
+#   - python：Python 3.12（基线）+ 3.14（Decky Loader 4.0 自带 Python）矩阵跑 pytest +
+#             目录/提交校验 + 运行时脚本离线自检 + 打包冒烟
 #   - package-no-node：Linux 上打 RUNTIME_ONLY=aria2,7z 的无 node 包，校验 zip 结构
 #         并在解压后的插件内离线冒烟纯 Python 云实现（不下载运行时，秒级完成）
 #   - ui：pnpm 9 + Node 24 构建 Decky 前端 dist/index.js，并校验 CI Node
@@ -23,16 +24,22 @@ concurrency:
 
 jobs:
   python:
-    name: Python tests (3.12)
+    name: Python tests (${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.12 为既有基线；3.14 对齐 Decky Loader 4.0.0（2026-12-16，自带 Python 3.14.8）
+        # 与 SteamOS 3.9.8 的实际运行环境，避免只测 3.12 漏掉 3.14 的兼容回归。
+        python-version: ["3.12", "3.14"]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.12
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: requirements-dev.txt
 
@@ -45,6 +52,9 @@ jobs:
         # 高置信度静态检查基线，配置见 pyproject.toml：
         # ruff 只开 E9/F63/F7/F82（语法/未定义名等），mypy 只查纯函数模块 task_center.py；
         # 更大的类型覆盖范围属于后续工作，不在本次 CI 门禁内。
+        # 静态检查配置（ruff target-version / mypy python_version）钉在 3.12 基线，
+        # 只在 3.12 跑一次即可，避免在 3.14 上重复执行同一份配置。
+        if: matrix.python-version == '3.12'
         run: |
           ruff check .
           python -m mypy py_modules/task_center.py py_modules/service_common.py

@@ -24,6 +24,7 @@ import aiohttp
 
 import catalog_signature
 import config
+import store_paths
 from emulator_manager import available_platforms
 from game_catalog import _is_valid_share_url
 from library_prefs import get_library_prefs as _library_get_prefs
@@ -33,6 +34,14 @@ from tianyi_client import build_tls_context
 # P2-6 目录导入/回滚硬化：大小上限、备份保留份数、备份命名格式。
 CATALOG_CSV_MAX_BYTES = 64 * 1024 * 1024
 CATALOG_BACKUP_KEEP = 5
+
+
+def catalog_seed_path(plugin_root: Optional[str] = None) -> Path:
+    """内置离线目录种子路径：defaults/ 优先，兼容 Store 构建的扁平布局。"""
+    root = Path(plugin_root) if plugin_root else Path(__file__).resolve().parent.parent
+    return store_paths.resolve_defaults_path(root, "tianyi_catalog", "catalog-seed.csv.gz")
+
+
 _CATALOG_BACKUP_TS_FORMAT = "%Y%m%d-%H%M%S"
 _CATALOG_BACKUP_KINDS = ("bak", "before-rollback")
 _CATALOG_BACKUP_NAME_RE = re.compile(
@@ -277,7 +286,8 @@ class CatalogFlowMixin:
             return False
         if str(os.environ.get("FREEDECKCY_DISABLE_CATALOG_SEED", "") or "").strip().lower() in {"1", "true", "yes"}:
             return False
-        seed_path = Path(__file__).resolve().parent.parent / "defaults" / "tianyi_catalog" / "catalog-seed.csv.gz"
+        # defaults/tianyi_catalog/... 优先；Store 构建会把它铺平到插件根的 tianyi_catalog/。
+        seed_path = catalog_seed_path()
         try:
             if not seed_path.is_file():
                 return False

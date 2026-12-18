@@ -6,6 +6,8 @@
 #         留到后续单独清理后再启用；
 # - mypy：先只检查纯函数模块 py_modules/task_center.py（仅标准库、无副作用、无 I/O），
 #         更大范围的类型标注属于后续工作。
+# - target-version / python_version 保持 3.12（最低支持基线）：CI 在 3.12 与 3.14 上跑
+#   pytest，静态检查只在 3.12 跑一次，避免把语法门槛抬到 3.14 而破坏 3.12 基线。
 
 [tool.ruff]
 target-version = "py312"

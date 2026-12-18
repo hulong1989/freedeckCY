@@ -1,3 +1,10 @@
+## v0.58.26
+
+- **Decky Loader 4.0 / 新版 Steam ESModule 客户端适配**：前端依赖升级 `@decky/ui 5.0.4`、`@decky/api 1.2.0`；loader API 仍连接 v2（同时兼容 Decky 3.3.1 与 4.0.0）；18 个 `DFL.*` 导出/嵌套成员静态审计；补齐 `staticClasses` / `gamepadTabbedPageClasses` 缺失或空映射时安全降级与标题 fallback；重编 `dist/index.js`。
+- **SteamOS 3.9.8 / Python 3.14 兼容**：Decky 4.0.0 自带 Python 3.14.8；Python 3.14.11 与 3.12.14 均 **4743 passed / 10 skipped**；修复 `asyncio.iscoroutinefunction`、aiohttp 3.14 路由 bare function 与 AppKey 告警；CI 增加 3.12 + 3.14 矩阵。
+- **Decky 插件商店工程适配**：`plugin.json` 补充 1280×720 商店图 `docs/store-banner.png`；修正 LICENSE 版权；新增 `THIRD_PARTY_NOTICES.md`、`docs/STORE_SUBMISSION.md`、`scripts/check_store_compatibility.py`（22 PASS / 7 WARN / 0 FAIL）；`backend/` 迁至 `py_modules/node_fallback/`（Decky CLI 0.0.7 要求无自定义 backend）；删除 `defaults/defaults.txt`；新增 `store_paths.py` 兼容 Store 扁平 defaults 布局。
+- **商店阻断（未解决，NO-GO）**：盗版资源内容合规、AI/LLM 条款、Store 构建缺 aria2/7zz 运行时、aria2 GPL 文本缺失等；**未提交 PR、未通过审核**，详见 `docs/STORE_SUBMISSION.md`。
+
 ## v0.58.25
 
 - **链接健康联动**：游戏详情下载源显示健康标签（链接正常/提取码未验证/可能失效/未检测/检测中），并显示最近检测时间；不展示管理员错误详情。

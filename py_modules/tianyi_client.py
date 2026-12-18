@@ -29,6 +29,8 @@ except Exception:
 
 import aiohttp
 
+import store_paths
+
 TLS_CA_CANDIDATE_FILES = (
     "/etc/ssl/certs/ca-certificates.crt",
     "/etc/pki/tls/certs/ca-bundle.crt",
@@ -51,10 +53,13 @@ _DEFAULT_BROWSER_UA = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/126.0.6478.183 Safari/537.36"
 )
-_JS_SHARE_RESOLVER_RELATIVE_PATH = ("backend", "tianyi_share_resolver.js")
-_JS_CLOUD_UPLOAD_RELATIVE_PATHS: Tuple[Tuple[str, str], ...] = (
-    ("backend", "tianyi_cloud_upload.js"),
-    ("backend", "tianyi_cloud_upload.cjs"),
+# Node 回退脚本放在 py_modules/node_fallback/（原先的 backend/ 会被 Decky CLI 当成
+# custom backend，因为缺少 Dockerfile 导致 Store 构建失败，v0.58.25 Store 适配时迁移）。
+_JS_NODE_FALLBACK_DIR = ("py_modules", "node_fallback")
+_JS_SHARE_RESOLVER_RELATIVE_PATH = (*_JS_NODE_FALLBACK_DIR, "tianyi_share_resolver.js")
+_JS_CLOUD_UPLOAD_RELATIVE_PATHS: Tuple[Tuple[str, ...], ...] = (
+    (*_JS_NODE_FALLBACK_DIR, "tianyi_cloud_upload.js"),
+    (*_JS_NODE_FALLBACK_DIR, "tianyi_cloud_upload.cjs"),
 )
 
 CLOUD_IMPL_ENV_VAR = "FREEDECKCY_CLOUD_IMPL"
@@ -683,11 +688,14 @@ def _resolve_node_binary() -> str:
 
     root = _plugin_root()
     arch = _runtime_arch()
-    candidates: List[Path] = [
-        root / "defaults" / "runtime" / "node" / arch / "bin" / "node",
-        root / "defaults" / "node" / arch / "bin" / "node",
-        root / "defaults" / "node" / "bin" / "node",
-    ]
+    candidates: List[Path] = []
+    for parts in (
+        ("runtime", "node", arch, "bin", "node"),
+        ("node", arch, "bin", "node"),
+        ("node", "bin", "node"),
+    ):
+        # defaults/ 优先；Store 构建会把 defaults/ 内容铺平到插件根，再回退 root/<rel>。
+        candidates.extend(store_paths.defaults_candidates(root, *parts))
     for candidate in candidates:
         try:
             if candidate.is_file():
@@ -715,7 +723,7 @@ def _get_js_share_resolver_path() -> str:
     if plugin_dir:
         candidates.append(Path(plugin_dir, *_JS_SHARE_RESOLVER_RELATIVE_PATH))
 
-    # py_modules/tianyi_client.py -> plugin_root/backend/tianyi_share_resolver.js
+    # py_modules/tianyi_client.py -> plugin_root/py_modules/node_fallback/tianyi_share_resolver.js
     candidates.append(Path(__file__).resolve().parents[1].joinpath(*_JS_SHARE_RESOLVER_RELATIVE_PATH))
 
     for candidate in candidates:

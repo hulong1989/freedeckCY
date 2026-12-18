@@ -2,7 +2,7 @@
 
 > [English](ARCHITECTURE.en.md) | 中文
 
-本文面向二次开发者与维护者，说明 freedeckCY **本仓库（`main` 分支）**的实现结构，内容已同步到 freedeckCY **v0.58.25**（2026-12）的代码。文中代码引用均使用仓库内相对路径；`文件:行号` 指向当前工作区，重构后可能偏移，函数名可作稳定锚点。
+本文面向二次开发者与维护者，说明 freedeckCY **本仓库（`main` 分支）**的实现结构，内容已同步到 freedeckCY **v0.58.26**（2026-12）的代码。文中代码引用均使用仓库内相对路径；`文件:行号` 指向当前工作区，重构后可能偏移，函数名可作稳定锚点。
 
 ---
 
@@ -80,7 +80,7 @@ freedeckCY 是一个运行在 **Steam Deck / SteamOS** 上的 **Decky Loader 插
 | QAM 前端 | **React 19 + TypeScript**，`@decky/api` + `@decky/ui`，Rollup 打包 | `src/index.tsx` → `dist/index.js` |
 | 本地网页前端 | **Vue 3 全局构建**（无构建步骤，直接引入 `vue.global.prod.js`）：浏览/分页/排序/已安装页签/诊断与更新工具条 | `defaults/tianyi_library_ui/` |
 | 游戏目录 / 封面 | CSV 目录（分类清洗）+ `cover_index.csv`；封面缓存 JSON（TTL 7 天）；`validate_catalog.py` 数据体检 | `py_modules/game_catalog.py`、`py_modules/tianyi_service.py`、`scripts/validate_catalog.py` |
-| 云盘上传 / 分享兜底 | **Node ≥ 18**，子进程 stdin/stdout JSON 协议 | `backend/*.js`、`backend/*.cjs` |
+| 云盘上传 / 分享兜底 | **Node ≥ 18**，子进程 stdin/stdout JSON 协议 | `py_modules/node_fallback/*.js`、`py_modules/node_fallback/*.cjs` |
 | 环境诊断 | 只读 bash 脚本（运行时/Steam/state/日志/端口/网络；日志路径跟随 `FREEDECKCY_LOG_FILE`）；另有 HTTP 诊断 JSON/zip 导出与 GitHub 更新检查（v0.5.0） | `scripts/doctor.sh`（`make doctor`）、`tianyi_service.get_diagnostics()` |
 | 运行平台 | Steam Deck（x86_64）/ **DroidDeck（aarch64）**；运行时目录按 `platform.machine()` 选择 | `defaults/runtime/<arch>/`、`scripts/package.sh`、[DROIDDECK.md](DROIDDECK.md) |
 | 自动云存档（v0.8.0；v0.15.0 模拟器存档；v0.16.0 恢复/拆分） | **Ludusavi 清单** + **gamewatch** 进程检测；退出后只上传该游戏，指纹去重；v0.15.0 起非 PC 平台走 `emulator_saves.py` 发现模拟器存档（单游戏/共享目录），设置 `cloud_save_include_emulators` 可关；v0.16.0 支持恢复（白名单目标/备份/冲突确认）与 PSP/PS3/3DS 按游戏拆分 | `py_modules/save_manifest.py`、`py_modules/gamewatch.py`、`py_modules/emulator_saves.py`、`defaults/ludusavi/` |
@@ -180,11 +180,11 @@ repo/
 │   ├── archive_bundle.py       # 多分卷归档识别（.7z.001 / .partN.rar / .z01+zip / .r00+rar）
 │   ├── utils.py                # 端口占用检测、局域网 IP 探测
 │   ├── config.py               # 路径常量、后台维护间隔、日志（`FREEDECKCY_LOG_FILE` 可配，轮转 5 MB × 3）
-│   └── vdf/                    # 第三方 VDF 库（文本 + 二进制格式）
-├── backend/
-│   ├── tianyi_share_resolver.js    # 分享链接解析兜底（Node ESM）
-│   ├── tianyi_cloud_upload.js      # 云盘上传 / 列版本 / 下载（ESM，3 个 action）
-│   └── tianyi_cloud_upload.cjs     # 同上，CommonJS 版，只实现 upload
+│   ├── vdf/                    # 第三方 VDF 库（文本 + 二进制格式）
+│   └── node_fallback/          # Node 回退（仅 --cloud-impl node / JS 分享兜底时使用；Store 适配自 backend/ 迁入）
+│       ├── tianyi_share_resolver.js    # 分享链接解析兜底（Node ESM）
+│       ├── tianyi_cloud_upload.js      # 云盘上传 / 列版本 / 下载（ESM，3 个 action）
+│       └── tianyi_cloud_upload.cjs     # 同上，CommonJS 版，只实现 upload
 ├── scripts/
 │   ├── fetch_runtime.sh        # 下载 aria2c / 7zz / node 到 defaults/runtime/
 │   ├── fetch_ludusavi_manifest.py  # 从上游 YAML 转换 Ludusavi 清单到 defaults/ludusavi/manifest.json.gz（需 PyYAML，仅构建时）
@@ -195,7 +195,7 @@ repo/
 │   ├── merge_v06_catalog.py    # 从上游 v0.6 目录合并生成 freedeckcy_catalog.csv + cover_index.csv（可复现）
 │   ├── normalize_catalog_categories.py  # 原地清洗分类（去平台名/去重/模拟器兜底，--check 只检查）
 │   └── validate_catalog.py     # 目录数据体检（--strict 用于 CI：重复/非法链接/分类混平台名/封面覆盖率…）
-├── tests/                      # pytest 单测（4675 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
+├── tests/                      # pytest 单测（4743 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
 ├── docs/                       # 项目文档（ARCHITECTURE / DEVELOPMENT / ROADMAP / DROIDDECK / UPSTREAM_SERVER）
 ├── .github/workflows/ci.yml    # CI：pytest + 目录数据体检（validate_catalog --strict）+ pnpm build
 ├── gl/                         # 作者手工囤的数据：按日期 dump 的 CSV、模拟器分享链接 emu.csv
@@ -1412,7 +1412,7 @@ apply          → 校验 plan_id + confirm → 覆盖前把同名文件/目录�
 9. ~~多分卷归档被当成普通压缩包逐个解压~~：**本次补全已修复**——`archive_bundle.py` 识别 6 类分卷，只解主卷、其余标 `bundled`；缺分卷整组失败并列出缺失文件。
 10. ~~Steam 配置写入无备份、重复条目、静默失败~~：**本次补全已修复**——`DevkitGameID` token 去重、字段无变化不重写（`unchanged`）、写前备份保留 12 份、写后 strict 回读（见 6.5）。
 11. 每个文件一个 aria2 任务；aria2 全局并发 3，多任务会互相排队；没有整包 hash 校验与失败自动重试。（已知问题）
-12. `backend/tianyi_cloud_upload.js` 优先于 `.cjs`，**只有文件不存在才会降级**；node 版本不满足 ESM 时直接失败（`.cjs` 只实现 upload）。（已知问题）
+12. `py_modules/node_fallback/tianyi_cloud_upload.js` 优先于 `.cjs`，**只有文件不存在才会降级**；node 版本不满足 ESM 时直接失败（`.cjs` 只实现 upload）。（已知问题）
 13. `config.vdf` 用正则文本改写，运行中的 Steam 可能回写覆盖（已写前备份，可用 `*.freedeckcy-bak-*` 找回）。（已知问题）
 14. ~~Steam 根目录只认两处硬编码路径，Flatpak / SD 卡非默认库失效~~：**本次补全已修复**——`FREEDECKCY_STEAM_ROOT`、Flatpak 路径、`libraryfolders.vdf` 全库扫描（与 v0.6 的"仅主库"实现相反，不回退）。
 15. ~~仓库缺 aria2/7z 二进制；云存档必须系统有 node~~：**本次补全已修复**——`make runtime` 一键补齐，代码优先 `defaults/runtime/`，系统命令仅兜底。
@@ -1424,7 +1424,7 @@ apply          → 校验 plan_id + confirm → 覆盖前把同名文件/目录�
 
 ### P2：工程性
 
-21. `tianyi_service.py` 约 **1,004 行**（阶段 1~4F 已全部拆出，P0 目标 <1,500 达成）；`src/index.tsx` 约 3705 行单文件。已补 `tests/`（4675 个用例）与 GitHub Actions CI，并接入 ruff 高置信度规则 + mypy `task_center.py`/`service_common.py` 白名单；更大范围的 Python 类型覆盖仍待后续阶段。
+21. `tianyi_service.py` 约 **1,004 行**（阶段 1~4F 已全部拆出，P0 目标 <1,500 达成）；`src/index.tsx` 约 3705 行单文件。已补 `tests/`（4743 个用例）与 GitHub Actions CI，并接入 ruff 高置信度规则 + mypy `task_center.py`/`service_common.py` 白名单；更大范围的 Python 类型覆盖仍待后续阶段。
 22. 全硬编码中文，**无 i18n**；大量 `unknown` / `as` 断言绕过 TS 类型。（已知问题）
 23. ~~`clear_freedeckcy_tasks.sh` 写死 `/home/deck`~~：**本次补全已修复**——改用 `$HOME` 并支持 `FREEDECKCY_STATE_FILE` 覆盖。
 24. ~~日志路径仍写死 `/tmp/freedeckcy.log`，不可配置（已轮转，不再是无限增长）~~：**v0.37.0 已修复**——`FREEDECKCY_LOG_FILE` 可覆盖（绝对路径 / `~` / 父目录须已存在，拒绝目录/符号链接/非普通文件），默认仍为 `/tmp/freedeckcy.log`；诊断自检与诊断包里的 `log-tail.txt` 已统一读取 `config.LOG_FILE`（见 5.34）。

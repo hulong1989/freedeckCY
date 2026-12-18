@@ -460,7 +460,7 @@ def test_md5_signature_js_locale_compare_order():
 
 
 def test_md5_signature_real_list_files_params():
-    """tianyi_cloud_upload.js requestOpenApi(listFiles, GET) 的签名参数（向量由 Node 生成）。"""
+    """node_fallback/tianyi_cloud_upload.js requestOpenApi(listFiles, GET) 的签名参数（向量由 Node 生成）。"""
     params = {
         "pageSize": "60",
         "pageNum": "1",

@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 import decky
 
 import config
+import store_paths
 
 DEFAULT_PLATFORM = "pc"
 CATEGORY_FILTER_LIMIT = 12
@@ -259,12 +260,16 @@ def resolve_default_catalog_path() -> str:
     plugin_dir = getattr(decky, "DECKY_PLUGIN_DIR", None)
     if plugin_dir:
         root = Path(plugin_dir)
-        candidates.append(root / "defaults" / "tianyi_catalog" / "freedeckcy_catalog.csv")
-        candidates.append(root / "defaults" / "tianyi_catalog" / "gamebox_all_links_20260221_234730.csv")
-        candidates.append(root / "defaults" / "tianyi_catalog.csv")
+        for parts in (
+            ("tianyi_catalog", "freedeckcy_catalog.csv"),
+            ("tianyi_catalog", "gamebox_all_links_20260221_234730.csv"),
+            ("tianyi_catalog.csv",),
+        ):
+            # defaults/ 优先；Store 构建会把 defaults/ 内容铺平到插件根。
+            candidates.extend(store_paths.defaults_candidates(root, *parts))
 
     cwd = Path.cwd()
-    candidates.append(cwd / "defaults" / "tianyi_catalog" / "freedeckcy_catalog.csv")
+    candidates.extend(store_paths.defaults_candidates(cwd, "tianyi_catalog", "freedeckcy_catalog.csv"))
     candidates.append(cwd / "exports" / "gamebox_all_links_20260221_234730.csv")
     candidates.append(cwd / "gamebox_all_links_20260221_234730.csv")
 
@@ -302,11 +307,14 @@ def resolve_default_cover_index_path() -> str:
     plugin_dir = getattr(decky, "DECKY_PLUGIN_DIR", None)
     if plugin_dir:
         root = Path(plugin_dir)
-        candidates.append(root / "defaults" / "tianyi_catalog" / "cover_index.csv")
-        candidates.append(root / "defaults" / "tianyi_catalog" / "cover_index.json")
+        for parts in (
+            ("tianyi_catalog", "cover_index.csv"),
+            ("tianyi_catalog", "cover_index.json"),
+        ):
+            candidates.extend(store_paths.defaults_candidates(root, *parts))
 
     cwd = Path.cwd()
-    candidates.append(cwd / "defaults" / "tianyi_catalog" / "cover_index.csv")
+    candidates.extend(store_paths.defaults_candidates(cwd, "tianyi_catalog", "cover_index.csv"))
 
     return _pick_existing(candidates)
 

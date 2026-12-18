@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import os
@@ -572,7 +573,7 @@ def _plugin_with(service):
 def test_plugin_exposes_steam_workshop_rpc(rpc):
     method = getattr(main.Plugin, rpc, None)
     assert callable(method)
-    assert asyncio.iscoroutinefunction(method)
+    assert inspect.iscoroutinefunction(method)
 
 
 def test_plugin_get_status_payload_appid():

@@ -1,6 +1,6 @@
 """离线单测：py_modules/tianyi_cloud_upload.py（P1.4 纯 Python 云上传/列版本/下载实现）。
 
-覆盖目标（对齐 backend/tianyi_cloud_upload.js）：
+覆盖目标（对齐 py_modules/node_fallback/tianyi_cloud_upload.js）：
   * requestOpenApi / requestApiSigned 的 MD5 签名头、URL 查询串、POST 表单体；
   * generateRsaKey 双链路、uploadRequest 的 AES 参数 / HMAC-SHA1 签名 / RSA 加密头；
   * 10MB 分片上传：分片迭代、part md5(base64/大写 hex)、fileMd5、sliceMd5、commit 字段；

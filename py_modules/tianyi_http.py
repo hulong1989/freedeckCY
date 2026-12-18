@@ -12,6 +12,7 @@ import decky
 from aiohttp import web
 
 import config
+import store_paths
 from tianyi_service import LocalWebNotReadyError, _redact_text
 
 
@@ -84,7 +85,8 @@ def _ui_root() -> Optional[Path]:
     plugin_dir = getattr(decky, "DECKY_PLUGIN_DIR", None)
     if not plugin_dir:
         return None
-    root = Path(plugin_dir).resolve() / "defaults" / "tianyi_library_ui"
+    # defaults/tianyi_library_ui 优先；Store 构建会把 defaults/ 内容铺平到插件根。
+    root = store_paths.resolve_defaults_path(Path(plugin_dir).resolve(), "tianyi_library_ui")
     if root.is_dir():
         return root
     return None
@@ -820,68 +822,81 @@ async def handle_login_url(request: web.Request, plugin: Any) -> web.Response:
         return _json_error_from_exception(exc, 500)
 
 
+def _bind_handler(handler: Any, plugin: Any) -> Any:
+    """把 ``(request, plugin)`` 处理函数绑定成 aiohttp 的异步 handler。
+
+    aiohttp 3.14 起注册路由时会检查 handler 是否为协程函数，同步 lambda 会触发
+    “Bare functions are deprecated” DeprecationWarning；异步闭包在 3.10+ 均受支持。
+    """
+
+    async def _handler(request: web.Request) -> web.StreamResponse:
+        return await handler(request, plugin)
+
+    return _handler
+
+
 def setup_routes(app: web.Application, plugin: Any) -> None:
     """挂载天翼相关路由。"""
     # 本地网页与静态资源
-    app.router.add_get("/tianyi/library", lambda request: handle_library_index(request, plugin))
-    app.router.add_get("/tianyi/library/login-bridge", lambda request: handle_login_bridge_index(request, plugin))
-    app.router.add_get("/tianyi/library/{path:.*}", lambda request: handle_library_static(request, plugin))
+    app.router.add_get("/tianyi/library", _bind_handler(handle_library_index, plugin))
+    app.router.add_get("/tianyi/library/login-bridge", _bind_handler(handle_login_bridge_index, plugin))
+    app.router.add_get("/tianyi/library/{path:.*}", _bind_handler(handle_library_static, plugin))
 
     # 业务 API
-    app.router.add_get("/api/tianyi/state", lambda request: handle_state(request, plugin))
-    app.router.add_get("/api/tianyi/login-url", lambda request: handle_login_url(request, plugin))
-    app.router.add_get("/api/tianyi/login", lambda request: handle_login_redirect(request, plugin))
-    app.router.add_post("/api/tianyi/login/check", lambda request: handle_login_check(request, plugin))
-    app.router.add_post("/api/tianyi/login/manual", lambda request: handle_login_manual(request, plugin))
-    app.router.add_post("/api/tianyi/login/clear", lambda request: handle_login_clear(request, plugin))
-    app.router.add_post("/api/tianyi/baidu/qr/start", lambda request: handle_baidu_qr_start(request, plugin))
-    app.router.add_get("/api/tianyi/baidu/qr/poll", lambda request: handle_baidu_qr_poll(request, plugin))
-    app.router.add_post("/api/tianyi/baidu/qr/cancel", lambda request: handle_baidu_qr_cancel(request, plugin))
-    app.router.add_post("/api/tianyi/baidu/clear", lambda request: handle_baidu_clear(request, plugin))
-    app.router.add_get("/api/tianyi/baidu/openapi/authorize-url", lambda request: handle_baidu_openapi_authorize_url(request, plugin))
-    app.router.add_post("/api/tianyi/baidu/openapi/app", lambda request: handle_baidu_openapi_app(request, plugin))
-    app.router.add_post("/api/tianyi/baidu/openapi/exchange", lambda request: handle_baidu_openapi_exchange(request, plugin))
-    app.router.add_post("/api/tianyi/baidu/openapi/clear", lambda request: handle_baidu_openapi_clear(request, plugin))
+    app.router.add_get("/api/tianyi/state", _bind_handler(handle_state, plugin))
+    app.router.add_get("/api/tianyi/login-url", _bind_handler(handle_login_url, plugin))
+    app.router.add_get("/api/tianyi/login", _bind_handler(handle_login_redirect, plugin))
+    app.router.add_post("/api/tianyi/login/check", _bind_handler(handle_login_check, plugin))
+    app.router.add_post("/api/tianyi/login/manual", _bind_handler(handle_login_manual, plugin))
+    app.router.add_post("/api/tianyi/login/clear", _bind_handler(handle_login_clear, plugin))
+    app.router.add_post("/api/tianyi/baidu/qr/start", _bind_handler(handle_baidu_qr_start, plugin))
+    app.router.add_get("/api/tianyi/baidu/qr/poll", _bind_handler(handle_baidu_qr_poll, plugin))
+    app.router.add_post("/api/tianyi/baidu/qr/cancel", _bind_handler(handle_baidu_qr_cancel, plugin))
+    app.router.add_post("/api/tianyi/baidu/clear", _bind_handler(handle_baidu_clear, plugin))
+    app.router.add_get("/api/tianyi/baidu/openapi/authorize-url", _bind_handler(handle_baidu_openapi_authorize_url, plugin))
+    app.router.add_post("/api/tianyi/baidu/openapi/app", _bind_handler(handle_baidu_openapi_app, plugin))
+    app.router.add_post("/api/tianyi/baidu/openapi/exchange", _bind_handler(handle_baidu_openapi_exchange, plugin))
+    app.router.add_post("/api/tianyi/baidu/openapi/clear", _bind_handler(handle_baidu_openapi_clear, plugin))
 
-    app.router.add_post("/api/tianyi/login/capture/start", lambda request: handle_login_capture_start(request, plugin))
-    app.router.add_get("/api/tianyi/login/capture/status", lambda request: handle_login_capture_status(request, plugin))
-    app.router.add_post("/api/tianyi/login/capture/stop", lambda request: handle_login_capture_stop(request, plugin))
-    app.router.add_post("/api/tianyi/login/qr/start", lambda request: handle_login_qr_start(request, plugin))
-    app.router.add_get("/api/tianyi/login/qr/status", lambda request: handle_login_qr_status(request, plugin))
-    app.router.add_post("/api/tianyi/login/qr/stop", lambda request: handle_login_qr_stop(request, plugin))
-    app.router.add_get("/api/tianyi/login/qr/image", lambda request: handle_login_qr_image(request, plugin))
+    app.router.add_post("/api/tianyi/login/capture/start", _bind_handler(handle_login_capture_start, plugin))
+    app.router.add_get("/api/tianyi/login/capture/status", _bind_handler(handle_login_capture_status, plugin))
+    app.router.add_post("/api/tianyi/login/capture/stop", _bind_handler(handle_login_capture_stop, plugin))
+    app.router.add_post("/api/tianyi/login/qr/start", _bind_handler(handle_login_qr_start, plugin))
+    app.router.add_get("/api/tianyi/login/qr/status", _bind_handler(handle_login_qr_status, plugin))
+    app.router.add_post("/api/tianyi/login/qr/stop", _bind_handler(handle_login_qr_stop, plugin))
+    app.router.add_get("/api/tianyi/login/qr/image", _bind_handler(handle_login_qr_image, plugin))
 
-    app.router.add_get("/api/tianyi/catalog", lambda request: handle_catalog(request, plugin))
-    app.router.add_post("/api/tianyi/catalog/import", lambda request: handle_catalog_import(request, plugin))
-    app.router.add_post("/api/tianyi/catalog/rollback", lambda request: handle_catalog_rollback(request, plugin))
-    app.router.add_get("/api/tianyi/catalog/cover", lambda request: handle_catalog_cover(request, plugin))
-    app.router.add_get("/api/tianyi/cover-image", lambda request: handle_cover_image(request, plugin))
-    app.router.add_get("/api/tianyi/installed", lambda request: handle_installed_games(request, plugin))
-    app.router.add_post("/api/tianyi/installed/launch", lambda request: handle_installed_launch(request, plugin))
-    app.router.add_post("/api/tianyi/installed/open-folder", lambda request: handle_installed_open_folder(request, plugin))
-    app.router.add_post("/api/tianyi/installed/uninstall", lambda request: handle_installed_uninstall(request, plugin))
-    app.router.add_post("/api/tianyi/installed/scan", lambda request: handle_installed_scan(request, plugin))
-    app.router.add_get("/api/tianyi/installed/updates", lambda request: handle_installed_updates(request, plugin))
-    app.router.add_post("/api/tianyi/installed/update", lambda request: handle_installed_update(request, plugin))
-    app.router.add_get("/api/tianyi/storage/options", lambda request: handle_storage_options(request, plugin))
-    app.router.add_get("/api/tianyi/diagnostics", lambda request: handle_diagnostics(request, plugin))
-    app.router.add_get("/api/tianyi/diagnostics/export", lambda request: handle_diagnostics_export(request, plugin))
-    app.router.add_post("/api/tianyi/diagnostics/run", lambda request: handle_diagnostics_run(request, plugin))
-    app.router.add_get("/api/tianyi/update-check", lambda request: handle_update_check(request, plugin))
-    app.router.add_get("/api/tianyi/settings", lambda request: handle_settings_get(request, plugin))
-    app.router.add_post("/api/tianyi/settings", lambda request: handle_settings_set(request, plugin))
-    app.router.add_post("/api/tianyi/cloud-save/upload/start", lambda request: handle_cloud_save_upload_start(request, plugin))
-    app.router.add_get("/api/tianyi/cloud-save/upload/status", lambda request: handle_cloud_save_upload_status(request, plugin))
-    app.router.add_get("/api/tianyi/cloud-save/restore/list", lambda request: handle_cloud_save_restore_list(request, plugin))
-    app.router.add_post("/api/tianyi/cloud-save/restore/entries", lambda request: handle_cloud_save_restore_entries(request, plugin))
-    app.router.add_post("/api/tianyi/cloud-save/restore/plan", lambda request: handle_cloud_save_restore_plan(request, plugin))
-    app.router.add_post("/api/tianyi/cloud-save/restore/apply", lambda request: handle_cloud_save_restore_apply(request, plugin))
-    app.router.add_get("/api/tianyi/cloud-save/restore/status", lambda request: handle_cloud_save_restore_status(request, plugin))
+    app.router.add_get("/api/tianyi/catalog", _bind_handler(handle_catalog, plugin))
+    app.router.add_post("/api/tianyi/catalog/import", _bind_handler(handle_catalog_import, plugin))
+    app.router.add_post("/api/tianyi/catalog/rollback", _bind_handler(handle_catalog_rollback, plugin))
+    app.router.add_get("/api/tianyi/catalog/cover", _bind_handler(handle_catalog_cover, plugin))
+    app.router.add_get("/api/tianyi/cover-image", _bind_handler(handle_cover_image, plugin))
+    app.router.add_get("/api/tianyi/installed", _bind_handler(handle_installed_games, plugin))
+    app.router.add_post("/api/tianyi/installed/launch", _bind_handler(handle_installed_launch, plugin))
+    app.router.add_post("/api/tianyi/installed/open-folder", _bind_handler(handle_installed_open_folder, plugin))
+    app.router.add_post("/api/tianyi/installed/uninstall", _bind_handler(handle_installed_uninstall, plugin))
+    app.router.add_post("/api/tianyi/installed/scan", _bind_handler(handle_installed_scan, plugin))
+    app.router.add_get("/api/tianyi/installed/updates", _bind_handler(handle_installed_updates, plugin))
+    app.router.add_post("/api/tianyi/installed/update", _bind_handler(handle_installed_update, plugin))
+    app.router.add_get("/api/tianyi/storage/options", _bind_handler(handle_storage_options, plugin))
+    app.router.add_get("/api/tianyi/diagnostics", _bind_handler(handle_diagnostics, plugin))
+    app.router.add_get("/api/tianyi/diagnostics/export", _bind_handler(handle_diagnostics_export, plugin))
+    app.router.add_post("/api/tianyi/diagnostics/run", _bind_handler(handle_diagnostics_run, plugin))
+    app.router.add_get("/api/tianyi/update-check", _bind_handler(handle_update_check, plugin))
+    app.router.add_get("/api/tianyi/settings", _bind_handler(handle_settings_get, plugin))
+    app.router.add_post("/api/tianyi/settings", _bind_handler(handle_settings_set, plugin))
+    app.router.add_post("/api/tianyi/cloud-save/upload/start", _bind_handler(handle_cloud_save_upload_start, plugin))
+    app.router.add_get("/api/tianyi/cloud-save/upload/status", _bind_handler(handle_cloud_save_upload_status, plugin))
+    app.router.add_get("/api/tianyi/cloud-save/restore/list", _bind_handler(handle_cloud_save_restore_list, plugin))
+    app.router.add_post("/api/tianyi/cloud-save/restore/entries", _bind_handler(handle_cloud_save_restore_entries, plugin))
+    app.router.add_post("/api/tianyi/cloud-save/restore/plan", _bind_handler(handle_cloud_save_restore_plan, plugin))
+    app.router.add_post("/api/tianyi/cloud-save/restore/apply", _bind_handler(handle_cloud_save_restore_apply, plugin))
+    app.router.add_get("/api/tianyi/cloud-save/restore/status", _bind_handler(handle_cloud_save_restore_status, plugin))
 
-    app.router.add_post("/api/tianyi/install/prepare", lambda request: handle_prepare_install(request, plugin))
-    app.router.add_post("/api/tianyi/install/start", lambda request: handle_start_install(request, plugin))
-    app.router.add_post("/api/tianyi/download/create", lambda request: handle_create_download(request, plugin))
-    app.router.add_get("/api/tianyi/download/tasks", lambda request: handle_tasks(request, plugin))
-    app.router.add_post("/api/tianyi/download/pause", lambda request: handle_pause(request, plugin))
-    app.router.add_post("/api/tianyi/download/resume", lambda request: handle_resume(request, plugin))
-    app.router.add_post("/api/tianyi/download/remove", lambda request: handle_remove(request, plugin))
+    app.router.add_post("/api/tianyi/install/prepare", _bind_handler(handle_prepare_install, plugin))
+    app.router.add_post("/api/tianyi/install/start", _bind_handler(handle_start_install, plugin))
+    app.router.add_post("/api/tianyi/download/create", _bind_handler(handle_create_download, plugin))
+    app.router.add_get("/api/tianyi/download/tasks", _bind_handler(handle_tasks, plugin))
+    app.router.add_post("/api/tianyi/download/pause", _bind_handler(handle_pause, plugin))
+    app.router.add_post("/api/tianyi/download/resume", _bind_handler(handle_resume, plugin))
+    app.router.add_post("/api/tianyi/download/remove", _bind_handler(handle_remove, plugin))

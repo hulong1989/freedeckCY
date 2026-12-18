@@ -1,3 +1,10 @@
+## v0.58.26
+
+- **Decky Loader 4.0 / new ESModule Steam client adaptation**: frontend dependencies upgraded to `@decky/ui 5.0.4` and `@decky/api 1.2.0`; loader API still connects with v2 (compatible with both Decky 3.3.1 and 4.0.0); 18 `DFL.*` exports/nested members statically audited; safe fallbacks for missing/empty `staticClasses` and `gamepadTabbedPageClasses` plus title fallback; `dist/index.js` rebuilt.
+- **SteamOS 3.9.8 / Python 3.14 compatibility**: Decky 4.0.0 bundles Python 3.14.8; both Python 3.14.11 and 3.12.14 pass **4743 passed / 10 skipped**; fixed `asyncio.iscoroutinefunction`, aiohttp 3.14 bare-function route and AppKey warnings; CI now runs a 3.12 + 3.14 matrix.
+- **Decky Plugin Store engineering adaptation**: added 1280×720 store banner `docs/store-banner.png` and `plugin.json` image; corrected LICENSE copyright; added `THIRD_PARTY_NOTICES.md`, `docs/STORE_SUBMISSION.md`, `scripts/check_store_compatibility.py` (22 PASS / 7 WARN / 0 FAIL); moved `backend/` to `py_modules/node_fallback/` (Decky CLI 0.0.7 rejects a custom backend without Dockerfile); removed `defaults/defaults.txt`; added `store_paths.py` for the store's flattened defaults layout.
+- **Store blockers (unresolved, NO-GO)**: piracy content compliance, AI/LLM clause, missing aria2/7zz runtime in store builds, missing aria2 GPL text, etc.; **no PR submitted and no review passed** — see `docs/STORE_SUBMISSION.md`.
+
 ## v0.58.25
 
 - **Link health integration**: download sources in game details now show health tags (OK / passcode unverified / possibly dead / untested / checking) with the last check time; admin error details are never shown.

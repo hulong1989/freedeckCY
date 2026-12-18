@@ -1,7 +1,7 @@
 # freedeckCY Release
 #
 # tag 驱动发布：推送 v* tag（例如 v0.37.1）后自动执行：
-#   test     Python 3.12 全量测试 + 目录/提交校验 + 打包冒烟
+#   test     Python 3.12（基线）+ 3.14（Decky 4.0 运行时）矩阵全量测试 + 目录/提交校验 + 打包冒烟
 #   ui       pnpm 9 + Node 24 构建 dist/index.js（含 sourcemap）并上传
 #   package  x86_64 / aarch64 分别下载运行时、校验完整性、打 zip 并复核结构
 #   release  汇总两个架构的 zip 与 .sha256，创建 GitHub Release
@@ -29,17 +29,23 @@ concurrency:
 
 jobs:
   test:
-    name: Test (Python 3.12)
+    name: Test (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.12 为既有基线；3.14 对齐 Decky Loader 4.0.0 自带的 Python 3.14.8
+        # （其 backend pyproject 要求 python>=3.10,<3.15），作为发布门禁的一部分。
+        python-version: ["3.12", "3.14"]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.12
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: requirements-dev.txt
 
@@ -64,6 +70,8 @@ jobs:
 
       - name: Lint (ruff + mypy)
         # 与 ci.yml 一致：ruff 高置信度规则 + mypy 只查 task_center.py。
+        # 静态检查配置钉在 3.12 基线，只在 3.12 跑一次；3.14 只跑 pytest 等运行期验证。
+        if: matrix.python-version == '3.12'
         run: |
           ruff check .
           python -m mypy py_modules/task_center.py py_modules/service_common.py

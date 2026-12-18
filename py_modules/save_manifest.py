@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import config
+import store_paths
 
-_DEFAULT_RELATIVE = os.path.join("defaults", "ludusavi", "manifest.json.gz")
 _MANIFEST_LOCK = threading.Lock()
 _MANIFEST_PATH = ""
 _MANIFEST_DATA: Optional[Dict[str, Any]] = None
@@ -44,7 +44,8 @@ def manifest_path(plugin_dir: str = "") -> str:
         root = str(os.getenv("DECKY_PLUGIN_DIR", "") or "").strip()
     if not root:
         root = str(Path(__file__).resolve().parent.parent)
-    return str(Path(root) / _DEFAULT_RELATIVE)
+    # defaults/ludusavi/... 优先；Store 构建会把 defaults/ 内容铺平到插件根，回退 root/ludusavi/...
+    return str(store_paths.resolve_defaults_path(Path(root), "ludusavi", "manifest.json.gz"))
 
 
 def load_manifest(plugin_dir: str = "") -> Dict[str, Any]:

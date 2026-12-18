@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 
 import pytest
 
@@ -276,7 +277,7 @@ def test_service_exposes_gamebanana_methods(name):
     assert issubclass(TianyiService, gamebanana_flow.GameBananaFlowMixin)
     method = getattr(TianyiService, name, None)
     assert callable(method)
-    assert asyncio.iscoroutinefunction(method)
+    assert inspect.iscoroutinefunction(method)
 
 
 # ---------------------------------------------------------------------------
@@ -661,7 +662,7 @@ def _plugin_with(service):
 def test_plugin_exposes_gamebanana_rpc(rpc):
     method = getattr(main.Plugin, rpc, None)
     assert callable(method)
-    assert asyncio.iscoroutinefunction(method)
+    assert inspect.iscoroutinefunction(method)
 
 
 def test_plugin_search_gamebanana_payload():

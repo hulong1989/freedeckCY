@@ -531,7 +531,7 @@ $py='C:/Users/Administrator/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/p
 | 6 | 方法顺序/import 顺序引起 diff 噪音或 MRO 同名遮蔽 | 低 | 追加基类到末尾；附录 B 断言 mixin 间无同名方法 |
 | 7 | `get_emulator_repair_plan` 形参名 `platform` 与模块 `platform` 混淆，误加/误删导入 | 低 | 方法体内 `platform` 全是形参；本域仅 `get_diagnostics` 用 `platform` 模块 |
 | 8 | 诊断包 zip 内容/文件名变化（行为契约） | 低 | 纯搬迁，禁止改 README 文案/文件名/字段顺序；`tests/test_install_pipeline.py::test_export_diagnostics_zip` 守护 |
-| 9 | 打包遗漏新模块 | 低 | `scripts/package.sh` 的 `PACKAGE_DIRS=(dist py_modules backend defaults)` 整目录复制，**无需改构建脚本**；后端拆分不需要重建 `dist/index.js` |
+| 9 | 打包遗漏新模块 | 低 | `scripts/package.sh` 的 `PACKAGE_DIRS=(dist py_modules defaults)` 整目录复制，**无需改构建脚本**；后端拆分不需要重建 `dist/index.js` |
 | 10 | Windows 5 个已知失败被误判为回归 | 低 | 失败集合（非计数）对比；生产目标 Linux |
 | 11 | 新文件 >1500 行目标 | 极低 | 预估 ≈660 行；契约测试体量预算 |
 

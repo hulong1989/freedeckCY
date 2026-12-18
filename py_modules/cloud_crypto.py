@@ -2,7 +2,7 @@
 
 背景
 ----
-云存档上传此前只能委托 ``backend/tianyi_cloud_upload.js``（Node 子进程）完成，
+云存档上传此前只能委托 ``py_modules/node_fallback/tianyi_cloud_upload.js``（Node 子进程）完成，
 因为该协议依赖 Node ``crypto`` 模块的若干原语：
 
 * ``aesEncryptHex``：AES-128-ECB + PKCS#7，用来加密 ``initMultiUpload`` 等的表单参数；
@@ -100,7 +100,7 @@ def md5_hex(text: _BytesLike) -> str:
 def md5_signature(params: Optional[Mapping[str, Any]]) -> str:
     """复刻 JS ``md5Signature(params)`` 的天翼开放平台签名。
 
-    行为与 ``backend/tianyi_cloud_upload.js`` 完全一致：
+    行为与 ``py_modules/node_fallback/tianyi_cloud_upload.js`` 完全一致：
 
     1. 丢弃值为 ``null``/``undefined`` 的项（Python 对应 ``None``；空串 ``""`` 保留）；
     2. 按参数名的 JavaScript ``localeCompare`` 顺序排序（忽略大小写的主排序，

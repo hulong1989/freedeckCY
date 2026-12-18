@@ -1,6 +1,6 @@
 # tianyi_cloud_upload.py - 天翼云盘上传 / 列版本 / 下载的纯 Python 实现。
-# P1.4「去掉 Node 依赖」：本模块是 backend/tianyi_cloud_upload.js（ESM，3 个 action）与
-# backend/tianyi_cloud_upload.cjs（CommonJS，仅 upload）的纯 Python 等价实现；Node 版本保留为回退。
+# P1.4「去掉 Node 依赖」：本模块是 py_modules/node_fallback/tianyi_cloud_upload.js（ESM，3 个 action）与
+# py_modules/node_fallback/tianyi_cloud_upload.cjs（CommonJS，仅 upload）的纯 Python 等价实现；Node 版本保留为回退。
 # 只依赖标准库 + aiohttp；AES-128-ECB / RSA PKCS#1 v1.5 / MD5 / HMAC-SHA1 统一来自
 # py_modules/cloud_crypto.py（其 md5_signature 排序与 JS localeCompare 一致，保证与 Node 字节级一致）。
 # JS 函数对应关系（便于与 Node 版对照维护）：

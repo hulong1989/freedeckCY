@@ -2,7 +2,7 @@
 
 # freedeckCY Architecture
 
-This document is aimed at secondary developers and maintainers. It describes the implementation structure of **this repository (the `main` branch)** of freedeckCY, and its content is synchronized with the freedeckCY **v0.58.25** (2026-12) code. Code references use repository-relative paths; `file:line` points to the current workspace and may drift after refactoring, while function names serve as stable anchors.
+This document is aimed at secondary developers and maintainers. It describes the implementation structure of **this repository (the `main` branch)** of freedeckCY, and its content is synchronized with the freedeckCY **v0.58.26** (2026-12) code. Code references use repository-relative paths; `file:line` points to the current workspace and may drift after refactoring, while function names serve as stable anchors.
 
 ---
 
@@ -80,7 +80,7 @@ This leads to several direct conclusions:
 | QAM frontend | **React 19 + TypeScript**, `@decky/api` + `@decky/ui`, bundled with Rollup | `src/index.tsx` → `dist/index.js` |
 | Local web frontend | **Vue 3 global build** (no build step, includes `vue.global.prod.js` directly): browsing/paging/sorting/installed tab/diagnostics and update toolbar | `defaults/tianyi_library_ui/` |
 | Game catalog / covers | CSV catalog (categories cleaned) + `cover_index.csv`; cover cache JSON (TTL 7 days); `validate_catalog.py` data health checks | `py_modules/game_catalog.py`, `py_modules/tianyi_service.py`, `scripts/validate_catalog.py` |
-| Cloud drive upload / share fallback | **Node ≥ 18**, child process with a stdin/stdout JSON protocol | `backend/*.js`, `backend/*.cjs` |
+| Cloud drive upload / share fallback | **Node ≥ 18**, child process with a stdin/stdout JSON protocol | `py_modules/node_fallback/*.js`, `py_modules/node_fallback/*.cjs` |
 | Environment diagnostics | Read-only bash script (runtime/Steam/state/logs/ports/network; the log path follows `FREEDECKCY_LOG_FILE`); plus HTTP diagnostics JSON/zip export and GitHub update check (v0.5.0) | `scripts/doctor.sh` (`make doctor`), `tianyi_service.get_diagnostics()` |
 | Runtime platforms | Steam Deck (x86_64) / **DroidDeck (aarch64)**; runtime directories selected by `platform.machine()` | `defaults/runtime/<arch>/`, `scripts/package.sh`, [DROIDDECK.md](DROIDDECK.en.md) |
 | Automatic cloud saves (v0.8.0; v0.15.0 emulator saves; v0.16.0 restore/split) | **Ludusavi manifest** + **gamewatch** process detection; after a game exits, only that game is uploaded, with fingerprint dedupe; since v0.15.0 non-PC platforms use `emulator_saves.py` to discover emulator saves (per-game/shared directories), and the `cloud_save_include_emulators` setting can disable them; v0.16.0 supports restore (whitelist targets/backup/conflict confirmation) and per-game splitting for PSP/PS3/3DS | `py_modules/save_manifest.py`, `py_modules/gamewatch.py`, `py_modules/emulator_saves.py`, `defaults/ludusavi/` |
@@ -181,11 +181,11 @@ repo/
 │   ├── archive_bundle.py       # 多分卷归档识别（.7z.001 / .partN.rar / .z01+zip / .r00+rar）
 │   ├── utils.py                # 端口占用检测、局域网 IP 探测
 │   ├── config.py               # 路径常量、后台维护间隔、日志路径解析（FREEDECKCY_LOG_FILE，默认 /tmp/freedeckcy.log）与日志（轮转 5 MB × 3）
-│   └── vdf/                    # 第三方 VDF 库（文本 + 二进制格式）
-├── backend/
-│   ├── tianyi_share_resolver.js    # 分享链接解析兜底（Node ESM）
-│   ├── tianyi_cloud_upload.js      # 云盘上传 / 列版本 / 下载（ESM，3 个 action）
-│   └── tianyi_cloud_upload.cjs     # 同上，CommonJS 版，只实现 upload
+│   ├── vdf/                    # 第三方 VDF 库（文本 + 二进制格式）
+│   └── node_fallback/          # Node fallback (only with --cloud-impl node / JS share fallback; moved from backend/ for Store)
+│       ├── tianyi_share_resolver.js    # 分享链接解析兜底（Node ESM）
+│       ├── tianyi_cloud_upload.js      # 云盘上传 / 列版本 / 下载（ESM，3 个 action）
+│       └── tianyi_cloud_upload.cjs     # 同上，CommonJS 版，只实现 upload
 ├── scripts/
 │   ├── fetch_runtime.sh        # 下载 aria2c / 7zz / node 到 defaults/runtime/
 │   ├── fetch_ludusavi_manifest.py  # 从上游 YAML 转换 Ludusavi 清单到 defaults/ludusavi/manifest.json.gz（需 PyYAML，仅构建时）
@@ -196,7 +196,7 @@ repo/
 │   ├── merge_v06_catalog.py    # 从上游 v0.6 目录合并生成 freedeckcy_catalog.csv + cover_index.csv（可复现）
 │   ├── normalize_catalog_categories.py  # 原地清洗分类（去平台名/去重/模拟器兜底，--check 只检查）
 │   └── validate_catalog.py     # 目录数据体检（--strict 用于 CI：重复/非法链接/分类混平台名/封面覆盖率…）
-├── tests/                      # pytest 单测（4675 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
+├── tests/                      # pytest 单测（4743 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
 ├── docs/                       # 项目文档（ARCHITECTURE / DEVELOPMENT / ROADMAP / DROIDDECK / UPSTREAM_SERVER）
 ├── .github/workflows/ci.yml    # CI：pytest + 目录数据体检（validate_catalog --strict）+ pnpm build
 ├── gl/                         # 作者手工囤的数据：按日期 dump 的 CSV、模拟器分享链接 emu.csv
@@ -1436,7 +1436,7 @@ Note: **the cookie is never sent back through the browser** — the login bridge
 9. ~~Multi-volume archives extracted one by one as ordinary archives~~: **fixed in this completion** — `archive_bundle.py` recognizes 6 kinds of volumes, extracts only the main volume and marks the rest `bundled`; missing volumes fail the whole group and list the missing files.
 10. ~~Steam config writes have no backup, duplicate entries, silent failures~~: **fixed in this completion** — `DevkitGameID` token dedupe, no rewrite when fields are unchanged (`unchanged`), backup before write keeping 12 copies, strict read-back after write (see 6.5).
 11. Each file is one aria2 task; aria2 global concurrency is 3, so multiple tasks queue behind each other; there is no whole-package hash validation and no automatic retry on failure. (Known issue)
-12. `backend/tianyi_cloud_upload.js` takes priority over `.cjs`, and **only degrades if the file does not exist**; when the node version does not support ESM it fails directly (`.cjs` only implements upload). (Known issue)
+12. `py_modules/node_fallback/tianyi_cloud_upload.js` takes priority over `.cjs`, and **only degrades if the file does not exist**; when the node version does not support ESM it fails directly (`.cjs` only implements upload). (Known issue)
 13. `config.vdf` is rewritten as regex text, and a running Steam may write back and overwrite it (backups are made before writing; recoverable with `*.freedeckcy-bak-*`). (Known issue)
 14. ~~The Steam root only recognizes two hardcoded paths, so Flatpak / non-default SD card libraries fail~~: **fixed in this completion** — `FREEDECKCY_STEAM_ROOT`, Flatpak paths, and `libraryfolders.vdf` full-library scanning (the opposite of v0.6's "main library only" implementation, with no fallback).
 15. ~~The repository lacks aria2/7z binaries; cloud saves require a system node~~: **fixed in this completion** — `make runtime` fills them in with one command, the code prefers `defaults/runtime/`, and system commands are only a fallback.
@@ -1448,7 +1448,7 @@ Note: **the cookie is never sent back through the browser** — the login bridge
 
 ### P2: Engineering quality
 
-21. `tianyi_service.py` is about **1,004 lines** (phases 1–4F fully extracted; the P0 target of <1,500 is achieved); `src/index.tsx` is an about 3705-line single file. `tests/` (4675 test cases) and GitHub Actions CI are in place, with a high-confidence ruff gate plus mypy for `task_center.py`/`service_common.py`; broader Python typing remains future work.
+21. `tianyi_service.py` is about **1,004 lines** (phases 1–4F fully extracted; the P0 target of <1,500 is achieved); `src/index.tsx` is an about 3705-line single file. `tests/` (4743 test cases) and GitHub Actions CI are in place, with a high-confidence ruff gate plus mypy for `task_center.py`/`service_common.py`; broader Python typing remains future work.
 22. Everything is hardcoded Chinese, **no i18n**; many `unknown` / `as` assertions bypass TS types. (Known issue)
 23. ~~`clear_freedeckcy_tasks.sh` hardcodes `/home/deck`~~: **fixed in this completion** — uses `$HOME` and supports `FREEDECKCY_STATE_FILE` overrides.
 24. ~~The log path still hardcodes `/tmp/freedeckcy.log` and is not configurable (rotation is in place, so it no longer grows without bound)~~: **fixed in v0.37.0** — `config.resolve_log_file()` reads `FREEDECKCY_LOG_FILE` (absolute path, `~` expansion, existing parent directory required; existing directories/symlinks/non-regular files rejected; invalid values fall back to the default), `scripts/doctor.sh` follows the same variable, and the diagnostics self-check/bundle log reading now uses `config.LOG_FILE` too (see 5.34).

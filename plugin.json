@@ -7,9 +7,10 @@
         "tags": [
             "downloader",
             "cloud",
-            "utility"
+            "utility",
+            "steam-deck"
         ],
-        "description": "Windows 与 Steam Deck 游戏库：天翼/百度/夸克/迅雷网盘下载、模拟器、BIOS、云存档、社区评价与自动更新。",
-        "image": ""
+        "description": "Steam Deck 游戏库：天翼/百度/夸克/迅雷网盘下载、模拟器、BIOS、云存档、社区评价与自动更新。",
+        "image": "https://raw.githubusercontent.com/hulong1989/freedeckCY/main/docs/store-banner.png"
     }
 }

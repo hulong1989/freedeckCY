@@ -4,6 +4,9 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 import { getLanguage, hasLanguage, setLanguage, translateString, useI18nRoot, useLanguage } from "./i18n";
 const SP_JSX = { jsx: _jsx, jsxs: _jsxs, Fragment: _Fragment };
 const manifest = {"name":"freedeckCY"};
+// 固定连接 Decky loader 的 API v2：Decky Loader 3.3.1 最高支持 v2，4.0.0 支持 v1–v3。
+// 本插件只使用 v2 已有的 callable/routerHook/toaster/openFilePicker/addEventListener 等能力，
+// 不使用 v3 新增的标签页 hook；保持 v2 可同时兼容旧版与 4.0 新版 loader。
 const API_VERSION = 2;
 const internalAPIConnection = window.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit;
 if (!internalAPIConnection) {
@@ -445,7 +448,16 @@ function getGamepadTabClassMap() {
     const map = DFL.gamepadTabbedPageClasses;
     if (!map || typeof map !== "object")
         return null;
+    const usableKeys = ["Tab", "TabsRowScroll", "TabRowTabs", "Active", "Selected"];
+    if (!usableKeys.some((key) => typeof map[key] === "string" && map[key].trim()))
+        return null;
     return map;
+}
+function getGamepadTabClass(map, key) {
+    if (!map || typeof map !== "object")
+        return "";
+    const value = map[key];
+    return typeof value === "string" ? value.trim() : "";
 }
 function formatSpeed(speed) {
     let value = Number(speed || 0);
@@ -1208,8 +1220,11 @@ function findInReactTreeLike(node, filter) {
     return null;
 }
 function resolveStaticClassByKey(key) {
-    const root = DFL.staticClasses;
+    const root = DFL && DFL.staticClasses;
     if (!root || typeof root !== "object")
+        return "";
+    const wanted = String(key || "").trim();
+    if (!wanted)
         return "";
     const visited = new Set();
     const queue = [root];
@@ -1228,8 +1243,8 @@ function resolveStaticClassByKey(key) {
             continue;
         }
         const map = current;
-        if (typeof map[key] === "string" && String(map[key]).trim()) {
-            return String(map[key]).trim();
+        if (typeof map[wanted] === "string" && String(map[wanted]).trim()) {
+            return String(map[wanted]).trim();
         }
         for (const value of Object.values(map)) {
             if (value && typeof value === "object")
@@ -2530,15 +2545,18 @@ function SettingsPage() {
         const style = document.createElement("style");
         style.id = styleId;
         const rules = [];
-        if (classMap.TabsRowScroll) {
-            rules.push(`.${classMap.TabsRowScroll}{scroll-behavior:auto !important;}`);
+        const tabsRowScroll = getGamepadTabClass(classMap, "TabsRowScroll");
+        if (tabsRowScroll) {
+            rules.push(`.${tabsRowScroll}{scroll-behavior:auto !important;}`);
         }
-        if (classMap.TabRowTabs) {
-            rules.push(`.${classMap.TabRowTabs}{transition:none !important;}`);
-            rules.push(`.${classMap.TabRowTabs}{scroll-snap-type:none !important;}`);
+        const tabRowTabs = getGamepadTabClass(classMap, "TabRowTabs");
+        if (tabRowTabs) {
+            rules.push(`.${tabRowTabs}{transition:none !important;}`);
+            rules.push(`.${tabRowTabs}{scroll-snap-type:none !important;}`);
         }
-        if (classMap.Tab) {
-            rules.push(`.${classMap.Tab}{transition:none !important;}`);
+        const tabClass = getGamepadTabClass(classMap, "Tab");
+        if (tabClass) {
+            rules.push(`.${tabClass}{transition:none !important;}`);
         }
         style.textContent = rules.join("\n");
         document.head.appendChild(style);
@@ -3798,7 +3816,7 @@ function SettingsPage() {
         const classMap = getGamepadTabClassMap();
         if (!classMap || !settingsContainerRef.current)
             return;
-        const tabClass = classMap.Tab;
+        const tabClass = getGamepadTabClass(classMap, "Tab");
         if (!tabClass)
             return;
         let target = null;
@@ -3816,7 +3834,7 @@ function SettingsPage() {
             }
         }
         if (!target) {
-            const activeClass = classMap.Active || classMap.Selected;
+            const activeClass = getGamepadTabClass(classMap, "Active") || getGamepadTabClass(classMap, "Selected");
             const selector = activeClass ? `.${tabClass}.${activeClass}` : `.${tabClass}`;
             target = settingsContainerRef.current.querySelector(selector);
         }
@@ -3826,7 +3844,7 @@ function SettingsPage() {
         const classMap = getGamepadTabClassMap();
         if (!classMap)
             return;
-        const rowClass = classMap.TabsRowScroll || classMap.TabRowTabs;
+        const rowClass = getGamepadTabClass(classMap, "TabsRowScroll") || getGamepadTabClass(classMap, "TabRowTabs");
         if (!rowClass)
             return;
         const handle = window.requestAnimationFrame(() => {
@@ -14271,7 +14289,7 @@ var index = definePlugin(() => {
     }
     return {
         name: "freedeckCY",
-        titleView: SP_JSX.jsx("div", { className: DFL.staticClasses.Title, children: "freedeckCY" }),
+        titleView: SP_JSX.jsx("div", { className: DFL.staticClasses?.Title || "freedeckcy-title-view", children: "freedeckCY" }),
         content: SP_JSX.jsx(Content, {}),
         icon: SP_JSX.jsx(FaCloudDownloadAlt, {}),
         onDismount() {

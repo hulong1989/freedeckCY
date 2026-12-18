@@ -32,6 +32,7 @@ import decky
 import config
 import download_queue
 import emulator_health
+import store_paths
 from baidu_qr import request_qr
 from emulator_manager import emulator_status, supported_platforms
 from quark_client import check_quark_health
@@ -79,13 +80,13 @@ def _find_cloud_node_binary(root: str, arch: str) -> str:
     if env_path:
         candidates.append(env_path)
     if root:
-        candidates.extend(
-            [
-                os.path.join(root, "defaults", "runtime", "node", arch, "bin", "node"),
-                os.path.join(root, "defaults", "node", arch, "bin", "node"),
-                os.path.join(root, "defaults", "node", "bin", "node"),
-            ]
-        )
+        for parts in (
+            ("runtime", "node", arch, "bin", "node"),
+            ("node", arch, "bin", "node"),
+            ("node", "bin", "node"),
+        ):
+            # defaults/ 优先；Store 构建会把 defaults/ 内容铺平到插件根，再回退 root/<rel>。
+            candidates.extend(str(path) for path in store_paths.defaults_candidates(root, *parts))
     for candidate in candidates:
         try:
             if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
@@ -189,7 +190,7 @@ class DiagnosticsFlowMixin:
         arch = _runtime_arch_name()
         runtime: Dict[str, Dict[str, Any]] = {}
         for component, rel in (("aria2", "aria2c"), ("7z", "7zz"), ("node", os.path.join("bin", "node"))):
-            path = os.path.join(root, "defaults", "runtime", component, arch, rel)
+            path = str(store_paths.resolve_defaults_path(root, "runtime", component, arch, rel))
             exists = os.path.isfile(path)
             runtime[component] = {
                 "path": _redact_text(path),
@@ -403,7 +404,7 @@ class DiagnosticsFlowMixin:
             ("7z", "7zz", ("i",)),
             ("node", os.path.join("bin", "node"), ("--version",)),
         ):
-            path = os.path.join(root, "defaults", "runtime", component, arch, rel)
+            path = str(store_paths.resolve_defaults_path(root, "runtime", component, arch, rel))
             ok, detail = await self._runtime_version_check(path, list(args))
             optional_node = component == "node" and not ok and self._node_runtime_optional()
             detail_text = f"{detail}；{_redact_text(path)}"

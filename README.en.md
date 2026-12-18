@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **About this project**: freedeckCY is a derivative fork of [Freedeck](https://github.com/panyiwei-home/Freedeck);
-> its version numbers start at **0.1.0** and are currently at **0.58.25**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
+> its version numbers start at **0.1.0** and are currently at **0.58.26**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
 > Differences from upstream (already aligned / stronger here / not adopted) are documented in [docs/ARCHITECTURE.en.md](docs/ARCHITECTURE.en.md) §13.
 >
 > Community: see Issues / Discussions
@@ -15,6 +15,12 @@
 freedeckCY is a game-library downloader for **Steam Deck and Windows**: start from a community-maintained catalog, then browse → download from Tianyi / Baidu / Quark / Xunlei Drive → extract and install → add to the Steam library, with emulators, BIOS/firmware, save vault and cloud saves, game updates, community ratings and auto-updates.
 
 This repository is the **Decky Loader plugin**. The Windows client and the Web catalog/cloud-save service share the same protocol.
+
+## Latest Platform Compatibility (v0.58.26)
+
+- **SteamOS 3.9.8 + Decky Loader 4.0.0**: frontend dependencies upgraded to `@decky/ui 5.0.4` / `@decky/api 1.2.0` for the new ESModule Steam client; the loader API still connects with v2 and remains compatible with Decky 3.3.1 and 4.0.0. 18 `DFL.*` exports/nested members were statically audited, with safe fallbacks when `staticClasses` / `gamepadTabbedPageClasses` are missing or empty; not yet verified on a physical Deck.
+- **Python 3.14**: Decky 4.0.0 bundles Python 3.14.8; this repo passes **4743 passed / 10 skipped** on both Python 3.14.11 and 3.12.14; CI now runs a 3.12 + 3.14 matrix.
+- **Decky Plugin Store**: metadata, license, layout and checker adaptations are in place, but the plugin is **not submitted and not approved**; content-policy, AI/LLM and store-build runtime blockers remain. See [docs/STORE_SUBMISSION.md](docs/STORE_SUBMISSION.md) before submitting a PR.
 
 ## Overview
 
@@ -28,7 +34,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 - **Maintenance**: signed catalogs, game update detection, auto-update, diagnostics and backups.
 
 > Web: https://your-freedeckcy-server.example (catalog, submissions, accounts, cloud saves, community, covers and update delivery)
-> Current versions: plugin **0.58.25** / Windows **0.12.36** / Web **1.82.0**
+> Current versions: plugin **0.58.26** / Windows **0.12.36** / Web **1.82.0**
 
 > ⚠️ **Disclaimer**
 > This project collects game resource share links from the Internet; it constitutes **distribution of pirated resources**, violates cloud-drive terms of service, and involves copyright risk. The engineering work in this repository only covers dependencies, packaging, bug fixes, documentation and tests, and does **not recommend or endorse** deploying or using it on actual devices. Please support genuine copies.
@@ -46,9 +52,9 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 
 | | Description |
 |---|---|
-| Current version | **0.58.25** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
+| Current version | **0.58.26** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
 | Code baseline | Forked from upstream Freedeck's early version (0.2) dated 2026-02; upstream is no longer maintained |
-| Tests | **4675 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
+| Tests | **4743 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
 | CI | Python tests / UI build / frontend hooks scope check / x86_64 and aarch64 runtime smoke tests |
 | Data directory | `~/.local/share/freedeckCY/` (`state.json` permissions 0600, directory 0700) |
 | Game catalog data | **CSV is no longer synced to this repository**; clients/plugin fetch the Web catalog on first run (about 12k live entries, continuously updated) |
@@ -240,7 +246,7 @@ pnpm check:ui       # hooks dependency scope check
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q          # or make test; currently 4675 cases
+.venv/bin/pytest -q          # or make test; currently 4743 cases
 make check-ui                # frontend hooks scope check
 make doctor                  # environment diagnostics (read-only)
 make package-droiddeck       # ARM64 package
@@ -334,7 +340,7 @@ scripts/check-ui-scope.mjs  Frontend hooks scope check
 defaults/tianyi_catalog     Runtime catalog cache (CSV not committed; fetched from Web on first run)
 defaults/ludusavi           Save manifest (53,549 games)
 submissions/                Repository game submission JSON / schema
-backend/*.js                Node fallback scripts (share resolver, cloud-save upload; Python is the default)
+py_modules/node_fallback/*.js                Node fallback scripts (share resolver, cloud-save upload; Python is the default)
 scripts/                    Runtime fetching/packaging/diagnostics/catalog validation/submission merging
 docs/                       Architecture/development/roadmap/DroidDeck
 tests/                      pytest cases (3417)
@@ -393,3 +399,7 @@ See the "Issue List" section of [docs/ARCHITECTURE.en.md](docs/ARCHITECTURE.en.m
 ## License
 
 [BSD 3-Clause](LICENSE) (from the Decky plugin template, original copyright notices retained).
+
+Third-party runtime/dependency licenses, sources and SHA-256 values are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md);
+the Decky Plugin Store compatibility checklist, current blockers and submission steps are in [docs/STORE_SUBMISSION.md](docs/STORE_SUBMISSION.md).
+This project has **not** been submitted to or approved by the Decky Plugin Store; the manual compliance confirmations in that document (content legality is a hard blocker) must be resolved before any submission.
