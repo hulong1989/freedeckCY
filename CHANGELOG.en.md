@@ -1,3 +1,13 @@
+## v0.58.23
+
+- **Mod config editor**: discovers BepInEx/config, SMAPI Mods/*/config*.json, MelonLoader Preferences, SKSE Plugins, ReShade.ini and more; the Mod section now lists config files with view/edit/save/restore-latest-backup.
+  - Validates JSON / BepInEx cfg syntax, UTF-8, 1MB limit, path/symlink safety; backs up before writing to `mods/<game>/config_backups/` (keeps 10), atomic replace and preserves mode.
+  - Four new callables: `list_tianyi_game_mod_configs`, `read_tianyi_game_mod_config`, `save_tianyi_game_mod_config`, `restore_tianyi_game_mod_config_backup`.
+- **Automatic mod update check**: checks once after opening the Mod section (5-minute cache/session TTL), fails silently, never auto-updates; manual check/retry remains; shows checking/checked and updatable badges.
+- **Fix GameModSection TDZ crash**: `canManage` was referenced in a `useCallback` dependency before declaration, causing a first-render ReferenceError (Mod section load failure).
+- **Nexus hints**: only Nexus archive download links are supported; page links are rejected early with a hint to use a direct link; copy updated.
+- 4588 passed / 10 skipped.
+
 ## v0.58.22
 
 - Page size setting now takes effect: the library reads `settings.page_size`, clamped to 20–100 (20/30/50/80/100), removing unreachable 150/200; backend store defaults to 30 and caps at 100; first request falls back to 30 on read failure.

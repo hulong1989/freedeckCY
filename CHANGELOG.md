@@ -1,3 +1,13 @@
+## v0.58.23
+
+- **Mod 配置文件编辑器**：自动发现 BepInEx/config、SMAPI Mods/*/config*.json、MelonLoader Preferences、SKSE Plugins、ReShade.ini 等配置；游戏详情 Mod 区「Mod 配置文件」可查看/编辑/保存/恢复最近备份。
+  - 保存前校验 JSON / BepInEx cfg 语法与 UTF-8、1MB 上限、路径/符号链接安全；写入前自动备份到 `mods/<game>/config_backups/`（保留 10 份），原子替换并保留权限位。
+  - 新增 4 个 callable：`list_tianyi_game_mod_configs`、`read_tianyi_game_mod_config`、`save_tianyi_game_mod_config`、`restore_tianyi_game_mod_config_backup`。
+- **Mod 自动更新检查**：打开 Mod 区后自动检查一次（5 分钟缓存/会话 TTL），静默失败、不自动更新；手动检查与错误重试保持；显示检查中/已检查与可更新角标。
+- **修复 GameModSection 渲染 TDZ**：`canManage` 在 `useCallback` 依赖中先于声明导致首次渲染 ReferenceError（Mod 区加载失败）。
+- **Nexus 提示**：仅支持 Nexus 压缩包下载直链；前端提前拒绝页面链接并提示使用直链，文案补充。
+- 4588 passed / 10 skipped。
+
 ## v0.58.22
 
 - 分页设置生效：游戏库读取 `settings.page_size`，统一 20–100（20/30/50/80/100），移除不可达 150/200；后端 store 默认 30、上限 100；首屏读取失败回退 30。
