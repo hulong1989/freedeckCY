@@ -51,6 +51,8 @@ INDEX_TSX = SRC_DIR / "index.tsx"
 # 与 src/i18n.ts 中 CJK 正则保持同一区间：中文（含 CJS 统一表意文字、
 # 中文标点、全角字符）。用于判断"文案是否需要翻译"。
 CJK_RE = re.compile(r"[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]")
+# 与 src/i18n.ts 的 FULLWIDTH 正则保持一致：仅全角标点/全角字符区间，不含汉字。
+FULLWIDTH_RE = re.compile(r"[\u3000-\u303f\uff00-\uffef]")
 
 
 def warnings_message(message: str) -> None:
@@ -539,6 +541,12 @@ def load_dictionaries() -> Dictionaries:
     )
 
 
+@lru_cache(maxsize=1)
+def load_en_dictionary() -> dict[str, str]:
+    """合并后的 EN 词典（按 ``{ ...EN_BASE, ...EN_MISSING }`` 语义缓存）。"""
+    return load_dictionaries().en()
+
+
 # ---------------------------------------------------------------------------
 # 词典契约检查辅助
 # ---------------------------------------------------------------------------
@@ -720,25 +728,57 @@ def load_translation_rules() -> TranslationRules:
     return TranslationRules(punctuation=punctuation, patterns=tuple(patterns))
 
 
+def _cjk_count(text: str) -> int:
+    return len(CJK_RE.findall(text))
+
+
+def _phrase_keys(en: dict[str, str], predicate) -> tuple[str, ...]:
+    """按 (长度, CJK 字符数) 降序排列短语 key；等长时保持词典插入顺序（稳定排序）。"""
+    keys = [key for key in en if len(key) > 1 and predicate(key)]
+    return tuple(sorted(keys, key=lambda key: (len(key), _cjk_count(key)), reverse=True))
+
+
+@lru_cache(maxsize=1)
+def raw_phrase_keys() -> tuple[str, ...]:
+    """含全角标点的短语 key：在标点归一化前先按原文匹配。"""
+    return _phrase_keys(load_en_dictionary(), lambda key: bool(FULLWIDTH_RE.search(key)))
+
+
+@lru_cache(maxsize=1)
+def phrase_keys() -> tuple[str, ...]:
+    """全部含中文的短语 key：用于归一化后的短语级兜底。"""
+    return _phrase_keys(load_en_dictionary(), lambda key: bool(CJK_RE.search(key)))
+
+
+def _replace_phrases(output: str, keys: tuple[str, ...], en: dict[str, str]) -> str:
+    for key in keys:
+        if key in output:
+            output = output.replace(key, en[key])
+    return output
+
+
 def translate_string(text: str, rules: TranslationRules) -> str:
-    """与 src/i18n.ts translateString() 等价的最小实现（精确 → 正则 → 短语兜底）。"""
+    """与 src/i18n.ts translateString() 等价的最小实现。
+
+    顺序：原文精确 → 原文全角短语 → 动态正则（含标点归一化）→ 归一化精确 → 短语兜底。
+    """
     if not text or not CJK_RE.search(text):
         return text
-    en = load_dictionaries().en()
+    en = load_en_dictionary()
     exact = en.get(text)
     if exact is not None:
         return exact
     if len(text) == 1 and text in rules.punctuation:
         return rules.punctuation[text]
-    output = text
+    output = _replace_phrases(text, raw_phrase_keys(), en)
     for pattern, replacement in rules.patterns:
         output = pattern.sub(replacement, output)
     if output != text and not CJK_RE.search(output):
         return output
-    for key in sorted((key for key in en if len(key) > 1 and CJK_RE.search(key)), key=len, reverse=True):
-        if key in output:
-            output = output.replace(key, en[key])
-    return output
+    normalized_exact = en.get(output)
+    if normalized_exact is not None:
+        return normalized_exact
+    return _replace_phrases(output, phrase_keys(), en)
 
 
 def is_translatable(text: str, rules: TranslationRules) -> bool:
@@ -1007,6 +1047,76 @@ def template_glossary_matches(index: IndexSources) -> tuple[int, int]:
     return total, matched
 
 
+def _fill_template_expressions(raw_inner: str, placeholder: str = "3") -> str:
+    """把模板字符串里的 ``${...}`` 整段替换成占位符。
+
+    占位符默认用数字 ``3``：翻译规则里的计数/时间模板都按 ``\\d+`` 匹配，
+    这样既能验证模板静态片段可翻译，又不会把表达式里的用户数据当成待翻译文案。
+    """
+    source = raw_inner
+    output: list[str] = []
+    pos = 0
+    scanner = _Scanner(source)
+    while pos < len(source):
+        if not source.startswith("${", pos):
+            output.append(source[pos])
+            pos += 1
+            continue
+        output.append(placeholder)
+        pos += 2
+        depth = 0
+        while pos < len(source):
+            ch = source[pos]
+            if ch in _STRING_QUOTES:
+                scanner.pos = pos
+                scanner.line = source.count("\n", 0, pos) + 1
+                scanner.read_string()
+                pos = scanner.pos
+                continue
+            if ch == "`":
+                scanner.pos = pos
+                scanner.line = source.count("\n", 0, pos) + 1
+                _skip_template(scanner)
+                pos = scanner.pos
+                continue
+            if source.startswith("//", pos):
+                newline = source.find("\n", pos)
+                pos = len(source) if newline < 0 else newline
+                continue
+            if source.startswith("/*", pos):
+                end = source.find("*/", pos + 2)
+                if end < 0:
+                    pos = len(source)
+                    break
+                pos = end + 2
+                continue
+            if ch == "{":
+                depth += 1
+                pos += 1
+                continue
+            if ch == "}":
+                pos += 1
+                if depth == 0:
+                    break
+                depth -= 1
+                continue
+            pos += 1
+    return "".join(output)
+
+
+def template_literal_translation_problems(index: IndexSources, rules: TranslationRules) -> list[tuple[int, str, str]]:
+    """返回模板字符串在占位符替换后仍残留中文的条目：``(line, filled, output)``。"""
+    problems: list[tuple[int, str, str]] = []
+    for literal in index.templates:
+        filled = _decode_template_escapes(_fill_template_expressions(literal.text))
+        if not CJK_RE.search(filled):
+            continue
+        output = translate_string(filled, rules)
+        if CJK_RE.search(output):
+            problems.append((literal.line, filled, output))
+    return problems
+
+
 # ---------------------------------------------------------------------------
 # 1) 词典可解析性与契约
 # ---------------------------------------------------------------------------
@@ -1156,6 +1266,21 @@ def test_plain_ui_literals_are_covered_by_glossary() -> None:
     )
 
 
+def test_all_current_plain_ui_literals_translate_cleanly() -> None:
+    """v0.58.22：当前 1298+ 条普通字符串字面量必须全部可翻译，不允许存量缺口回归。"""
+    rules = load_translation_rules()
+    index = load_index_sources()
+    plain_cjk = {literal.text for literal in index.strings if CJK_RE.search(literal.text)}
+    assert len(plain_cjk) >= 1298, (
+        f"中文普通字符串字面量数量异常偏低：{len(plain_cjk)}（v0.58.21 基线 1298）"
+    )
+    gaps = set(untranslated_ui_literals(index, rules))
+    assert not gaps, (
+        "以下普通字符串字面量翻译后仍残留中文（违反 1298 条零缺口基线）：\n"
+        + "\n".join(f"  {text!r} -> {translate_string(text, rules)!r}" for text in sorted(gaps))
+    )
+
+
 def test_template_literal_glossary_coverage_is_reported() -> None:
     """模板字面量（含 ${...} 插值）的源码级词表覆盖率只报告、不强制。"""
     index = load_index_sources()
@@ -1167,7 +1292,133 @@ def test_template_literal_glossary_coverage_is_reported() -> None:
     )
     warnings_message(
         "模板字符串源码级词表覆盖: %d/%d (%.1f%%)；其余依赖 translateString() 的正则/短语兜底"
-        % (total, matched, (100.0 * matched / total) if total else 0.0)
+        % (matched, total, (100.0 * matched / total) if total else 0.0)
+    )
+
+
+# QA 实测动态模板（v0.58.22）：全角标点/数字插值必须整句翻译，不能中英混排。
+QA_DYNAMIC_TRANSLATIONS = {
+    "已从香蕉网安装 Mod：TestMod": "Mod installed from GameBanana: TestMod",
+    "已从 N 网安装 Mod：TestMod": "Mod installed from Nexus Mods: TestMod",
+    "已从链接安装 Mod：TestMod": "Mod installed from link: TestMod",
+    "已恢复 2 个存档文件": "Restored 2 save files",
+    "备份已导出：/tmp/a.zip": "Backup exported: /tmp/a.zip",
+    "备份已导出: /tmp/a.zip": "Backup exported: /tmp/a.zip",
+    "发现 3 个游戏可更新，可在「已安装」页更新": "Found 3 games can be updated; open the Installed tab.",
+    "确定卸载「Hades」吗？": "Uninstall “Hades”?",
+    "确定移除「Task」吗？\n\n只移除任务记录，不删除已下载文件。": (
+        "Remove “Task”?\n\nOnly the task record will be removed; downloaded files are kept."
+    ),
+    "已开始更新 2 个游戏，失败 1 个": "Started updating 2 games, 1 failed",
+    "已开始更新 2 个游戏": "Started updating 2 games",
+    "发现 2 个可更新的游戏": "Found 2 games with updates",
+    "第 2 页": "Page 2",
+    "正在更新第 1/3 个：ModName": "Updating 1 / 3: ModName",
+    "第 1/3 个：ModName": "Item 1 / 3: ModName",
+    "工坊条目 12345": "Workshop item 12345",
+    "使用手机迅雷 App扫描二维码登录；扫码失败时仍可手动填写下方登录凭据。": (
+        "Scan the QR code with the Xunlei App to sign in; "
+        "if scanning fails, you can still enter the credentials below manually."
+    ),
+    "有效期至 2026-12-18 12:00": "Valid until 2026-12-18 12:00",
+    "检查结果：token invalid": "Check result: token invalid",
+    "登录有效：alice": "Signed in: alice",
+    "登录有效": "Signed in",
+    "登录无效：token expired": "Sign-in invalid: token expired",
+    " · 容量 5/10": " · Capacity 5/10",
+    "下载目录已切换到：/tmp/dl": "Download folder switched to: /tmp/dl",
+    "安装目录已切换到：/tmp/inst": "Install folder switched to: /tmp/inst",
+    "循环依赖：": "Circular dependencies: ",
+    # 等长短语按 CJK 字符数优先（“检查更新失败” 6 CJK vs “更新失败: ” 4 CJK），
+    # 否则会被短词截胡成 “CheckUpdate failed: timeout”。
+    "检查更新失败: timeout": "Update check failed: timeout",
+}
+
+# 弹窗/提示动态片段：不要求逐字英文，但必须无中文残留（用户数据使用 ASCII 占位）。
+DYNAMIC_FRAGMENT_CASES = (
+    "当前 5 GB · 最新 6 GB",
+    "安装目录占用：5 GB",
+    "Proton 前缀（compatdata）另占 2 GB，可选择一并删除。",
+    "连 Proton 前缀一起删（2 GB）",
+    "检测到 Hades 有新版本。\n当前 5 GB · 最新 6 GB\n\n"
+    "更新会重新下载最新版本并覆盖安装（等同于重新安装）：安装目录里的旧游戏文件会被替换。\n"
+    "本地存档与云存档不会被删除；更新期间请先退出游戏。\n\n是否开始更新？",
+    "将依次重新下载并覆盖安装 3 个有更新的游戏（等同于重新安装）：安装目录里的旧游戏文件会被替换。\n"
+    "本地存档与云存档不会被删除；更新期间请先退出游戏。\n\n是否开始更新？",
+    "模拟器：RetroArch",
+    "\n提示：Install emulator",
+    "\n\n环境检查：\n⚠ Missing BIOS",
+    "阶段：解析链接",
+    "阶段：下载",
+    "阶段：解压",
+    "阶段：安装",
+    "原因：Download failed",
+    "任务诊断：TaskName",
+    "❌ Game · 需重下",
+    "…另有 2 个",
+    "可修复 2 个",
+    "需重下 2 个，可点下方「重新下载」",
+    "重新下载（2）",
+    "共 3 个游戏，正常 2 个，异常 1 个。",
+    "需要重新下载安装。",
+    "已执行修复。",
+    "安装完整，无需修复。",
+    "校验发现问题，请打开目录检查。",
+    "✅ 安装目录：OK",
+    "修复完成：成功 2 个，失败 1 个",
+    "已修复 2 个游戏",
+    "已开始重新下载 2 个，失败 1 个",
+    "已开始重新下载 2 个游戏",
+    "已开始更新 2 个游戏，失败 1 个",
+    "已开始更新 2 个游戏",
+    "已卸载：Hades",
+    "已开始更新：Hades",
+    "已从链接安装 Mod Test",
+    "已从香蕉网安装 Mod：Test",
+    "已从 N 网安装 Mod：Test",
+    "已恢复 2 个存档文件",
+    "备份已导出：/tmp/a.zip (12 MB)",
+    "发现 3 个游戏可更新，可在「已安装」页更新",
+    "确定卸载「Hades」吗？\n\n安装目录占用：5 GB\n/games/hades\n\n"
+    "Proton 前缀（compatdata）另占 2 GB，可选择一并删除。",
+    "下载：未知 → /tmp/dl\n安装：未知 → /tmp/inst\n模拟器：RetroArch\n\n提示：setup\n\n环境检查：\n⚠ Missing BIOS",
+    "共 3 个游戏，正常 2 个，异常 1 个。\n❌ Game · 需重下\n…另有 2 个\n\n可修复 2 个\n\n需重下 2 个，可点下方「重新下载」",
+    "✅ 安装目录：OK\n❌ 可执行文件：missing\n需要重新下载安装。",
+    "检测到 2 个本地文件与云端版本冲突，请选择处理方式：\n冲突文件（显示前 2 个，共 5 个）\n…另有 3 个冲突未显示",
+    "恢复 2 个，跳过 1 个，保留两份 1 个\n，覆盖前已备份 2 个同名路径",
+)
+
+
+def test_qa_dynamic_templates_translate_cleanly() -> None:
+    """QA 实测动态模板必须整句翻译干净，不允许中英混排或中文残留。"""
+    rules = load_translation_rules()
+    problems: list[str] = []
+    for source, expected in QA_DYNAMIC_TRANSLATIONS.items():
+        output = translate_string(source, rules)
+        if output != expected:
+            problems.append(f"  {source!r}\n    期望: {expected!r}\n    实际: {output!r}")
+    assert not problems, "QA 动态模板翻译不符合预期：\n" + "\n".join(problems)
+
+
+def test_dynamic_ui_fragments_translate_cleanly() -> None:
+    """弹窗/提示动态片段（含全角标点、数字、多行模板）不得残留中文。"""
+    rules = load_translation_rules()
+    problems: list[str] = []
+    for source in DYNAMIC_FRAGMENT_CASES:
+        output = translate_string(source, rules)
+        if CJK_RE.search(output):
+            problems.append(f"  {source!r} -> {output!r}")
+    assert not problems, "以下动态片段翻译后仍残留中文：\n" + "\n".join(problems)
+
+
+def test_template_literals_translate_cleanly_with_placeholder() -> None:
+    """index.tsx 的全部中文模板字符串：把 ${...} 替换为数字 3 后必须能翻译干净。"""
+    rules = load_translation_rules()
+    index = load_index_sources()
+    problems = template_literal_translation_problems(index, rules)
+    assert not problems, (
+        "以下模板字符串在占位符替换后仍残留中文（请补动态正则/短语或词典）：\n"
+        + "\n".join(f"  line {line}: {filled!r} -> {output!r}" for line, filled, output in problems)
     )
 
 
@@ -1199,6 +1450,16 @@ def test_i18n_runtime_module_contract() -> None:
     _require(source, r'import\s*\{[^}]*\bEN\b[^}]*\}\s*from\s*"\./i18n\.en"', "i18n.ts 引入 ./i18n.en 的 EN")
     _require(source, r"const\s+exact\s*=\s*EN\[value\]", "translateString() 精确查表 EN[value]")
     _require(source, r"translatePatterns", "translateString() 动态正则兜底")
+    _require(source, r"RAW_PHRASE_KEYS", "translateString() 原文全角短语匹配")
+    _require(source, r"PHRASE_KEYS", "translateString() 归一化短语兜底")
+    _require(source, r"const\s+CJK_ALL\s*=\s*new RegExp\(CJK\.source,\s*\"g\"\)", "CJK 全局计数正则 CJK_ALL")
+    _require(source, r"value\.match\(CJK_ALL\)", "countCjk() 必须统计全部 CJK 字符（非仅 1 个）")
+    _require(source, r"const\s+normalizedExact\s*=\s*EN\[output\]", "translateString() 归一化后精确查表")
+    raw_phrase_at = source.find("replacePhrases(value, RAW_PHRASE_KEYS)")
+    pattern_at = source.find("translatePatterns(output)")
+    assert raw_phrase_at != -1 and pattern_at != -1 and raw_phrase_at < pattern_at, (
+        "translateString() 必须先做原文全角短语匹配，再执行标点归一化的 translatePatterns()"
+    )
     _require(source, r"MutationObserver", "i18n DOM MutationObserver")
     _require(source, r"attributeFilter:\s*ATTRIBUTES", "MutationObserver 监听 placeholder/title/aria-label")
     _require(source, r'"placeholder"', "ATTRIBUTES 含 placeholder")

@@ -191,7 +191,7 @@ class TianyiSettings:
     download_dir: str = ""
     install_dir: str = ""
     split_count: int = 16
-    page_size: int = 50
+    page_size: int = 30
     auto_delete_package: bool = False
     auto_install: bool = True
     # 安装成功且写入 Steam 快捷方式后，自动重启 Steam 使条目立即出现（默认关闭，避免打断游戏）
@@ -219,7 +219,7 @@ class TianyiSettings:
             download_dir=str(raw.get("download_dir", "") or ""),
             install_dir=str(raw.get("install_dir", "") or ""),
             split_count=max(1, min(64, _to_int(raw.get("split_count", 16), 16))),
-            page_size=max(10, min(200, _to_int(raw.get("page_size", 50), 50))),
+            page_size=max(10, min(100, _to_int(raw.get("page_size", 30), 30))),
             auto_delete_package=_to_bool(raw.get("auto_delete_package", False), False),
             auto_install=_to_bool(raw.get("auto_install", True), True),
             auto_restart_steam=_to_bool(raw.get("auto_restart_steam", False), False),
@@ -611,7 +611,7 @@ class TianyiStateStore:
             if split_count is not None:
                 self.settings.split_count = max(1, min(64, int(split_count)))
             if page_size is not None:
-                self.settings.page_size = max(10, min(200, int(page_size)))
+                self.settings.page_size = max(10, min(100, int(page_size)))
             if auto_delete_package is not None:
                 self.settings.auto_delete_package = bool(auto_delete_package)
             if auto_install is not None:

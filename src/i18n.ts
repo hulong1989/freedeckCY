@@ -7,6 +7,8 @@ export type Language = "zh" | "en";
 const LANGUAGE_KEY = "freedeckcy.language";
 const ATTRIBUTES = ["placeholder", "title", "aria-label", "aria-description"];
 const CJK = /[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]/;
+const CJK_ALL = new RegExp(CJK.source, "g");
+const FULLWIDTH = /[\u3000-\u303f\uff00-\uffef]/;
 const listeners = new Set<() => void>();
 const originalText = new WeakMap<Text, string>();
 const originalAttributes = new WeakMap<Element, Record<string, string>>();
@@ -54,6 +56,32 @@ export function useLanguage(): Language {
 function translatePatterns(value: string): string {
     let output = value;
     const rules: Array<[RegExp, string]> = [
+        // 全角标点动态模板：在标点归一化前先匹配整句，避免被通用规则/量词规则拆成半翻译（v0.58.22）。
+        [/使用手机\s*(.*?)\s*扫描二维码登录[；;]\s*扫码失败时仍可手动填写下方登录凭据[。.]?/g, "Scan the QR code with the $1 to sign in; if scanning fails, you can still enter the credentials below manually."],
+        [/检测到\s*(.*?)\s*有新版本[。.]?/g, "Detected a new version of $1."],
+        [/更新会重新下载最新版本并覆盖安装[（(]等同于重新安装[）)][：:]\s*安装目录里的旧游戏文件会被替换[。.]?/g, "The update will re-download the latest version and overwrite the existing installation (equivalent to reinstalling): old game files in the install folder will be replaced."],
+        [/将依次重新下载并覆盖安装\s*(\d+)\s*个有更新的游戏[（(]等同于重新安装[）)][：:]\s*安装目录里的旧游戏文件会被替换[。.]?/g, "Re-download and overwrite-install $1 games with updates in sequence (equivalent to reinstalling): old game files in the install folder will be replaced."],
+        [/本地存档与云存档不会被删除[；;]\s*更新期间请先退出游戏[。.]?/g, "Local and cloud saves will not be deleted; please exit the game before updating."],
+        [/是否开始更新[？?]/g, "Start the update?"],
+        [/发现\s*(\d+)\s*个游戏可更新[，,]\s*可在「已安装」页更新/g, "Found $1 games can be updated; open the Installed tab."],
+        [/发现\s*(\d+)\s*个可更新的游戏/g, "Found $1 games with updates"],
+        [/已从香蕉网安装 Mod[：:]\s*/g, "Mod installed from GameBanana: "],
+        [/已从 N 网安装 Mod[：:]\s*/g, "Mod installed from Nexus Mods: "],
+        [/备份已导出[：:]\s*/g, "Backup exported: "],
+        [/已恢复\s*(\d+)\s*个存档文件/g, "Restored $1 save files"],
+        [/已开始更新[：:]\s*/g, "Started update: "],
+        [/已开始更新\s*(\d+)\s*个游戏[，,]\s*失败\s*(\d+)\s*个/g, "Started updating $1 games, $2 failed"],
+        [/已开始更新\s*(\d+)\s*个游戏/g, "Started updating $1 games"],
+        [/工坊条目\s*(\d+)/g, "Workshop item $1"],
+        [/检查结果[：:]\s*/g, "Check result: "],
+        [/有效期至\s*/g, "Valid until "],
+        [/登录有效[：:]\s*/g, "Signed in: "],
+        [/登录有效/g, "Signed in"],
+        [/登录无效[：:]\s*/g, "Sign-in invalid: "],
+        [/\s*·\s*容量\s*/g, " · Capacity "],
+        [/目录已切换到[：:]/g, " folder switched to: "],
+        [/[（(]\s*TLS 证书校验失败[，,]\s*已降级[）)]/g, " (TLS certificate verification failed; downgraded)"],
+        [/第\s*(\d+)\s*页/g, "Page $1"],
         // 云存档恢复冲突：弹窗说明、冲突列表标题与恢复结果汇总（动态数字模板）。
         [/检测到\s*(\d+)\s*个本地文件与云端版本冲突[，,]\s*请选择处理方式[：:]?/g, "$1 local files conflict with the cloud version. Choose how to handle them:"],
         [/冲突文件[（(]\s*显示前\s*(\d+)\s*个[，,]\s*共\s*(\d+)\s*个[）)]/g, "Conflicting files (showing first $1 of $2)"],
@@ -68,6 +96,7 @@ function translatePatterns(value: string): string {
         [/共\s*(\d+)\s*个 Mod 检查失败[，,]\s*可稍后重试/g, "$1 mod checks failed, please retry later"],
         [/共\s*(\d+)\s*个 Mod 检查失败/g, "$1 mod checks failed"],
         [/正在更新第\s*(\d+)\s*\/\s*(\d+)\s*个[:：]\s*/g, "Updating $1 / $2: "],
+        [/第\s*(\d+)\s*\/\s*(\d+)\s*个[:：]\s*/g, "Item $1 / $2: "],
         [/全部更新完成[:：]\s*成功\s*(\d+)\s*个[，,]\s*失败\s*(\d+)\s*个/g, "Update all finished: $1 succeeded, $2 failed"],
         [/更新\s*Mod\s*失败[:：]\s*/g, "Mod update failed: "],
         [/已更新\s*Mod[:：]\s*/g, "Updated mod: "],
@@ -118,6 +147,30 @@ function translatePatterns(value: string): string {
     return output;
 }
 
+function countCjk(value: string): number {
+    return (value.match(CJK_ALL) || []).length;
+}
+
+function buildPhraseKeys(predicate: (key: string) => boolean): string[] {
+    return Object.keys(EN)
+        .filter((key) => key.length > 1 && predicate(key))
+        .sort((a, b) => (b.length - a.length) || (countCjk(b) - countCjk(a)));
+}
+
+// 含全角标点的短语必须先在原文上匹配（标点归一化后 key 就失效了）。
+const RAW_PHRASE_KEYS = buildPhraseKeys((key) => FULLWIDTH.test(key));
+// 归一化后的短语兜底：长词优先，等长时 CJK 字符多者优先，避免短词截胡长短语。
+const PHRASE_KEYS = buildPhraseKeys((key) => CJK.test(key));
+
+function replacePhrases(value: string, keys: string[]): string {
+    let output = value;
+    for (const key of keys) {
+        if (output.includes(key))
+            output = output.split(key).join(EN[key]);
+    }
+    return output;
+}
+
 export function translateString(value: string): string {
     if (!value || !CJK.test(value))
         return value;
@@ -127,15 +180,19 @@ export function translateString(value: string): string {
     const punctuation: Record<string, string> = { "（": "(", "）": ")", "：": ":", "，": ", ", "。": ". ", "／": "/", "【": "[", "】": "]" };
     if (value.length === 1 && punctuation[value] !== undefined)
         return punctuation[value];
-    let output = translatePatterns(value);
+    // 1) 原文阶段：先匹配带全角标点的短语 key（保留全角形态），
+    //    否则「确定卸载「」「」吗？」「 个游戏可更新，可在「已安装」页更新」等在归一化后永远不命中。
+    let output = replacePhrases(value, RAW_PHRASE_KEYS);
+    // 2) 动态正则规则（全角/半角标点均兼容，内含标点归一化与数字/时间模板）。
+    output = translatePatterns(output);
     if (output !== value && !CJK.test(output))
         return output;
-    // 对拼接文案做短语级兜底：长词优先，避免“安装失败”被“安装”拆开。
-    const keys = Object.keys(EN).filter((key) => key.length > 1 && CJK.test(key)).sort((a, b) => b.length - a.length);
-    for (const key of keys) {
-        if (output.includes(key))
-            output = output.split(key).join(EN[key]);
-    }
+    // 3) 标点归一化后的完整词条再查一次精确表。
+    const normalizedExact = EN[output];
+    if (normalizedExact !== undefined)
+        return normalizedExact;
+    // 4) 对拼接文案做短语级兜底：长词优先，避免“安装失败”被“安装”拆开。
+    output = replacePhrases(output, PHRASE_KEYS);
     return output;
 }
 

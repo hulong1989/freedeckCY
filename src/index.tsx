@@ -1,7 +1,7 @@
 // @ts-nocheck
 import * as SP_REACT from "react";
 import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
-import { hasLanguage, setLanguage, translateString, useI18nRoot, useLanguage } from "./i18n";
+import { getLanguage, hasLanguage, setLanguage, translateString, useI18nRoot, useLanguage } from "./i18n";
 const SP_JSX = { jsx: _jsx, jsxs: _jsxs, Fragment: _Fragment };
 const manifest = {"name":"freedeckCY"};
 const API_VERSION = 2;
@@ -31,6 +31,26 @@ const toaster = {
     },
 };
 const openFilePicker = api.openFilePicker;
+const MODAL_TRANSLATE_KEYS = ["strTitle", "strDescription", "strOKButtonText", "strCancelButtonText", "strMiddleButtonText"];
+// Decky 原生 ConfirmModal / showModal 的标题与按钮不在 data-fdc-i18n DOM 范围内，
+// 统一在调用层按当前语言翻译，避免英文模式弹窗残留中文。
+function translateModalStrings(target) {
+    if (!target || typeof target !== "object" || getLanguage() !== "en")
+        return target;
+    const next = Object.assign({}, target);
+    for (const key of MODAL_TRANSLATE_KEYS) {
+        if (typeof next[key] === "string")
+            next[key] = translateString(next[key]);
+    }
+    return next;
+}
+function FdcConfirmModal(props) {
+    useLanguage();
+    return SP_JSX.jsx(DFL.ConfirmModal, translateModalStrings(props));
+}
+function showFdcModal(content, close, options) {
+    return DFL.showModal(content, close, translateModalStrings(options));
+}
 const definePlugin = (fn) => {
     return (...args) => {
         return fn(...args);
@@ -281,11 +301,34 @@ const PANEL_POLL_MODE_BACKGROUND = "background";
 const PANEL_ACTIVE_POLL_MS = 900;
 const PANEL_IDLE_POLL_MS = 6000;
 const PANEL_BACKGROUND_POLL_MS = 30000;
+// 分页数量：LibraryPage 请求、设置页选项与后端上限保持一致（默认每页 30 条，可选 20–100）。
+const DEFAULT_PAGE_SIZE = 30;
+const PAGE_SIZE_MIN = 20;
+const PAGE_SIZE_MAX = 100;
+const PAGE_SIZE_VALUES = [20, 30, 50, 80, 100];
+function clampPageSize(value) {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric) || numeric <= 0)
+        return DEFAULT_PAGE_SIZE;
+    return Math.max(PAGE_SIZE_MIN, Math.min(PAGE_SIZE_MAX, Math.round(numeric)));
+}
+function pageSizeOptionValue(value) {
+    const clamped = clampPageSize(value);
+    if (PAGE_SIZE_VALUES.includes(clamped))
+        return clamped;
+    // 旧版本可能存过 150/200 或 API 写入的任意值：设置页显示最近的合法选项。
+    let best = PAGE_SIZE_VALUES[0];
+    for (const option of PAGE_SIZE_VALUES) {
+        if (Math.abs(option - clamped) < Math.abs(best - clamped))
+            best = option;
+    }
+    return best;
+}
 const EMPTY_SETTINGS = {
     download_dir: "",
     install_dir: "",
     split_count: 16,
-    page_size: 50,
+    page_size: DEFAULT_PAGE_SIZE,
     auto_delete_package: false,
     auto_install: true,
     auto_restart_steam: false,
@@ -360,7 +403,7 @@ const EMPTY_CLOUD_SAVE_RESTORE_STATE = {
     },
 };
 const CLOUD_RESTORE_CONFLICT_PREVIEW_LIMIT = 20;
-const PAGE_SIZE_OPTIONS = [20, 30, 50, 80, 100, 150, 200].map((value) => ({
+const PAGE_SIZE_OPTIONS = PAGE_SIZE_VALUES.map((value) => ({
     data: value,
     label: `${value} / 页`,
 }));
@@ -642,7 +685,7 @@ function toPayload(settings) {
         download_dir: String(settings.download_dir || ""),
         install_dir: String(settings.install_dir || ""),
         split_count: Math.max(1, Math.min(64, Number(settings.split_count || 16))),
-        page_size: Math.max(10, Math.min(200, Number(settings.page_size || 50))),
+        page_size: clampPageSize(settings.page_size),
         auto_delete_package: Boolean(settings.auto_delete_package),
         auto_install: true,
         auto_restart_steam: Boolean(settings.auto_restart_steam),
@@ -1724,7 +1767,7 @@ function TianyiToolsTab() {
             toaster.toast({ title: "freedeckCY", body: "没有可导入的文件" });
             return;
         }
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
             strTitle: translateString("确认导入本地游戏"),
             strDescription: translateString("将导入所有受支持且未重复的文件；重复项与不支持项会自动跳过。"),
             strOKButtonText: translateString("开始导入"),
@@ -2854,7 +2897,7 @@ function SettingsPage() {
         const selected = Array.isArray(categories) ? categories.filter(Boolean) : [];
         if (!selected.length)
             return;
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, { strTitle: "清理存储", strDescription: "将删除扫描结果中标记为可安全清理的文件（更新包、隔离的坏文件/半成品）；历史云存档备份不会删除。确定继续？", strOKButtonText: "清理", strCancelButtonText: "取消", onOK: () => {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, { strTitle: "清理存储", strDescription: "将删除扫描结果中标记为可安全清理的文件（更新包、隔离的坏文件/半成品）；历史云存档备份不会删除。确定继续？", strOKButtonText: "清理", strCancelButtonText: "取消", onOK: () => {
                 void (async () => {
                     setStorageCleanupBusy(true);
                     try {
@@ -3155,7 +3198,7 @@ function SettingsPage() {
                     closeConflictModal();
                     void runRestoreApply(planId, "overwrite", false);
                 };
-                modal = DFL.showModal(SP_JSX.jsx(CloudSaveRestoreConflictModal, {
+                modal = showFdcModal(SP_JSX.jsx(CloudSaveRestoreConflictModal, {
                     conflicts: modalConflicts,
                     total: conflictTotal,
                     onChoose: chooseConflictPolicy,
@@ -3346,9 +3389,9 @@ function SettingsPage() {
         {
             id: "download",
             title: "下载",
-            content: (SP_JSX.jsxs(DFL.PanelSection, { title: "\u4E0B\u8F7D\u53C2\u6570", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "aria2 \u5206\u7247\u6570", description: "\u5EFA\u8BAE 8~32\uFF0C\u8303\u56F4 1~64", value: Math.max(1, Math.min(64, Number(splitDraft || 16))), min: 1, max: 64, step: 1, showValue: true, editableValue: true, onChange: (value) => setSplitDraft(Math.max(1, Math.min(64, Number(value || 1)))), disabled: saving }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.DropdownItem, { label: "\u5206\u9875\u6570\u91CF", description: "\u6E38\u620F\u5217\u8868\u6BCF\u9875\u663E\u793A\u6761\u6570", rgOptions: PAGE_SIZE_OPTIONS, selectedOption: Math.max(10, Math.min(200, Number(settings.page_size || 50))), disabled: saving, onChange: (option) => {
-                                const nextValue = Math.max(10, Math.min(200, Number(option?.data || 50)));
-                                if (nextValue === Number(settings.page_size || 50))
+            content: (SP_JSX.jsxs(DFL.PanelSection, { title: "\u4E0B\u8F7D\u53C2\u6570", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "aria2 \u5206\u7247\u6570", description: "\u5EFA\u8BAE 8~32\uFF0C\u8303\u56F4 1~64", value: Math.max(1, Math.min(64, Number(splitDraft || 16))), min: 1, max: 64, step: 1, showValue: true, editableValue: true, onChange: (value) => setSplitDraft(Math.max(1, Math.min(64, Number(value || 1)))), disabled: saving }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.DropdownItem, { label: "\u5206\u9875\u6570\u91CF", description: "游戏列表每页显示条数（20–100）", rgOptions: PAGE_SIZE_OPTIONS, selectedOption: pageSizeOptionValue(settings.page_size), disabled: saving, onChange: (option) => {
+                                const nextValue = clampPageSize(option?.data);
+                                if (nextValue === clampPageSize(settings.page_size))
                                     return;
                                 void savePatch({ page_size: nextValue }, `分页数量已更新：${nextValue} / 页`);
                             } }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: onSaveSplit, disabled: saving, children: "\u4FDD\u5B58\u4E0B\u8F7D\u53C2\u6570" }) })] })),
@@ -3794,7 +3837,7 @@ function Content() {
         // 优先用 QAM 原生 Modal，避免路由未注册时被 Steam 当成网页路径。
         try {
             let modal = null;
-            modal = DFL.showModal(SP_JSX.jsx(LibraryPage, { onClose: () => {
+            modal = showFdcModal(SP_JSX.jsx(LibraryPage, { onClose: () => {
                     try {
                         modal?.Close();
                     }
@@ -3938,7 +3981,7 @@ function Content() {
         if (compatBytes > 0) {
             lines.push("", `Proton 前缀（compatdata）另占 ${formatBytesText(compatBytes)}，可选择一并删除。`);
         }
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, { strTitle: "\u786E\u8BA4\u5378\u8F7D", strDescription: lines.join("\n"), strOKButtonText: compatBytes > 0 ? "仅删游戏文件" : "确认卸载", strMiddleButtonText: compatBytes > 0 ? `连 Proton 前缀一起删（${formatBytesText(compatBytes)}）` : undefined, onMiddleButton: compatBytes > 0
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, { strTitle: "\u786E\u8BA4\u5378\u8F7D", strDescription: lines.join("\n"), strOKButtonText: compatBytes > 0 ? "仅删游戏文件" : "确认卸载", strMiddleButtonText: compatBytes > 0 ? `连 Proton 前缀一起删（${formatBytesText(compatBytes)}）` : undefined, onMiddleButton: compatBytes > 0
                 ? () => {
                     void performUninstallInstalledGame(item, true);
                 }
@@ -4015,7 +4058,7 @@ function Content() {
                 "",
                 ...(data.suggestions || []).map((item) => `• ${item}`),
             ];
-            DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+            showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
                 strTitle: `任务诊断：${data.title || taskId}`,
                 strDescription: lines.join("\n"),
                 strOKButtonText: "完成",
@@ -4118,7 +4161,7 @@ function Content() {
         if (!taskId || taskActionKey)
             return;
         const title = task.game_title || task.file_name || "该任务";
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, { strTitle: "\u786E\u8BA4\u79FB\u9664\u4EFB\u52A1", strDescription: `确定移除「${title}」吗？\n\n只移除任务记录，不删除已下载文件。`, strOKButtonText: "\u786E\u8BA4\u79FB\u9664", strCancelButtonText: "\u53D6\u6D88", onOK: () => {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, { strTitle: "\u786E\u8BA4\u79FB\u9664\u4EFB\u52A1", strDescription: `确定移除「${title}」吗？\n\n只移除任务记录，不删除已下载文件。`, strOKButtonText: "\u786E\u8BA4\u79FB\u9664", strCancelButtonText: "\u53D6\u6D88", onOK: () => {
                 void performTaskAction("remove", task);
             }, onCancel: () => { } }));
     }, [performTaskAction, taskActionKey]);
@@ -4446,7 +4489,7 @@ function GameCommunitySection({ gameId }) {
     const onReportComment = SP_REACT.useCallback((comment) => {
         if (busy)
             return;
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
             strTitle: "举报这条评论？",
             strDescription: "举报会提交给社区管理员审核，请勿滥用。",
             strOKButtonText: "举报",
@@ -5205,7 +5248,7 @@ function WebSaveVaultPanel({ gameId, snapshots }) {
         if (busy || !save || !save.id)
             return;
         let modal = null;
-        modal = DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+        modal = showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
             strTitle: "恢复云存档",
             strDescription: "将下载云端存档并覆盖当前游戏存档，覆盖前会自动创建本地安全备份。确定继续？",
             strOKButtonText: "恢复",
@@ -5371,7 +5414,7 @@ function GameSaveVaultSection({ item }) {
     const onDeleteSnapshot = SP_REACT.useCallback((snapshot) => {
         if (busy)
             return;
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
             strTitle: translateString("删除存档快照？"),
             strDescription: translateString("只删除本地快照索引记录，不会改动游戏存档文件。"),
             strOKButtonText: translateString("删除"),
@@ -5396,7 +5439,7 @@ function GameSaveVaultSection({ item }) {
             const plan = (data.plan && typeof data.plan === "object") ? data.plan : data;
             let modal = null;
             try {
-                modal = DFL.showModal(SP_JSX.jsx(SaveVaultRestorePlanModal, {
+                modal = showFdcModal(SP_JSX.jsx(SaveVaultRestorePlanModal, {
                     plan: plan,
                     onClose: () => {
                         try {
@@ -5590,7 +5633,7 @@ function GameLaunchProfileSection({ item, installed }) {
     const onReset = SP_REACT.useCallback(() => {
         if (busy || !gameId)
             return;
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
             strTitle: "恢复默认配置？",
             strDescription: "将清除本游戏的启动参数、Proton 工具、模拟器参数、环境变量与备注，是否继续？",
             strOKButtonText: "恢复默认配置",
@@ -5714,7 +5757,7 @@ function GameLaunchProfileSection({ item, installed }) {
     const onReportSharedProfile = SP_REACT.useCallback((sharedItem) => {
         if (reportBusyId)
             return;
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
             strTitle: translateString("举报配置？"),
             strDescription: translateString("举报会提交给管理员审核，请勿滥用。"),
             strOKButtonText: translateString("举报"),
@@ -5728,7 +5771,7 @@ function GameLaunchProfileSection({ item, installed }) {
     const onPreviewSharedProfile = SP_REACT.useCallback((sharedItem) => {
         let modal = null;
         try {
-            modal = DFL.showModal(SP_JSX.jsx(SharedProfilePreviewModal, {
+            modal = showFdcModal(SP_JSX.jsx(SharedProfilePreviewModal, {
                 item: sharedItem,
                 gameId: gameId,
                 currentPlatform: dataPlatform,
@@ -5762,7 +5805,7 @@ function GameLaunchProfileSection({ item, installed }) {
         let modal = null;
         const data = profile || {};
         try {
-            modal = DFL.showModal(SP_JSX.jsx(ShareGameProfileModal, {
+            modal = showFdcModal(SP_JSX.jsx(ShareGameProfileModal, {
                 gameTitle: String(item?.title || ""),
                 gameId: gameId,
                 platform: dataPlatform,
@@ -7445,7 +7488,7 @@ function ThunderstoreMarketModal(props) {
         const dependencyCount = detail ? detail.dependencies.length : 0;
         let modal = null;
         try {
-            modal = DFL.showModal(SP_JSX.jsx(ThunderstoreInstallConfirmModal, {
+            modal = showFdcModal(SP_JSX.jsx(ThunderstoreInstallConfirmModal, {
                 gameId,
                 entry: selected,
                 version: targetVersion,
@@ -9322,6 +9365,46 @@ class GameModSectionErrorBoundary extends SP_REACT.Component {
         return this.props.children;
     }
 }
+// 通用详情区块错误边界：单个区块渲染异常时只替换该区块，不影响详情弹窗其它内容。
+class DetailSectionErrorBoundary extends SP_REACT.Component {
+    constructor(props) {
+        super(props);
+        this.state = { error: null };
+        this.reset = () => this.setState({ error: null });
+    }
+    static getDerivedStateFromError(error) {
+        return { error: error || new Error("区块渲染失败") };
+    }
+    componentDidCatch(error, info) {
+        try {
+            console.error(`[freedeckCY] ${String((this.props && this.props.title) || "DetailSection")} render failed`, error, info);
+        }
+        catch {
+            // 忽略日志失败。
+        }
+    }
+    render() {
+        const props = this.props || {};
+        const error = this.state ? this.state.error : null;
+        if (!error)
+            return props.children;
+        const title = String(props.title || "DetailSection");
+        const errorLabel = String(props.errorLabel || "区块加载失败：");
+        const errorDetail = String(error && error.message ? error.message : error);
+        const errorBox = SP_JSX.jsxs("div", { className: props.errorClassName || "fdc-section-error", style: { display: "flex", flexDirection: "column", gap: "8px", width: "100%", padding: "10px 12px" }, children: [
+                SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, color: "#ffb4a8", wordBreak: "break-word" }, children: [errorLabel, SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: errorDetail })] }),
+                SP_JSX.jsx(DFL.DialogButton, { onClick: this.reset, style: { alignSelf: "flex-start" }, children: "重试" }),
+            ] });
+        if (props.panel === false) {
+            return SP_JSX.jsxs("div", { className: props.outerClassName || "fdc-detail-section", children: [
+                    SP_JSX.jsx("div", { className: "fdc-detail-section-title", children: title }),
+                    errorBox,
+                ] });
+        }
+        const section = SP_JSX.jsx(DFL.PanelSection, { title, children: SP_JSX.jsx(DFL.PanelSectionRow, { children: errorBox }) });
+        return props.outerClassName ? SP_JSX.jsx("div", { className: props.outerClassName, children: section }) : section;
+    }
+}
 function GameModSection({ item, installed }) {
     const gameId = String(item?.game_id || "").trim();
     const modGameTitle = String(item?.title || "").trim();
@@ -9345,7 +9428,7 @@ function GameModSection({ item, installed }) {
             return;
         let modal = null;
         try {
-            modal = DFL.showModal(SP_JSX.jsx(SteamWorkshopModal, {
+            modal = showFdcModal(SP_JSX.jsx(SteamWorkshopModal, {
                 gameId,
                 gameTitle: String(item?.title || ""),
                 appid: modSteamAppId,
@@ -9843,7 +9926,7 @@ function GameModSection({ item, installed }) {
             return;
         const label = loaderPrimaryLabel || gameModLoaderLabel(loaderPrimaryKind) || loaderPrimaryKind;
         // 卸载默认保留 Mod；删除 Mod 必须走单独的危险确认。
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
             strTitle: translateString(purge ? "确认卸载加载器并删除 Mod？" : "确认卸载 Mod 加载器？"),
             strDescription: purge
                 ? `${label}\n${translateString("将删除加载器自身文件以及它的原生 Mod 目录（如 BepInEx/plugins、Mods），此操作不可恢复，建议先备份。")}`
@@ -9889,7 +9972,7 @@ function GameModSection({ item, installed }) {
         const fileCount = Number(backup.files || 0);
         const filesText = fileCount > 0 ? translateString(`${fileCount} 个文件`) : "";
         const detailText = [timeText, filesText].filter(Boolean).join(" · ");
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
             strTitle: translateString("确认恢复加载器备份？"),
             strDescription: `${translateString("将把备份中的加载器文件恢复到游戏目录，并覆盖当前同名文件；建议先关闭游戏。")}${detailText ? "\n" + detailText : ""}`,
             strOKButtonText: translateString("恢复"),
@@ -9977,7 +10060,7 @@ function GameModSection({ item, installed }) {
         const installedEntry = loaderInstalled.find((entry) => entry.kind === kind) || null;
         const installedVersionText = installedEntry && installedEntry.version ? ` ${installedEntry.version}` : "";
         // P3-4：安装加载器会向游戏目录写入 DLL / 可执行文件，写入前明确二次确认。
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
             strTitle: translateString(installedEntry ? "确认重新安装 Mod 加载器？" : "确认安装 Mod 加载器？"),
             strDescription: `${translateString("将向游戏目录写入 DLL / 可执行文件；被覆盖的原文件会先备份，安装失败会回滚。请只使用可信来源。")}\n${loaderLabel}${installedVersionText}\n${path}`,
             strOKButtonText: translateString(installedEntry ? "重新安装" : "继续安装"),
@@ -10124,7 +10207,7 @@ function GameModSection({ item, installed }) {
             if (!sourcePath)
                 return;
             // P3-4：Mod 同样可能携带 DLL / 可执行代码，安装前做二次确认。
-            DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+            showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
                 strTitle: translateString("确认安装 Mod？"),
                 strDescription: `${translateString("Mod 可能包含 DLL / 可执行代码，会写入游戏目录并可能覆盖原文件；被覆盖的原文件会先备份。请只安装可信来源。")}\n${sourcePath}`,
                 strOKButtonText: translateString("继续安装"),
@@ -10160,7 +10243,7 @@ function GameModSection({ item, installed }) {
             return;
         let modal = null;
         try {
-            modal = DFL.showModal(SP_JSX.jsx(ThunderstoreMarketModal, {
+            modal = showFdcModal(SP_JSX.jsx(ThunderstoreMarketModal, {
                 gameId,
                 gameTitle: String(item?.title || ""),
                 onInstalled: async () => {
@@ -10193,7 +10276,7 @@ function GameModSection({ item, installed }) {
             return;
         let modal = null;
         try {
-            modal = DFL.showModal(SP_JSX.jsx(GamebananaMarketModal, {
+            modal = showFdcModal(SP_JSX.jsx(GamebananaMarketModal, {
                 gameId,
                 gameTitle: String(item?.title || ""),
                 onInstalled: async () => {
@@ -10225,7 +10308,7 @@ function GameModSection({ item, installed }) {
             return;
         let modal = null;
         try {
-            modal = DFL.showModal(SP_JSX.jsx(NexusMarketModal, {
+            modal = showFdcModal(SP_JSX.jsx(NexusMarketModal, {
                 gameId,
                 gameTitle: String(item?.title || ""),
                 onInstalled: async () => {
@@ -10308,7 +10391,7 @@ function GameModSection({ item, installed }) {
         if (kindText)
             descriptionParts.push(translateString("识别为：") + translateString(kindText));
         descriptionParts.push(checked.value);
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
             strTitle: translateString("确认从链接安装 Mod？"),
             strDescription: descriptionParts.join("\n"),
             strOKButtonText: translateString("继续安装"),
@@ -10399,7 +10482,7 @@ function GameModSection({ item, installed }) {
     const onUninstallMod = SP_REACT.useCallback((mod) => {
         if (busyKey || addBusy || Boolean(profileBusy))
             return;
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
             strTitle: translateString("卸载 Mod？"),
             strDescription: `${String(mod?.name || mod?.id || "Mod")}\n` + translateString("将删除该 Mod 写入的文件，建议先备份存档。"),
             strOKButtonText: translateString("卸载"),
@@ -10435,7 +10518,7 @@ function GameModSection({ item, installed }) {
     const onRestoreVanilla = SP_REACT.useCallback(() => {
         if (busyKey || addBusy || Boolean(profileBusy))
             return;
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
             strTitle: translateString("恢复原版？"),
             strDescription: translateString("将禁用全部 Mod，并还原被替换的原版文件；此操作不会删除 Mod 文件。"),
             strOKButtonText: translateString("恢复原版"),
@@ -10520,7 +10603,7 @@ function GameModSection({ item, installed }) {
         const name = String(profileName || "").trim();
         if (!name || profileBusy)
             return;
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
             strTitle: translateString("删除 Mod 配置？"),
             strDescription: `${name}\n` + translateString("只删除该 Mod 配置记录，不影响游戏文件。"),
             strOKButtonText: translateString("删除"),
@@ -10576,7 +10659,7 @@ function GameModSection({ item, installed }) {
         // 导出当前 profile；没有已应用配置时后端按当前启用的 Mod 生成。
         const profileName = String(activeProfile || "").trim();
         const exportTarget = profileName || translateString("当前启用的 Mod");
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
             strTitle: translateString("导出 Mod 配置？"),
             strDescription: `${translateString("导出配置：")}${exportTarget}\n${translateString("导出路径：")}${requestedPath || translateString("自动（下载目录）")}\n${translateString("导出为 JSON 文件，可备份或分享到其他设备导入。")}`,
             strOKButtonText: translateString("导出"),
@@ -10675,7 +10758,7 @@ function GameModSection({ item, installed }) {
         const pending = profileImportState;
         const inspect = pending.inspect;
         const plan = pending.plan;
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
             strTitle: translateString("确认导入 Mod 配置？"),
             strDescription: `${translateString("配置文件：")}${pending.path}\n` +
                 `${translateString("配置名称：")}${inspect.profile_name || "-"}\n` +
@@ -11464,7 +11547,7 @@ function GameDetailModal(props) {
             }];
     const activeProvider = providerOptions.find((option) => String(option.game_id || "") === String(selectedProviderId || "")) || providerOptions[0];
     return (SP_JSX.jsxs(DFL.Focusable, { ref: detailRootRef, "data-fdc-i18n": "1", noFocusRing: true, onCancel: props.onClose, onButtonDown: handleDetailButton, onGamepadDirection: handleDetailDirection, onCancelActionDescription: "返回", onOKActionDescription: "选择", className: "fdc-detail", "flow-children": "column", children: [SP_JSX.jsx("div", { className: "fdc-detail-backdrop", style: coverUrl ? { backgroundImage: `url("${coverUrl.replace(/"/g, "%22")}")` } : {} }), SP_JSX.jsxs("div", { ref: detailScrollRef, className: "fdc-detail-scroll", children: [SP_JSX.jsxs("div", { className: "fdc-detail-top", children: [SP_JSX.jsxs("div", { className: "fdc-detail-poster", children: [coverUrl ? (SP_JSX.jsx("img", { src: coverUrl, alt: title, onError: () => setImageFailed(true), decoding: "async" })) : (SP_JSX.jsx("div", { className: "fdc-poster-fallback", children: primaryTitle.slice(0, 2) })), props.installed ? (SP_JSX.jsx("div", { className: "fdc-badge fdc-installed fdc-detail-installed", children: "已安装" })) : null] }), SP_JSX.jsxs("div", { className: "fdc-detail-info", children: [SP_JSX.jsx("div", { className: "fdc-detail-eyebrow", children: "freedeckCY 游戏库" }), SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-title", children: primaryTitle }), secondaryTitle ? (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-subtitle", children: secondaryTitle })) : null, SP_JSX.jsxs("div", { className: "fdc-detail-tags", children: [SP_JSX.jsx("span", { children: String(props.item.platform || "pc").toUpperCase() }), SP_JSX.jsx("span", { children: props.item.size_text || "大小未知" }), categoryTags.map((tag) => (SP_JSX.jsx("span", { children: tag }, tag)))] }), SP_JSX.jsx("div", { className: "fdc-detail-description", children: "下载完成后会自动解压并写入 Steam 快捷方式。双网盘资源可以选择更合适的下载源。" })] })] }), SP_JSX.jsxs("div", { className: "fdc-detail-section", children: [SP_JSX.jsx("div", { className: "fdc-detail-section-title", children: "下载源" }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-source-row", "flow-children": "row", children: [providerOptions.map((option) => (SP_JSX.jsxs(DFL.DialogButton, { className: "fdc-source" + (String(activeProvider?.game_id || "") === String(option.game_id || "") ? " fdc-source-active" : ""), onClick: () => setSelectedProviderId(option.game_id), style: { width: "auto", flex: "1 1 180px", minWidth: "160px", padding: "12px 14px", textAlign: "left" }, children: [SP_JSX.jsx("div", { className: "fdc-source-name", children: option.provider_label || "网盘" }), SP_JSX.jsx("div", { className: "fdc-source-meta", children: option.size_text || props.item.size_text || "大小未知" }), SP_JSX.jsx("div", { className: "fdc-source-check", children: String(activeProvider?.game_id || "") === String(option.game_id || "") ? "已选择" : "选择此源" })] }, option.game_id)))] })] }),
- SP_JSX.jsx(GameCommunitySection, { gameId: props.item.game_id }), SP_JSX.jsx(GameSaveVaultSection, { item: props.item }), SP_JSX.jsx(GameLaunchProfileSection, { item: props.item, installed: Boolean(props.installed) }), SP_JSX.jsx(GameModSectionErrorBoundary, { children: SP_JSX.jsx(GameModSection, { item: props.item, installed: Boolean(props.installed) }) })] }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-detail-actions", "flow-children": "row", children: [SP_JSX.jsx(DFL.DialogButton, { className: "fdc-install-button", onClick: () => props.onInstall(activeProvider), disabled: props.busy || props.installed, children: props.installed ? "已安装" : props.busy ? "处理中..." : providerOptions.length > 1 ? `安装（${activeProvider?.provider_label || "网盘"}）` : "安装" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("favorite"), disabled: Boolean(prefBusy), children: favorite ? "已收藏" : "收藏" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("hidden"), disabled: Boolean(prefBusy), children: hidden ? "取消隐藏" : "隐藏" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-secondary-button", onClick: props.onClose, children: "退出" })] })] }));
+ SP_JSX.jsx(DetailSectionErrorBoundary, { title: "玩家评价", errorLabel: "玩家评价加载失败：", outerClassName: "fdc-detail-section fdc-community", panel: false, children: SP_JSX.jsx(GameCommunitySection, { gameId: props.item.game_id }) }), SP_JSX.jsx(DetailSectionErrorBoundary, { title: "存档快照", errorLabel: "存档快照加载失败：", outerClassName: "fdc-detail-section fdc-save-vault", children: SP_JSX.jsx(GameSaveVaultSection, { item: props.item }) }), SP_JSX.jsx(DetailSectionErrorBoundary, { title: "启动配置", errorLabel: "启动配置加载失败：", outerClassName: "fdc-detail-section fdc-launch-profile", children: SP_JSX.jsx(GameLaunchProfileSection, { item: props.item, installed: Boolean(props.installed) }) }), SP_JSX.jsx(GameModSectionErrorBoundary, { children: SP_JSX.jsx(GameModSection, { item: props.item, installed: Boolean(props.installed) }) })] }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-detail-actions", "flow-children": "row", children: [SP_JSX.jsx(DFL.DialogButton, { className: "fdc-install-button", onClick: () => props.onInstall(activeProvider), disabled: props.busy || props.installed, children: props.installed ? "已安装" : props.busy ? "处理中..." : providerOptions.length > 1 ? `安装（${activeProvider?.provider_label || "网盘"}）` : "安装" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("favorite"), disabled: Boolean(prefBusy), children: favorite ? "已收藏" : "收藏" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("hidden"), disabled: Boolean(prefBusy), children: hidden ? "取消隐藏" : "隐藏" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-secondary-button", onClick: props.onClose, children: "退出" })] })] }));
 }
 const LIBRARY_CSS = `
 .fdc-root { scroll-padding-top: 84px; scroll-padding-bottom: 150px; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; --fdc-bg: #0b0f14; --fdc-panel: rgba(18,26,35,0.84); --fdc-line: rgba(255,255,255,0.10); --fdc-text: #f2f6fb; --fdc-muted: #9eacbb; --fdc-accent: #65d6c0; --fdc-blue: #72b8ff; background: radial-gradient(1100px 520px at 50% -20%, #162a33 0%, var(--fdc-bg) 55%); color: var(--fdc-text); }
@@ -11841,7 +11924,9 @@ function LibraryPage({ onClose }) {
     const [category, setCategory] = SP_REACT.useState("");
     const [sort, setSort] = SP_REACT.useState("");
     const [page, setPage] = SP_REACT.useState(1);
-    const [catalog, setCatalog] = SP_REACT.useState({ total: 0, page: 1, page_size: 20, items: [] });
+    const [pageSize, setPageSize] = SP_REACT.useState(DEFAULT_PAGE_SIZE);
+    const [pageSizeReady, setPageSizeReady] = SP_REACT.useState(false);
+    const [catalog, setCatalog] = SP_REACT.useState({ total: 0, page: 1, page_size: DEFAULT_PAGE_SIZE, items: [] });
     const [installed, setInstalled] = SP_REACT.useState({ total: 0, items: [] });
     const [installedUpdates, setInstalledUpdates] = SP_REACT.useState({ updates: [], checked: 0, baselined: 0, message: "", checked_at: 0 });
     const [updatesChecking, setUpdatesChecking] = SP_REACT.useState(false);
@@ -11917,7 +12002,30 @@ function LibraryPage({ onClose }) {
     const busyRef = SP_REACT.useRef("");
     const libraryRootRef = SP_REACT.useRef(null);
     useI18nRoot(libraryRootRef);
-    const pageSize = 30;
+    // 分页数量以设置页为准：轻量读取 panel 状态里的 settings.page_size，失败时回退默认每页 30 条。
+    SP_REACT.useEffect(() => {
+        let cancelled = false;
+        const loadPageSize = async () => {
+            try {
+                const result = await withTimeout(getTianyiPanelState({ poll_mode: PANEL_POLL_MODE_BACKGROUND, visible: false, has_focus: false }), PANEL_REQUEST_TIMEOUT_MS, "读取分页设置超时");
+                if (cancelled)
+                    return;
+                if (result && result.status === "success" && result.data && result.data.settings)
+                    setPageSize(clampPageSize(result.data.settings.page_size));
+            }
+            catch {
+                // 读取设置失败时保持默认每页 30 条，不阻断游戏库加载。
+            }
+            finally {
+                if (!cancelled)
+                    setPageSizeReady(true);
+            }
+        };
+        void loadPageSize();
+        return () => {
+            cancelled = true;
+        };
+    }, []);
     const handleLibraryButton = SP_REACT.useCallback((evt) => {
         const button = Number(evt?.detail?.button || 0);
         const root = libraryRootRef.current;
@@ -12021,7 +12129,7 @@ function LibraryPage({ onClose }) {
             if (catalogRequestRef.current === requestSeq)
                 setLoadingCatalog(false);
         }
-    }, [activeQuery, platform, category, sort, reloadNonce]);
+    }, [activeQuery, platform, category, sort, reloadNonce, pageSize]);
     const loadInstalled = SP_REACT.useCallback(async () => {
         const requestSeq = installedRequestRef.current + 1;
         installedRequestRef.current = requestSeq;
@@ -12239,7 +12347,7 @@ function LibraryPage({ onClose }) {
                 "",
                 ...(data.suggestions || []).map((item) => `• ${item}`),
             ];
-            DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+            showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
                 strTitle: `任务诊断：${data.title || taskViewTitle(task)}`,
                 strDescription: lines.join("\n"),
                 strOKButtonText: "完成",
@@ -12260,7 +12368,7 @@ function LibraryPage({ onClose }) {
         if (!taskId || taskActionBusy)
             return;
         // 只移除任务记录，已下载/已安装文件保留。
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, { strTitle: "确认移除任务", strDescription: `确定移除「${taskViewTitle(task)}」吗？\n\n只移除任务记录，不删除已下载文件。`, strOKButtonText: "确认移除", strCancelButtonText: "取消", onOK: () => {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, { strTitle: "确认移除任务", strDescription: `确定移除「${taskViewTitle(task)}」吗？\n\n只移除任务记录，不删除已下载文件。`, strOKButtonText: "确认移除", strCancelButtonText: "取消", onOK: () => {
                 void runTaskAction("remove", task);
             }, onCancel: () => { } }));
     }, [runTaskAction, taskActionBusy]);
@@ -12436,8 +12544,10 @@ function LibraryPage({ onClose }) {
         }
     }, [loadCatalog, loadInstalled, loadInstalledUpdates, loadMyGames, loadPrefs, loadTasks, loadingCatalog, myKind, tab]);
     SP_REACT.useEffect(() => {
+        if (!pageSizeReady)
+            return;
         void loadCatalog(1);
-    }, [loadCatalog]);
+    }, [loadCatalog, pageSizeReady]);
     SP_REACT.useEffect(() => {
         if (tab !== "installed")
             return;
@@ -12560,7 +12670,7 @@ function LibraryPage({ onClose }) {
             }
             const emulatorText = plan.emulator_info?.name ? `模拟器：${plan.emulator_info.name}` : "PC / Proton";
             const setupText = plan.emulator_info?.setup_hint ? `\n提示：${plan.emulator_info.setup_hint}` : "";
-            DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, { strTitle: `安装 ${plan.game_title || item.title}`, strDescription: `下载：${plan.required_download_human || "未知"} → ${plan.download_dir || "-"}\n` +
+            showFdcModal(SP_JSX.jsx(FdcConfirmModal, { strTitle: `安装 ${plan.game_title || item.title}`, strDescription: `下载：${plan.required_download_human || "未知"} → ${plan.download_dir || "-"}\n` +
                     `安装：${plan.required_install_human || "未知"} → ${plan.install_dir || "-"}\n` +
                     `${emulatorText}${setupText}${preflightWarning}`, strOKButtonText: preflightWarning ? "仍然下载" : "开始下载", strCancelButtonText: "\u53D6\u6D88", onOK: () => {
                     void (async () => {
@@ -12619,7 +12729,7 @@ function LibraryPage({ onClose }) {
                 lines.push("", `可修复 ${repairable.length} 个`);
             if (reinstallable.length > 0)
                 lines.push("", `需重下 ${reinstallable.length} 个，可点下方「重新下载」`);
-            DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, { strTitle: "游戏健康中心", strDescription: lines.join("\n"), strOKButtonText: repairable.length > 0 ? "修复可修复项" : "完成", strMiddleButtonText: reinstallable.length > 0 ? `重新下载（${reinstallable.length}）` : undefined, strCancelButtonText: "关闭", onMiddleButton: () => {
+            showFdcModal(SP_JSX.jsx(FdcConfirmModal, { strTitle: "游戏健康中心", strDescription: lines.join("\n"), strOKButtonText: repairable.length > 0 ? "修复可修复项" : "完成", strMiddleButtonText: reinstallable.length > 0 ? `重新下载（${reinstallable.length}）` : undefined, strCancelButtonText: "关闭", onMiddleButton: () => {
                     if (reinstallable.length === 0)
                         return;
                     void (async () => {
@@ -12718,7 +12828,7 @@ function LibraryPage({ onClose }) {
                 lines.unshift((data.actions || []).length ? "已执行修复。" : "安装完整，无需修复。");
             else
                 lines.unshift("校验发现问题，请打开目录检查。");
-            DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, {
+            showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
                 strTitle: "安装校验",
                 strDescription: lines.join("\n"),
                 strOKButtonText: after.needs_reinstall ? "重新下载" : "完成",
@@ -12742,7 +12852,7 @@ function LibraryPage({ onClose }) {
     const onUninstall = SP_REACT.useCallback((item) => {
         if (busyRef.current)
             return;
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, { strTitle: `卸载 ${item.title}`, strDescription: "\u5C06\u5220\u9664\u5B89\u88C5\u76EE\u5F55\u5E76\u79FB\u9664\u8BB0\u5F55\uFF0C\u662F\u5426\u7EE7\u7EED\uFF1F", strOKButtonText: "\u5378\u8F7D", strCancelButtonText: "\u53D6\u6D88", onOK: () => {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, { strTitle: `卸载 ${item.title}`, strDescription: "\u5C06\u5220\u9664\u5B89\u88C5\u76EE\u5F55\u5E76\u79FB\u9664\u8BB0\u5F55\uFF0C\u662F\u5426\u7EE7\u7EED\uFF1F", strOKButtonText: "\u5378\u8F7D", strCancelButtonText: "\u53D6\u6D88", onOK: () => {
                 void (async () => {
                     if (!beginBusy(item.game_id))
                         return;
@@ -12783,7 +12893,7 @@ function LibraryPage({ onClose }) {
         const installedSize = Number(updateInfo.size_bytes || item.size_bytes || 0);
         const latestSize = Number(updateInfo.latest_size_bytes || item.latest_size_bytes || 0);
         const sizeText = [installedSize > 0 ? `当前 ${formatBytesText(installedSize)}` : "", latestSize > 0 ? `最新 ${formatBytesText(latestSize)}` : ""].filter(Boolean).join(" · ");
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, { strTitle: `更新 ${title}`, strDescription: `检测到 ${latestTitle} 有新版本。\n${sizeText ? `${sizeText}\n` : ""}\n更新会重新下载最新版本并覆盖安装（等同于重新安装）：安装目录里的旧游戏文件会被替换。\n本地存档与云存档不会被删除；更新期间请先退出游戏。\n\n是否开始更新？`, strOKButtonText: "更新", strCancelButtonText: "取消", onOK: () => {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, { strTitle: `更新 ${title}`, strDescription: `检测到 ${latestTitle} 有新版本。\n${sizeText ? `${sizeText}\n` : ""}\n更新会重新下载最新版本并覆盖安装（等同于重新安装）：安装目录里的旧游戏文件会被替换。\n本地存档与云存档不会被删除；更新期间请先退出游戏。\n\n是否开始更新？`, strOKButtonText: "更新", strCancelButtonText: "取消", onOK: () => {
             void (async () => {
                 if (!beginBusy(gameId))
                     return;
@@ -12809,7 +12919,7 @@ function LibraryPage({ onClose }) {
         const targets = installedUpdatableItems;
         if (targets.length === 0 || busyRef.current || updateAllBusy)
             return;
-        DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, { strTitle: `全部更新（${targets.length}）`, strDescription: `将依次重新下载并覆盖安装 ${targets.length} 个有更新的游戏（等同于重新安装）：安装目录里的旧游戏文件会被替换。\n本地存档与云存档不会被删除；更新期间请先退出游戏。\n\n是否开始更新？`, strOKButtonText: "全部更新", strCancelButtonText: "取消", onOK: () => {
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, { strTitle: `全部更新（${targets.length}）`, strDescription: `将依次重新下载并覆盖安装 ${targets.length} 个有更新的游戏（等同于重新安装）：安装目录里的旧游戏文件会被替换。\n本地存档与云存档不会被删除；更新期间请先退出游戏。\n\n是否开始更新？`, strOKButtonText: "全部更新", strCancelButtonText: "取消", onOK: () => {
             void (async () => {
                 if (!beginBusy("update-all"))
                     return;
@@ -12902,7 +13012,7 @@ function LibraryPage({ onClose }) {
     const onOpenDetail = SP_REACT.useCallback((item) => {
         let modal = null;
         try {
-            modal = DFL.showModal(SP_JSX.jsx(GameDetailModal, { item: item, installed: Boolean(item.game_id && installedGameIds.has(item.game_id)), favorite: Boolean(item.game_id && favoriteIds.has(String(item.game_id))), hidden: Boolean(item.game_id && hiddenIds.has(String(item.game_id))), busy: Boolean(busyKey), onToggleFavorite: (next) => onSetFavorite(item, next), onToggleHidden: (next) => onSetHidden(item, next), onInstall: (selectedItem) => {
+            modal = showFdcModal(SP_JSX.jsx(GameDetailModal, { item: item, installed: Boolean(item.game_id && installedGameIds.has(item.game_id)), favorite: Boolean(item.game_id && favoriteIds.has(String(item.game_id))), hidden: Boolean(item.game_id && hiddenIds.has(String(item.game_id))), busy: Boolean(busyKey), onToggleFavorite: (next) => onSetFavorite(item, next), onToggleHidden: (next) => onSetHidden(item, next), onInstall: (selectedItem) => {
                     try {
                         modal?.Close();
                     }
