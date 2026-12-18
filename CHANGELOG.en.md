@@ -1,3 +1,11 @@
+## v0.58.22
+
+- Page size setting now takes effect: the library reads `settings.page_size`, clamped to 20–100 (20/30/50/80/100), removing unreachable 150/200; backend store defaults to 30 and caps at 100; first request falls back to 30 on read failure.
+- i18n dynamic templates: fixed `translateString` matching order (exact/raw full-width phrase → regex → normalized exact → phrase fallback), added templates for market installs, save restore, backup export, update prompts, uninstall confirmations, pagination; removed malformed/duplicate entries; English dynamic templates have zero Chinese leftovers (2809 vectors).
+- Confirm modals are translated in English mode via `FdcConfirmModal`/`showFdcModal`.
+- Community, save snapshot/Web save and launch-profile detail sections now have independent error boundaries.
+- 4463 passed / 10 skipped.
+
 ## v0.58.21
 
 - QAM settings RPC now forwards `auto_restart_steam` / `auto_check_updates`; HTTP settings adds `catalog_url` / `community_nickname`; background update checks can be toggled at runtime without a restart.
