@@ -1741,7 +1741,53 @@ var EN_BASE = {
     "检查 Mod 更新失败：": "Mod update check failed: ",
     "检查 Mod 更新超时": "Checking for mod updates timed out",
     "更新 Mod 超时": "Updating mod timed out",
-    "没有可更新的 Mod": "No mods can be updated"
+    "没有可更新的 Mod": "No mods can be updated",
+    "Mod 配置文件": "Mod Config Files",
+    "Mod 配置编辑器": "Mod Config Editor",
+    "Nexus 下载直链（压缩包）": "Nexus direct download link (archive)",
+    "Nexus 页面链接不支持，请使用 Nexus 下载直链（压缩包）": "Nexus page links are not supported; use a Nexus direct download link (archive).",
+    "仅支持 https 的 Thunderstore 页面链接、GameBanana 下载链接、Nexus 下载直链（压缩包）或直链 zip；不会自动搜索或抓取。": "Only https Thunderstore pages, GameBanana download links, Nexus direct download links (archives), or direct zip links are supported; no automatic searching or crawling.",
+    "仅支持 https 的 Thunderstore 页面链接、GameBanana 下载链接、Nexus 下载直链（压缩包）或直链 zip；不会自动搜索或抓取，请只安装可信来源。": "Only https Thunderstore pages, GameBanana download links, Nexus direct download links (archives), or direct zip links are supported; no automatic searching or crawling, and only install trusted sources.",
+    "仅支持 https 的 Thunderstore 页面链接、GameBanana 下载链接、Nexus 下载直链（压缩包）或直链 zip；请只安装可信来源。": "Only https Thunderstore pages, GameBanana download links, Nexus direct download links (archives), or direct zip links are supported; only install trusted sources.",
+    "作用域：": "Scope: ",
+    "保存": "Save",
+    "保存 Mod 配置失败": "Failed to save Mod config",
+    "保存 Mod 配置超时": "Saving Mod config timed out",
+    "保存会写入游戏目录并先自动备份；不会自动应用或重启游戏。": "Saving writes to the game folder and creates a backup first; changes are not applied and the game is not restarted automatically.",
+    "保存失败：": "Save failed: ",
+    "修改时间：": "Modified: ",
+    "全局": "Global",
+    "只读": "Read-only",
+    "备份数：": "Backups: ",
+    "将用最新备份覆盖当前配置文件，并在恢复前自动备份当前内容；不会自动应用或重启游戏。": "The latest backup will overwrite the current config file, and the current content will be backed up first; changes are not applied and the game is not restarted automatically.",
+    "展开 Mod 配置文件": "Show Mod config files",
+    "已保存配置": "Configuration saved",
+    "已恢复最新备份": "Latest backup restored",
+    "已检查": "Checked",
+    "恢复 Mod 配置备份失败": "Failed to restore Mod config backup",
+    "恢复 Mod 配置备份超时": "Restoring Mod config backup timed out",
+    "恢复失败：": "Restore failed: ",
+    "恢复最新备份": "Restore latest backup",
+    "收起 Mod 配置文件": "Hide Mod config files",
+    "最新备份：": "Latest backup: ",
+    "未保存的修改": "Unsaved changes",
+    "未发现可编辑配置（BepInEx/config、SMAPI Mods/*/config.json、MelonLoader Preferences 等）。": "No editable config files found (BepInEx/config, SMAPI Mods/*/config.json, MelonLoader Preferences, etc.).",
+    "正在读取 Mod 配置文件列表...": "Loading Mod config files...",
+    "正在读取配置内容...": "Loading config content...",
+    "点击文本框后可编辑；保存前会再次确认。": "Click the text box to edit; you will be asked to confirm before saving.",
+    "直接编辑游戏的 Mod 配置文件（如 BepInEx/config、SMAPI Mods/*/config.json、MelonLoader Preferences 等）；保存会写入游戏目录并先自动备份，不会自动应用或重启游戏。": "Edit the game's Mod config files directly (such as BepInEx/config, SMAPI Mods/*/config.json, MelonLoader Preferences, etc.); saving writes to the game folder and creates a backup first, and never applies changes or restarts the game automatically.",
+    "相对路径：": "Relative path: ",
+    "确认保存 Mod 配置？": "Save Mod config?",
+    "确认恢复最新备份？": "Restore latest backup?",
+    "编辑": "Edit",
+    "缺少 Mod 配置标识": "Missing Mod config identifier",
+    "读取 Mod 配置内容失败": "Failed to load Mod config content",
+    "读取 Mod 配置内容超时": "Loading Mod config content timed out",
+    "读取 Mod 配置文件列表失败": "Failed to load Mod config files",
+    "读取 Mod 配置文件列表失败：": "Failed to load Mod config files: ",
+    "读取 Mod 配置文件列表超时": "Loading Mod config files timed out",
+    "读取配置内容失败：": "Failed to load config content: ",
+    "配置内容": "Configuration content"
 };
 var EN = __assign(__assign({}, EN_BASE), EN_MISSING);
 
@@ -2120,6 +2166,10 @@ function translateModalStrings(target) {
     }
     return next;
 }
+// 运行期状态文案（不经 DOM 扫描）：仅英文模式翻译，中文模式保留原文。
+function fdcUiText(value) {
+    return getLanguage() === "en" ? translateString(value) : value;
+}
 function FdcConfirmModal(props) {
     useLanguage();
     return _local_SP_JSX.jsx(DFL.ConfirmModal, translateModalStrings(props));
@@ -2402,6 +2452,10 @@ var checkTianyiGameModGameUpdates = callable("check_tianyi_game_mod_game_updates
 var openTianyiGameModFolder = callable("open_tianyi_game_mod_folder");
 var listTianyiGameModLoaderBackups = callable("list_tianyi_game_mod_loader_backups");
 var restoreTianyiGameModLoaderBackup = callable("restore_tianyi_game_mod_loader_backup");
+var listTianyiGameModConfigs = callable("list_tianyi_game_mod_configs");
+var readTianyiGameModConfig = callable("read_tianyi_game_mod_config");
+var saveTianyiGameModConfig = callable("save_tianyi_game_mod_config");
+var restoreTianyiGameModConfigBackup = callable("restore_tianyi_game_mod_config_backup");
 var scanTianyiGameNativeMods = callable("scan_tianyi_game_native_mods");
 var setTianyiGameNativeModEnabled = callable("set_tianyi_game_native_mod_enabled");
 var uninstallTianyiGameModLoader = callable("uninstall_tianyi_game_mod_loader");
@@ -9317,6 +9371,9 @@ function GameLaunchProfileSection(_a) {
     return (_local_SP_JSX.jsx("div", { className: "fdc-detail-section fdc-launch-profile", children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [_local_SP_JSX.jsxs(DFL.PanelSection, { title: "启动配置", children: [_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "为本游戏单独设置启动参数、Proton 工具与模拟器参数；保存后按安装状态应用。" }) }), loading ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.8 }, children: "读取启动配置中..." }) })) : null, isPc ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "启动参数", description: "PC 启动参数，追加在启动命令之后", placeholder: "例如 -windowed -novid", value: launchArgs, disabled: busy, onChange: function (event) { return setLaunchArgs(getTextFieldValue(event)); } }) })) : null, isPc ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "Proton 工具", description: "auto 为自动检测；none 表示不写 Proton 映射", placeholder: "auto / experimental / GE-Proton9-xx / none", value: protonTool, disabled: busy, onChange: function (event) { return setProtonTool(getTextFieldValue(event)); } }) })) : null, showEmulatorArgs ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "模拟器参数", description: "模拟器额外参数，追加在启动命令中", placeholder: "例如 -fullscreen", value: emulatorArgs, disabled: busy, onChange: function (event) { return setEmulatorArgs(getTextFieldValue(event)); } }) })) : null, showEnvField ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "环境变量", description: "每行一个 KEY=VALUE；仅对模拟器游戏生效", placeholder: "KEY=VALUE，每行一个", value: envText, disabled: busy, onChange: function (event) { return setEnvText(getTextFieldValue(event)); } }) })) : null, _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "备注", description: "可选，仅保存在本机", placeholder: "可选，仅保存在本机", value: notes, disabled: busy, onChange: function (event) { return setNotes(getTextFieldValue(event)); } }) }), _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" }, children: [_local_SP_JSX.jsx(DFL.DialogButton, { onClick: function () { return void onSave(); }, disabled: controlsDisabled, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: saving ? "保存中..." : "保存配置" }), _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onReset, disabled: controlsDisabled, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: resetting ? "恢复中..." : "恢复默认配置" }), _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onShareProfile, disabled: controlsDisabled || !hasLocalProfile, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: "分享到社区" }), _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onToggleSharedProfiles, disabled: controlsDisabled, style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: sharedOpen ? "收起社区配置" : "社区配置" }), error ? (_local_SP_JSX.jsx(DFL.DialogButton, { onClick: function () { return void load(); }, disabled: busy, style: { width: "auto", minWidth: "90px", flex: "0 0 auto" }, children: "重试" })) : null] }) }), !loading && !error && !hasLocalProfile ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75 }, children: "先保存本机配置后再分享" }) })) : null, statusText ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: statusColor, wordBreak: "break-word" }, children: statusText }) })) : null] }), sharedSection] }) }));
 }
 var MOD_PICK_START_PATH = "/home/deck/Downloads";
+// Mod 自动更新检查：同一会话内最多每 5 分钟自动检查一次（手动检查不受限）。
+var MOD_UPDATE_AUTO_CHECK_INTERVAL_MS = 5 * 60 * 1000;
+var modUpdateAutoCheckSession = { gameId: "", checkedAt: 0 };
 // 与后端 mod_archive.SUPPORTED_EXTENSIONS 保持一致；长后缀在前，便于阅读。
 var MOD_ARCHIVE_SUFFIXES = [".tar.gz", ".tgz", ".zip", ".tar", ".7z", ".rar"];
 function isGameModArchivePath(path) {
@@ -9644,6 +9701,17 @@ function gameModIsGamebananaUrl(rawUrl) {
     var host = gameModUrlHost(rawUrl);
     return host === "gamebanana.com" || host.endsWith(".gamebanana.com");
 }
+// 只识别 N 网文件下载直链（*.nexusmods.com / *.nexus-cdn.com 且路径为压缩包）；
+// 普通 Mod 页面链接不属于可安装来源，仍由后端 mod_source 校验拒绝。
+function gameModIsNexusUrl(rawUrl) {
+    var host = gameModUrlHost(rawUrl);
+    return host === "nexusmods.com" || host.endsWith(".nexusmods.com")
+        || host === "nexus-cdn.com" || host.endsWith(".nexus-cdn.com");
+}
+function gameModUrlIsArchivePath(pathname) {
+    var path = String(pathname || "").toLowerCase();
+    return [".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz", ".tar.bz2", ".tar.xz"].some(function (suffix) { return path.endsWith(suffix); });
+}
 function gameModSourceLabel(source) {
     if (!source)
         return "";
@@ -9773,6 +9841,9 @@ function validateGameModSourceUrl(rawValue) {
     }
     if (!parsed || parsed.protocol !== "https:" || !parsed.hostname)
         return { ok: false, value: value, error: "链接格式无效，请检查后重试" };
+    // 只支持 N 网压缩包直链；Nexus 页面 / 下载页链接不能直接安装（后端 mod_source 同样拒绝）。
+    if (gameModIsNexusUrl(value) && !gameModUrlIsArchivePath(parsed.pathname))
+        return { ok: false, value: value, error: "Nexus 页面链接不支持，请使用 Nexus 下载直链（压缩包）" };
     return { ok: true, value: value, error: "" };
 }
 function gameModUrlKindText(rawUrl) {
@@ -9788,6 +9859,8 @@ function gameModUrlKindText(rawUrl) {
     catch (_a) {
         pathname = "";
     }
+    if (gameModIsNexusUrl(text) && gameModUrlIsArchivePath(pathname))
+        return "Nexus 下载直链（压缩包）";
     if (pathname.endsWith(".zip"))
         return "直链 zip";
     return "";
@@ -10294,6 +10367,119 @@ function gameModDependencyIssueRows(report, modNameOf, keyPrefix, limit) {
         rows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "11px", opacity: 0.7 }, children: ["\u2026\u53E6\u6709 ".concat(total - shown, " \u4E2A"), " 依赖问题"] }) }, "".concat(keyPrefix, "_more")));
     }
     return rows;
+}
+// ===== Mod 配置文件编辑器（list / read / save / restore）数据归一化 =====
+function normalizeGameModConfigWarnings(value) {
+    var list = Array.isArray(value) ? value : (typeof value === "string" ? [value] : []);
+    var warnings = [];
+    for (var _i = 0, list_5 = list; _i < list_5.length; _i++) {
+        var entry = list_5[_i];
+        var text = String(entry || "").trim();
+        if (text && !warnings.includes(text))
+            warnings.push(text);
+    }
+    return warnings;
+}
+function normalizeGameModConfigItem(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+        return null;
+    var data = value;
+    var id = String(data.id || data.config_id || "").trim();
+    if (!id)
+        return null;
+    var rawScope = String(data.scope || "").trim().toLowerCase();
+    var modName = String(data.mod_name || "").trim();
+    var modId = String(data.mod_id || "").trim();
+    // 后端约定 scope=mod 才是 Mod 作用域（其余 game/global 都按全局展示）。
+    var isModScope = rawScope === "mod" || (!rawScope && Boolean(modName || modId));
+    var rawSize = Number(data.size_bytes);
+    var rawBackups = Number(data.backup_count);
+    var rawMtime = data.mtime;
+    return {
+        id: id,
+        name: String(data.name || data.path || id).trim() || id,
+        path: String(data.path || "").trim(),
+        format: String(data.format || "").trim().toLowerCase() || "text",
+        size_bytes: Number.isFinite(rawSize) && rawSize > 0 ? Math.floor(rawSize) : 0,
+        mtime: rawMtime === undefined || rawMtime === null ? "" : rawMtime,
+        scope: isModScope ? "mod" : "global",
+        mod_id: modId,
+        mod_name: modName,
+        backup_count: Number.isFinite(rawBackups) && rawBackups > 0 ? Math.floor(rawBackups) : 0,
+        editable: Boolean(data.editable),
+    };
+}
+function normalizeGameModConfigBackupEntry(value) {
+    var _a, _b;
+    if (!value || typeof value !== "object" || Array.isArray(value))
+        return null;
+    var id = String(value.id || value.backup_id || value.name || "").trim();
+    var rawSize = Number(value.size_bytes);
+    return {
+        id: id,
+        created_at: (_b = (_a = value.created_at) !== null && _a !== void 0 ? _a : value.created) !== null && _b !== void 0 ? _b : "",
+        size_bytes: Number.isFinite(rawSize) && rawSize > 0 ? Math.floor(rawSize) : 0,
+    };
+}
+function gameModConfigBackupTimeValue(value) {
+    var raw = value && typeof value === "object" ? value.created_at : value;
+    var numeric = Number(raw);
+    if (raw !== "" && raw !== null && raw !== undefined && Number.isFinite(numeric) && numeric > 0)
+        return numeric < 1e12 ? numeric * 1000 : numeric;
+    var parsed = Date.parse(String(raw !== null && raw !== void 0 ? raw : ""));
+    return Number.isNaN(parsed) ? 0 : parsed;
+}
+function normalizeGameModConfigBackups(value) {
+    var backups = [];
+    for (var _i = 0, _a = Array.isArray(value) ? value : []; _i < _a.length; _i++) {
+        var entry = _a[_i];
+        var backup = normalizeGameModConfigBackupEntry(entry);
+        if (backup)
+            backups.push(backup);
+    }
+    // 最新备份在前；恢复按钮默认使用第一条（created_at 缺失时保持后端顺序）。
+    backups.sort(function (left, right) { return gameModConfigBackupTimeValue(right) - gameModConfigBackupTimeValue(left); });
+    return backups;
+}
+function normalizeGameModConfigList(value) {
+    var data = value && typeof value === "object" ? value : {};
+    var items = [];
+    var seen = new Set();
+    for (var _i = 0, _a = Array.isArray(data.items) ? data.items : []; _i < _a.length; _i++) {
+        var entry = _a[_i];
+        var item = normalizeGameModConfigItem(entry);
+        if (!item || seen.has(item.id))
+            continue;
+        seen.add(item.id);
+        items.push(item);
+    }
+    return {
+        game_id: String(data.game_id || "").trim(),
+        game_root: String(data.game_root || "").trim(),
+        items: items,
+        warnings: normalizeGameModConfigWarnings(data.warnings),
+        message: String(data.message || "").trim(),
+    };
+}
+function normalizeGameModConfigRead(value) {
+    var data = value && typeof value === "object" ? value : {};
+    var rawConfig = data.config && typeof data.config === "object" && !Array.isArray(data.config) ? data.config : {};
+    var item = normalizeGameModConfigItem(rawConfig);
+    var text = typeof rawConfig.text === "string"
+        ? rawConfig.text
+        : (rawConfig.text === undefined || rawConfig.text === null ? "" : String(rawConfig.text));
+    return {
+        config: Object.assign({}, item || {}, { text: text }),
+        backups: normalizeGameModConfigBackups(data.backups !== undefined ? data.backups : data.items),
+        message: String(data.message || "").trim(),
+    };
+}
+function gameModConfigFormatLabel(format) {
+    var key = String(format || "").trim().toLowerCase();
+    var labels = { json: "JSON", cfg: "CFG", ini: "INI", toml: "TOML", yaml: "YAML", yml: "YAML", text: "TEXT", txt: "TEXT" };
+    if (Object.prototype.hasOwnProperty.call(labels, key))
+        return labels[key];
+    return key ? key.toUpperCase() : "TEXT";
 }
 function normalizeThunderstoreCommunity(value) {
     if (!value || typeof value !== "object")
@@ -13033,6 +13219,333 @@ function SteamWorkshopModal(props) {
                 _local_SP_JSX.jsx("div", { style: infoStyle, children: "工坊内容由 Steam 客户端订阅 / 下载；本插件只提供浏览与跳转，不修改游戏文件。" }),
             ], false) }) }));
 }
+// Mod 配置文件编辑器：读取 / 编辑 / 保存（先确认）/ 恢复最新备份（先确认）。
+// 使用原生 textarea 保留换行并支持内部滚动；外层 Focusable 负责手柄聚焦，
+// 点击或激活后把键盘焦点交给 textarea，保存 / 恢复期间禁用输入。
+function ModConfigEditorModal(props) {
+    var _this = this;
+    var _a, _b;
+    var rootRef = SP_REACT.useRef(null);
+    useI18nRoot(rootRef);
+    var gameId = String((props === null || props === void 0 ? void 0 : props.gameId) || "").trim();
+    var baseConfig = (props === null || props === void 0 ? void 0 : props.config) && typeof props.config === "object" ? props.config : {};
+    var configId = String(baseConfig.id || "").trim();
+    var baseConfigRef = SP_REACT.useRef(baseConfig);
+    baseConfigRef.current = baseConfig;
+    var _c = SP_REACT.useState(true), loading = _c[0], setLoading = _c[1];
+    var _d = SP_REACT.useState(""), loadError = _d[0], setLoadError = _d[1];
+    var _e = SP_REACT.useState(""), text = _e[0], setText = _e[1];
+    var _f = SP_REACT.useState(""), originalText = _f[0], setOriginalText = _f[1];
+    var _g = SP_REACT.useState([]), backups = _g[0], setBackups = _g[1];
+    var _h = SP_REACT.useState(baseConfig), editorConfig = _h[0], setEditorConfig = _h[1];
+    var _j = SP_REACT.useState(""), busy = _j[0], setBusy = _j[1];
+    var _k = SP_REACT.useState(""), actionError = _k[0], setActionError = _k[1];
+    var _l = SP_REACT.useState(""), notice = _l[0], setNotice = _l[1];
+    var readSeqRef = SP_REACT.useRef(0);
+    var mountedRef = SP_REACT.useRef(true);
+    var busyRef = SP_REACT.useRef(false);
+    var textareaRef = SP_REACT.useRef(null);
+    SP_REACT.useEffect(function () {
+        mountedRef.current = true;
+        return function () {
+            mountedRef.current = false;
+            readSeqRef.current += 1;
+        };
+    }, []);
+    var closeModal = SP_REACT.useCallback(function () {
+        if (busyRef.current)
+            return;
+        try {
+            if (typeof (props === null || props === void 0 ? void 0 : props.onClose) === "function")
+                props.onClose();
+        }
+        catch (_a) {
+            // 忽略关闭失败。
+        }
+    }, [props === null || props === void 0 ? void 0 : props.onClose]);
+    var focusTextarea = SP_REACT.useCallback(function () {
+        var _a, _b;
+        try {
+            (_b = (_a = textareaRef.current) === null || _a === void 0 ? void 0 : _a.focus) === null || _b === void 0 ? void 0 : _b.call(_a);
+        }
+        catch (_c) {
+            // 忽略聚焦失败。
+        }
+    }, []);
+    var loadConfig = SP_REACT.useCallback(function (silent) { return __awaiter(_this, void 0, void 0, function () {
+        var requestSeq, result, normalized, err_63;
+        return __generator(this, function (_a) {
+            switch (_a.label) {
+                case 0:
+                    if (!gameId || !configId) {
+                        setLoading(false);
+                        setLoadError(fdcUiText("缺少 Mod 配置标识"));
+                        return [2 /*return*/];
+                    }
+                    requestSeq = readSeqRef.current + 1;
+                    readSeqRef.current = requestSeq;
+                    if (!silent) {
+                        setLoading(true);
+                        setLoadError("");
+                    }
+                    _a.label = 1;
+                case 1:
+                    _a.trys.push([1, 3, 4, 5]);
+                    return [4 /*yield*/, withTimeout(readTianyiGameModConfig({ game_id: gameId, config_id: configId }), 15000, "读取 Mod 配置内容超时")];
+                case 2:
+                    result = _a.sent();
+                    if (!result || result.status !== "success")
+                        throw new Error((result && result.message) || "读取 Mod 配置内容失败");
+                    if (!mountedRef.current || readSeqRef.current !== requestSeq)
+                        return [2 /*return*/];
+                    normalized = normalizeGameModConfigRead(result.data);
+                    setEditorConfig(Object.assign({}, baseConfigRef.current, normalized.config));
+                    setText(normalized.config.text);
+                    setOriginalText(normalized.config.text);
+                    setBackups(normalized.backups);
+                    setLoadError("");
+                    return [3 /*break*/, 5];
+                case 3:
+                    err_63 = _a.sent();
+                    if (!mountedRef.current || readSeqRef.current !== requestSeq)
+                        return [2 /*return*/];
+                    if (!silent)
+                        setLoadError(errorText(err_63));
+                    return [3 /*break*/, 5];
+                case 4:
+                    if (!silent && mountedRef.current && readSeqRef.current === requestSeq)
+                        setLoading(false);
+                    return [7 /*endfinally*/];
+                case 5: return [2 /*return*/];
+            }
+        });
+    }); }, [configId, gameId]);
+    SP_REACT.useEffect(function () {
+        void loadConfig(false);
+    }, [loadConfig]);
+    var onTextChange = SP_REACT.useCallback(function (event) {
+        var value = event && event.target ? event.target.value : "";
+        setText(typeof value === "string" ? value : String(value !== null && value !== void 0 ? value : ""));
+        setActionError("");
+        setNotice("");
+    }, []);
+    var doSave = SP_REACT.useCallback(function () { return __awaiter(_this, void 0, void 0, function () {
+        var result, payload, returned, normalizedReturned_1, err_64;
+        return __generator(this, function (_a) {
+            switch (_a.label) {
+                case 0:
+                    if (!gameId || !configId || busyRef.current || loading || loadError)
+                        return [2 /*return*/];
+                    busyRef.current = true;
+                    setBusy("save");
+                    setActionError("");
+                    setNotice("");
+                    _a.label = 1;
+                case 1:
+                    _a.trys.push([1, 4, 5, 6]);
+                    return [4 /*yield*/, withTimeout(saveTianyiGameModConfig({ game_id: gameId, config_id: configId, text: text }), 20000, "保存 Mod 配置超时")];
+                case 2:
+                    result = _a.sent();
+                    if (!result || result.status !== "success")
+                        throw new Error((result && result.message) || "保存 Mod 配置失败");
+                    if (!mountedRef.current)
+                        return [2 /*return*/];
+                    payload = (result.data && typeof result.data === "object") ? result.data : {};
+                    returned = payload.config && typeof payload.config === "object" ? payload.config : {};
+                    normalizedReturned_1 = normalizeGameModConfigItem(returned);
+                    if (normalizedReturned_1)
+                        setEditorConfig(function (previous) { return Object.assign({}, previous, normalizedReturned_1); });
+                    setOriginalText(text);
+                    setNotice(String(payload.message || "").trim() || fdcUiText("已保存配置"));
+                    // 重新读取一次，刷新备份清单（备份数 / 恢复最新备份按钮）与服务端正文。
+                    return [4 /*yield*/, loadConfig(true)];
+                case 3:
+                    // 重新读取一次，刷新备份清单（备份数 / 恢复最新备份按钮）与服务端正文。
+                    _a.sent();
+                    if (!mountedRef.current)
+                        return [2 /*return*/];
+                    try {
+                        if (typeof (props === null || props === void 0 ? void 0 : props.onSaved) === "function")
+                            props.onSaved();
+                    }
+                    catch (_b) {
+                        // 忽略列表刷新失败；编辑器内已显示保存成功。
+                    }
+                    return [3 /*break*/, 6];
+                case 4:
+                    err_64 = _a.sent();
+                    if (!mountedRef.current)
+                        return [2 /*return*/];
+                    setActionError(fdcUiText("保存失败：") + errorText(err_64));
+                    return [3 /*break*/, 6];
+                case 5:
+                    busyRef.current = false;
+                    if (mountedRef.current)
+                        setBusy("");
+                    return [7 /*endfinally*/];
+                case 6: return [2 /*return*/];
+            }
+        });
+    }); }, [configId, gameId, loadConfig, loadError, loading, props === null || props === void 0 ? void 0 : props.onSaved, text]);
+    var confirmSave = SP_REACT.useCallback(function () {
+        if (loading || loadError || busyRef.current)
+            return;
+        var name = String(editorConfig.name || baseConfig.name || configId).trim();
+        var path = String(editorConfig.path || baseConfig.path || "").trim();
+        showFdcModal(_local_SP_JSX.jsx(FdcConfirmModal, {
+            strTitle: "确认保存 Mod 配置？",
+            strDescription: "\u4FDD\u5B58\u4F1A\u5199\u5165\u6E38\u620F\u76EE\u5F55\u5E76\u5148\u81EA\u52A8\u5907\u4EFD\uFF1B\u4E0D\u4F1A\u81EA\u52A8\u5E94\u7528\u6216\u91CD\u542F\u6E38\u620F\u3002\n".concat(name).concat(path ? "\n" + path : ""),
+            strOKButtonText: "保存",
+            strCancelButtonText: "取消",
+            onOK: function () {
+                void doSave();
+            },
+            onCancel: function () { },
+        }));
+    }, [baseConfig.name, baseConfig.path, configId, doSave, editorConfig.name, editorConfig.path, loadError, loading]);
+    var doRestoreLatest = SP_REACT.useCallback(function (latestBackup) { return __awaiter(_this, void 0, void 0, function () {
+        var backupId, payload, result, data, err_65;
+        return __generator(this, function (_a) {
+            switch (_a.label) {
+                case 0:
+                    if (!gameId || !configId || busyRef.current || loading || loadError)
+                        return [2 /*return*/];
+                    backupId = String((latestBackup && latestBackup.id) || "").trim();
+                    busyRef.current = true;
+                    setBusy("restore");
+                    setActionError("");
+                    setNotice("");
+                    _a.label = 1;
+                case 1:
+                    _a.trys.push([1, 4, 5, 6]);
+                    payload = { game_id: gameId, config_id: configId };
+                    if (backupId)
+                        payload.backup_id = backupId;
+                    return [4 /*yield*/, withTimeout(restoreTianyiGameModConfigBackup(payload), 30000, "恢复 Mod 配置备份超时")];
+                case 2:
+                    result = _a.sent();
+                    if (!result || result.status !== "success")
+                        throw new Error((result && result.message) || "恢复 Mod 配置备份失败");
+                    if (!mountedRef.current)
+                        return [2 /*return*/];
+                    data = (result.data && typeof result.data === "object") ? result.data : {};
+                    setNotice(String(data.message || "").trim() || fdcUiText("已恢复最新备份"));
+                    // 恢复后重新读取，拿到恢复后的正文与最新备份清单。
+                    return [4 /*yield*/, loadConfig(true)];
+                case 3:
+                    // 恢复后重新读取，拿到恢复后的正文与最新备份清单。
+                    _a.sent();
+                    if (!mountedRef.current)
+                        return [2 /*return*/];
+                    try {
+                        if (typeof (props === null || props === void 0 ? void 0 : props.onSaved) === "function")
+                            props.onSaved();
+                    }
+                    catch (_b) {
+                        // 忽略列表刷新失败；编辑器内已显示恢复成功。
+                    }
+                    return [3 /*break*/, 6];
+                case 4:
+                    err_65 = _a.sent();
+                    if (!mountedRef.current)
+                        return [2 /*return*/];
+                    setActionError(fdcUiText("恢复失败：") + errorText(err_65));
+                    return [3 /*break*/, 6];
+                case 5:
+                    busyRef.current = false;
+                    if (mountedRef.current)
+                        setBusy("");
+                    return [7 /*endfinally*/];
+                case 6: return [2 /*return*/];
+            }
+        });
+    }); }, [configId, gameId, loadConfig, loadError, loading, props === null || props === void 0 ? void 0 : props.onSaved]);
+    var confirmRestoreLatest = SP_REACT.useCallback(function () {
+        if (loading || loadError || busyRef.current)
+            return;
+        if (backups.length === 0 && !(Number(editorConfig.backup_count || baseConfig.backup_count || 0) > 0))
+            return;
+        var latest = backups.length > 0 ? backups[0] : null;
+        var timeText = latest ? formatBackupTimeText(latest.created_at) : "";
+        var path = String(editorConfig.path || baseConfig.path || "").trim();
+        var detailLines = [
+            "将用最新备份覆盖当前配置文件，并在恢复前自动备份当前内容；不会自动应用或重启游戏。",
+            path,
+            timeText ? "\u6700\u65B0\u5907\u4EFD\uFF1A".concat(timeText) : "",
+        ].filter(Boolean);
+        showFdcModal(_local_SP_JSX.jsx(FdcConfirmModal, {
+            strTitle: "确认恢复最新备份？",
+            strDescription: detailLines.join("\n"),
+            strOKButtonText: "恢复",
+            strCancelButtonText: "取消",
+            onOK: function () {
+                void doRestoreLatest(latest);
+            },
+            onCancel: function () { },
+        }));
+    }, [backups, baseConfig.backup_count, baseConfig.path, doRestoreLatest, editorConfig.backup_count, editorConfig.path, loadError, loading]);
+    var formatLabel = gameModConfigFormatLabel(editorConfig.format || baseConfig.format);
+    var sizeText = formatBytesText(editorConfig.size_bytes !== undefined ? editorConfig.size_bytes : baseConfig.size_bytes);
+    var scopeName = editorConfig.scope === "mod" ? String(editorConfig.mod_name || editorConfig.mod_id || "").trim() : "";
+    var backupCount = Math.max(backups.length, Number((_b = (_a = editorConfig.backup_count) !== null && _a !== void 0 ? _a : baseConfig.backup_count) !== null && _b !== void 0 ? _b : 0) || 0);
+    var textareaDisabled = Boolean(busy) || loading;
+    var dirty = !loading && !loadError && text !== originalText;
+    var chipStyle = { display: "inline-flex", alignItems: "center", gap: "4px", padding: "2px 8px", borderRadius: "999px", fontSize: "10px", color: "#dbe6f2", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)" };
+    var infoStyle = { fontSize: "11px", lineHeight: 1.5, color: "#9eacbb", wordBreak: "break-word" };
+    var okStyle = { fontSize: "11px", lineHeight: 1.5, color: "#9fe6a8", wordBreak: "break-word" };
+    var errorStyle = { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" };
+    var warnStyle = { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" };
+    var buttonStyle = { width: "auto", minWidth: "96px", flex: "0 0 auto" };
+    var rowStyle = { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" };
+    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-mod-config-editor", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(780px, 94vw)", maxHeight: "78vh", overflowY: "auto", padding: "4px 2px 10px", fontSize: "12px", color: "#eaf2fa", boxSizing: "border-box" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
+                _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", minWidth: 0 }, children: [
+                        _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "13px", fontWeight: 700, minWidth: 0, wordBreak: "break-word" }, children: editorConfig.name || baseConfig.name || configId }),
+                        dirty ? (_local_SP_JSX.jsx("span", { style: warnStyle, children: "未保存的修改" })) : null,
+                    ] }),
+                _local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.5 }, children: [
+                        _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "路径：" }),
+                        _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-all", opacity: 0.86 }, children: editorConfig.path || baseConfig.path || "-" }),
+                    ] }),
+                _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", fontSize: "11px", lineHeight: 1.45 }, children: [
+                        _local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "格式：" }),
+                        _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: chipStyle, children: formatLabel }),
+                        _local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "大小：" }),
+                        _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { opacity: 0.86 }, children: sizeText }),
+                        _local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "作用域：" }),
+                        scopeName
+                            ? (_local_SP_JSX.jsxs("span", { style: chipStyle, children: [_local_SP_JSX.jsx("span", { children: "Mod" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: scopeName })] }))
+                            : (_local_SP_JSX.jsx("span", { style: chipStyle, children: "全局" })),
+                        _local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "备份数：" }),
+                        _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { opacity: 0.86 }, children: String(backupCount) }),
+                    ] }),
+                _local_SP_JSX.jsx("div", { style: infoStyle, children: "保存会写入游戏目录并先自动备份；不会自动应用或重启游戏。" }),
+                loading ? (_local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.8 }, children: "正在读取配置内容..." })) : null,
+                loadError ? (_local_SP_JSX.jsxs("div", { className: "fdc-mod-config-editor-load-error", style: { display: "flex", flexDirection: "column", gap: "8px", width: "100%" }, children: [
+                        _local_SP_JSX.jsxs("div", { style: errorStyle, children: ["读取配置内容失败：", _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: loadError })] }),
+                        _local_SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                                _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-config-retry", onClick: function () { return void loadConfig(false); }, disabled: loading, style: buttonStyle, children: loading ? "刷新中..." : "重试" }),
+                                _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-config-close", onClick: closeModal, disabled: Boolean(busy), style: buttonStyle, children: "关闭" }),
+                            ] }),
+                    ] })) : null,
+                !loading && !loadError ? (_local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
+                        _local_SP_JSX.jsx(DFL.Focusable, { className: "fdc-mod-config-editor-field", onClick: focusTextarea, onActivate: focusTextarea, style: { display: "flex", flexDirection: "column", gap: "4px", width: "100%", padding: "6px", border: "1px solid rgba(255,255,255,0.16)", borderRadius: "8px", background: "rgba(0,0,0,0.18)", boxSizing: "border-box" }, children: [
+                                _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", fontSize: "10px", opacity: 0.78 }, children: [
+                                        _local_SP_JSX.jsx("span", { children: "配置内容" }),
+                                        _local_SP_JSX.jsx("span", { style: { opacity: 0.75 }, children: "点击文本框后可编辑；保存前会再次确认。" }),
+                                    ] }),
+                                _local_SP_JSX.jsx("textarea", { ref: textareaRef, className: "fdc-mod-config-textarea", "data-fdc-i18n-skip": "1", "aria-label": fdcUiText("配置内容"), value: text, disabled: textareaDisabled, readOnly: textareaDisabled, spellCheck: false, autoCapitalize: "off", autoCorrect: "off", autoComplete: "off", wrap: "off", rows: 14, onChange: onTextChange, style: { width: "100%", minHeight: "220px", maxHeight: "42vh", boxSizing: "border-box", resize: "vertical", overflowY: "auto", overflowX: "auto", whiteSpace: "pre", fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", fontSize: "12px", lineHeight: 1.55, tabSize: 2, color: "#eaf2fa", background: "rgba(7,12,18,0.95)", border: "1px solid rgba(255,255,255,0.14)", borderRadius: "8px", padding: "10px 12px", outline: "none", opacity: textareaDisabled ? 0.65 : 1, cursor: textareaDisabled ? "not-allowed" : "text" } }),
+                            ] }),
+                        actionError ? (_local_SP_JSX.jsx("div", { className: "fdc-mod-config-editor-error", "data-fdc-i18n-skip": "1", style: errorStyle, children: actionError })) : null,
+                        notice ? (_local_SP_JSX.jsx("div", { className: "fdc-mod-config-editor-notice", "data-fdc-i18n-skip": "1", style: okStyle, children: notice })) : null,
+                        backups.length > 0 && backups[0] ? (_local_SP_JSX.jsxs("div", { style: infoStyle, children: ["最新备份：", _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: formatBackupTimeText(backups[0].created_at) || "-" })] })) : null,
+                        _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-config-editor-actions", "flow-children": "row", style: rowStyle, children: [
+                                _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-config-save", onClick: confirmSave, disabled: textareaDisabled, style: buttonStyle, children: busy === "save" ? "保存中..." : "保存" }),
+                                backupCount > 0 ? (_local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-config-restore", onClick: confirmRestoreLatest, disabled: textareaDisabled, style: buttonStyle, children: busy === "restore" ? "恢复中..." : "恢复最新备份" })) : null,
+                                _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-config-close", onClick: closeModal, disabled: Boolean(busy), style: buttonStyle, children: "关闭" }),
+                            ] }),
+                    ] })) : null,
+            ] }) }));
+}
 var GameModSectionErrorBoundary = /** @class */ (function (_super) {
     __extends(GameModSectionErrorBoundary, _super);
     function GameModSectionErrorBoundary(props) {
@@ -13203,25 +13716,45 @@ function GameModSection(_a) {
     var _19 = SP_REACT.useState(""), modUpdateMessage = _19[0], setModUpdateMessage = _19[1];
     var modUpdateCheckRef = SP_REACT.useRef(false);
     var modUpdateBusyRef = SP_REACT.useRef(false);
+    // 自动更新检查的轻量状态与请求序号（旧响应 / 卸载后不再写 UI 状态）。
+    var _20 = SP_REACT.useState(""), modAutoCheckState = _20[0], setModAutoCheckState = _20[1];
+    var modUpdateAutoCheckRef = SP_REACT.useRef(false);
+    var modUpdateSeqRef = SP_REACT.useRef(0);
+    var modUpdateGameRef = SP_REACT.useRef(gameId);
+    var modUpdateMountedRef = SP_REACT.useRef(true);
+    modUpdateGameRef.current = gameId;
     // 从链接安装（Thunderstore 页面 / 直链 zip）：输入区开关、草稿、忙碌与错误。
-    var _20 = SP_REACT.useState(false), urlInstallOpen = _20[0], setUrlInstallOpen = _20[1];
-    var _21 = SP_REACT.useState(""), urlDraft = _21[0], setUrlDraft = _21[1];
-    var _22 = SP_REACT.useState(false), urlBusy = _22[0], setUrlBusy = _22[1];
-    var _23 = SP_REACT.useState(""), urlValidation = _23[0], setUrlValidation = _23[1];
-    var _24 = SP_REACT.useState(""), urlError = _24[0], setUrlError = _24[1];
+    var _21 = SP_REACT.useState(false), urlInstallOpen = _21[0], setUrlInstallOpen = _21[1];
+    var _22 = SP_REACT.useState(""), urlDraft = _22[0], setUrlDraft = _22[1];
+    var _23 = SP_REACT.useState(false), urlBusy = _23[0], setUrlBusy = _23[1];
+    var _24 = SP_REACT.useState(""), urlValidation = _24[0], setUrlValidation = _24[1];
+    var _25 = SP_REACT.useState(""), urlError = _25[0], setUrlError = _25[1];
     // Mod 配置导出/导入（JSON 文件）：导出路径留空自动；导入先 inspect 摘要再 plan。
-    var _25 = SP_REACT.useState(""), profileExportPath = _25[0], setProfileExportPath = _25[1];
-    var _26 = SP_REACT.useState(false), profileExportBusy = _26[0], setProfileExportBusy = _26[1];
-    var _27 = SP_REACT.useState(""), profileExportError = _27[0], setProfileExportError = _27[1];
-    var _28 = SP_REACT.useState(""), profileExportValidation = _28[0], setProfileExportValidation = _28[1];
-    var _29 = SP_REACT.useState(null), profileExportResult = _29[0], setProfileExportResult = _29[1];
-    var _30 = SP_REACT.useState(""), profileImportBusy = _30[0], setProfileImportBusy = _30[1];
-    var _31 = SP_REACT.useState(""), profileImportError = _31[0], setProfileImportError = _31[1];
-    var _32 = SP_REACT.useState(""), profileImportValidation = _32[0], setProfileImportValidation = _32[1];
-    var _33 = SP_REACT.useState(null), profileImportState = _33[0], setProfileImportState = _33[1];
-    var _34 = SP_REACT.useState(null), profileImportResult = _34[0], setProfileImportResult = _34[1];
+    var _26 = SP_REACT.useState(""), profileExportPath = _26[0], setProfileExportPath = _26[1];
+    var _27 = SP_REACT.useState(false), profileExportBusy = _27[0], setProfileExportBusy = _27[1];
+    var _28 = SP_REACT.useState(""), profileExportError = _28[0], setProfileExportError = _28[1];
+    var _29 = SP_REACT.useState(""), profileExportValidation = _29[0], setProfileExportValidation = _29[1];
+    var _30 = SP_REACT.useState(null), profileExportResult = _30[0], setProfileExportResult = _30[1];
+    var _31 = SP_REACT.useState(""), profileImportBusy = _31[0], setProfileImportBusy = _31[1];
+    var _32 = SP_REACT.useState(""), profileImportError = _32[0], setProfileImportError = _32[1];
+    var _33 = SP_REACT.useState(""), profileImportValidation = _33[0], setProfileImportValidation = _33[1];
+    var _34 = SP_REACT.useState(null), profileImportState = _34[0], setProfileImportState = _34[1];
+    var _35 = SP_REACT.useState(null), profileImportResult = _35[0], setProfileImportResult = _35[1];
+    // Mod 配置文件（BepInEx/config、SMAPI Mods/*/config.json 等）列表 / 编辑器状态。
+    var _36 = SP_REACT.useState(false), modConfigsOpen = _36[0], setModConfigsOpen = _36[1];
+    var _37 = SP_REACT.useState(false), modConfigsLoading = _37[0], setModConfigsLoading = _37[1];
+    var _38 = SP_REACT.useState(""), modConfigsError = _38[0], setModConfigsError = _38[1];
+    var _39 = SP_REACT.useState(null), modConfigsData = _39[0], setModConfigsData = _39[1];
+    var modConfigsSeqRef = SP_REACT.useRef(0);
+    var modConfigsDataRef = SP_REACT.useRef(null);
+    var modConfigsGameRef = SP_REACT.useRef(gameId);
+    var modConfigsMountedRef = SP_REACT.useRef(true);
+    modConfigsGameRef.current = gameId;
+    // 提前声明：doUpdateOneMod / doUpdateAllMods 的 useCallback 依赖数组会立即求值，
+    // 若仍留在后面会出现 "Cannot access 'canManage' before initialization"（游戏详情 Mod 区整块崩溃）。
+    var canManage = Boolean(gameId) && Boolean(installed);
     var load = SP_REACT.useCallback(function () { return __awaiter(_this, void 0, void 0, function () {
-        var result, payload, normalized, profileResult, err_63;
+        var result, payload, normalized, profileResult, err_66;
         return __generator(this, function (_b) {
             switch (_b.label) {
                 case 0:
@@ -13267,8 +13800,8 @@ function GameModSection(_a) {
                     setData(normalized);
                     return [3 /*break*/, 9];
                 case 7:
-                    err_63 = _b.sent();
-                    setError(errorText(err_63));
+                    err_66 = _b.sent();
+                    setError(errorText(err_66));
                     return [3 /*break*/, 9];
                 case 8:
                     setLoading(false);
@@ -13277,8 +13810,101 @@ function GameModSection(_a) {
             }
         });
     }); }, [gameId]);
+    var loadModConfigs = SP_REACT.useCallback(function () { return __awaiter(_this, void 0, void 0, function () {
+        var requestSeq, requestGameId, result, normalized, err_67;
+        return __generator(this, function (_a) {
+            switch (_a.label) {
+                case 0:
+                    if (!gameId) {
+                        setModConfigsLoading(false);
+                        setModConfigsError("");
+                        setModConfigsData(null);
+                        modConfigsDataRef.current = null;
+                        return [2 /*return*/];
+                    }
+                    requestSeq = modConfigsSeqRef.current + 1;
+                    modConfigsSeqRef.current = requestSeq;
+                    requestGameId = gameId;
+                    setModConfigsLoading(true);
+                    setModConfigsError("");
+                    _a.label = 1;
+                case 1:
+                    _a.trys.push([1, 3, 4, 5]);
+                    return [4 /*yield*/, withTimeout(listTianyiGameModConfigs({ game_id: gameId }), 15000, "读取 Mod 配置文件列表超时")];
+                case 2:
+                    result = _a.sent();
+                    if (!result || result.status !== "success")
+                        throw new Error((result && result.message) || "读取 Mod 配置文件列表失败");
+                    if (!modConfigsMountedRef.current || modConfigsSeqRef.current !== requestSeq || modConfigsGameRef.current !== requestGameId)
+                        return [2 /*return*/];
+                    normalized = normalizeGameModConfigList(result.data);
+                    modConfigsDataRef.current = normalized;
+                    setModConfigsData(normalized);
+                    return [3 /*break*/, 5];
+                case 3:
+                    err_67 = _a.sent();
+                    if (!modConfigsMountedRef.current || modConfigsSeqRef.current !== requestSeq || modConfigsGameRef.current !== requestGameId)
+                        return [2 /*return*/];
+                    setModConfigsError(errorText(err_67));
+                    return [3 /*break*/, 5];
+                case 4:
+                    if (modConfigsMountedRef.current && modConfigsSeqRef.current === requestSeq && modConfigsGameRef.current === requestGameId)
+                        setModConfigsLoading(false);
+                    return [7 /*endfinally*/];
+                case 5: return [2 /*return*/];
+            }
+        });
+    }); }, [gameId]);
+    var toggleModConfigs = SP_REACT.useCallback(function () {
+        if (modConfigsOpen) {
+            setModConfigsOpen(false);
+            return;
+        }
+        setModConfigsOpen(true);
+        // 首次展开才读取列表；之后由「刷新」按钮或保存 / 恢复后的 onSaved 触发。
+        if (!modConfigsDataRef.current && !modConfigsLoading)
+            void loadModConfigs();
+    }, [loadModConfigs, modConfigsLoading, modConfigsOpen]);
+    var refreshModConfigs = SP_REACT.useCallback(function () {
+        if (!gameId)
+            return;
+        if (!modConfigsOpen)
+            setModConfigsOpen(true);
+        void loadModConfigs();
+    }, [gameId, loadModConfigs, modConfigsOpen]);
+    var openModConfigEditor = SP_REACT.useCallback(function (config) {
+        if (!gameId || !config || !config.id || config.editable === false)
+            return;
+        var modal = null;
+        try {
+            modal = showFdcModal(_local_SP_JSX.jsx(ModConfigEditorModal, {
+                gameId: gameId,
+                config: config,
+                onClose: function () {
+                    try {
+                        modal === null || modal === void 0 ? void 0 : modal.Close();
+                    }
+                    catch (_a) {
+                        // 忽略关闭失败。
+                    }
+                },
+                onSaved: function () {
+                    void loadModConfigs();
+                },
+            }), undefined, {
+                strTitle: "Mod 配置编辑器",
+                bNeverPopOut: true,
+                fnOnClose: function () {
+                    modal = null;
+                },
+            });
+        }
+        catch (err) {
+            toastError(err);
+        }
+    }, [gameId, loadModConfigs]);
     var loadLoader = SP_REACT.useCallback(function () { return __awaiter(_this, void 0, void 0, function () {
-        var result, err_64;
+        var result, err_68;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -13301,8 +13927,8 @@ function GameModSection(_a) {
                     setLoaderState(normalizeGameModLoaderState((result.data && typeof result.data === "object") ? result.data : {}));
                     return [3 /*break*/, 5];
                 case 3:
-                    err_64 = _a.sent();
-                    setLoaderError(errorText(err_64));
+                    err_68 = _a.sent();
+                    setLoaderError(errorText(err_68));
                     setLoaderState(null);
                     return [3 /*break*/, 5];
                 case 4:
@@ -13313,7 +13939,7 @@ function GameModSection(_a) {
         });
     }); }, [gameId, installed]);
     var loadDependencies = SP_REACT.useCallback(function () { return __awaiter(_this, void 0, void 0, function () {
-        var result, normalized, err_65;
+        var result, normalized, err_69;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -13339,8 +13965,8 @@ function GameModSection(_a) {
                         setDepsOpen(true);
                     return [3 /*break*/, 5];
                 case 3:
-                    err_65 = _a.sent();
-                    setDepsError(errorText(err_65));
+                    err_69 = _a.sent();
+                    setDepsError(errorText(err_69));
                     setDepsData(null);
                     return [3 /*break*/, 5];
                 case 4:
@@ -13351,7 +13977,7 @@ function GameModSection(_a) {
         });
     }); }, [gameId, installed]);
     var refreshGameModUpdate = SP_REACT.useCallback(function (manual) { return __awaiter(_this, void 0, void 0, function () {
-        var result, err_66;
+        var result, err_70;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -13376,10 +14002,10 @@ function GameModSection(_a) {
                     setUpdateData(normalizeGameModGameUpdate((result.data && typeof result.data === "object") ? result.data : {}));
                     return [3 /*break*/, 5];
                 case 3:
-                    err_66 = _a.sent();
-                    setUpdateError(errorText(err_66));
+                    err_70 = _a.sent();
+                    setUpdateError(errorText(err_70));
                     if (manual)
-                        toastError(err_66);
+                        toastError(err_70);
                     return [3 /*break*/, 5];
                 case 4:
                     setUpdateLoading(false);
@@ -13391,7 +14017,7 @@ function GameModSection(_a) {
         });
     }); }, [gameId, installed]);
     var refreshModUpdates = SP_REACT.useCallback(function (manual) { return __awaiter(_this, void 0, void 0, function () {
-        var result, err_67;
+        var requestSeq, requestGameId, result, err_71;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -13404,8 +14030,18 @@ function GameModSection(_a) {
                     if (modUpdateCheckRef.current || modUpdateBusyRef.current)
                         return [2 /*return*/];
                     modUpdateCheckRef.current = true;
-                    setModUpdatesLoading(true);
-                    setModUpdatesError("");
+                    requestSeq = modUpdateSeqRef.current + 1;
+                    requestGameId = gameId;
+                    modUpdateSeqRef.current = requestSeq;
+                    if (manual) {
+                        setModUpdatesLoading(true);
+                        setModUpdatesError("");
+                        setModAutoCheckState("");
+                    }
+                    else {
+                        // 自动检查只显示轻量状态，不阻塞页面也不写错误行。
+                        setModAutoCheckState("checking");
+                    }
                     _a.label = 1;
                 case 1:
                     _a.trys.push([1, 3, 4, 5]);
@@ -13414,26 +14050,44 @@ function GameModSection(_a) {
                     result = _a.sent();
                     if (!result || result.status !== "success")
                         throw new Error((result && result.message) || "检查 Mod 更新失败");
+                    // 组件卸载 / 切换游戏后，旧请求的结果直接丢弃，避免串台。
+                    if (!modUpdateMountedRef.current || modUpdateSeqRef.current !== requestSeq || modUpdateGameRef.current !== requestGameId)
+                        return [2 /*return*/];
                     setModUpdatesData(normalizeModUpdates((result.data && typeof result.data === "object") ? result.data : {}));
                     setModUpdateMessage("");
                     setModUpdateFailures([]);
+                    if (manual)
+                        setModUpdatesError("");
+                    modUpdateAutoCheckSession.gameId = requestGameId;
+                    modUpdateAutoCheckSession.checkedAt = Date.now();
+                    setModAutoCheckState("checked");
                     return [3 /*break*/, 5];
                 case 3:
-                    err_67 = _a.sent();
-                    setModUpdatesError(errorText(err_67));
-                    if (manual)
-                        toastError(err_67);
+                    err_71 = _a.sent();
+                    if (!modUpdateMountedRef.current || modUpdateSeqRef.current !== requestSeq || modUpdateGameRef.current !== requestGameId)
+                        return [2 /*return*/];
+                    if (manual) {
+                        setModUpdatesError(errorText(err_71));
+                        toastError(err_71);
+                        setModAutoCheckState("");
+                    }
+                    else {
+                        // 自动检查失败保持静默：不 toast、不写错误状态；用户可手动「检查更新」重试。
+                        setModAutoCheckState("");
+                    }
                     return [3 /*break*/, 5];
                 case 4:
-                    modUpdateCheckRef.current = false;
-                    setModUpdatesLoading(false);
+                    if (modUpdateSeqRef.current === requestSeq)
+                        modUpdateCheckRef.current = false;
+                    if (manual && modUpdateMountedRef.current && modUpdateSeqRef.current === requestSeq && modUpdateGameRef.current === requestGameId)
+                        setModUpdatesLoading(false);
                     return [7 /*endfinally*/];
                 case 5: return [2 /*return*/];
             }
         });
     }); }, [gameId, installed]);
     var doUpdateOneMod = SP_REACT.useCallback(function (mod, updateEntry) { return __awaiter(_this, void 0, void 0, function () {
-        var key, name, result, payload, err_68, text;
+        var key, name, result, payload, err_72, text;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -13476,11 +14130,11 @@ function GameModSection(_a) {
                     _a.label = 6;
                 case 6: return [3 /*break*/, 9];
                 case 7:
-                    err_68 = _a.sent();
-                    text = errorText(err_68);
+                    err_72 = _a.sent();
+                    text = errorText(err_72);
                     setModUpdateMessage("\u66F4\u65B0 Mod \u5931\u8D25\uFF1A".concat(text));
                     setModUpdateFailures([{ name: name, error: text }]);
-                    toastError(err_68);
+                    toastError(err_72);
                     return [3 /*break*/, 9];
                 case 8:
                     modUpdateBusyRef.current = false;
@@ -13491,7 +14145,7 @@ function GameModSection(_a) {
         });
     }); }, [canManage, gameId, load]);
     var doUpdateAllMods = SP_REACT.useCallback(function () { return __awaiter(_this, void 0, void 0, function () {
-        var updatable, failures, succeeded, index_6, entry, name_6, result, payload, err_69;
+        var updatable, failures, succeeded, index_6, entry, name_6, result, payload, err_73;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -13535,8 +14189,8 @@ function GameModSection(_a) {
                         succeeded += 1;
                     return [3 /*break*/, 6];
                 case 5:
-                    err_69 = _a.sent();
-                    failures.push({ name: name_6, error: errorText(err_69) });
+                    err_73 = _a.sent();
+                    failures.push({ name: name_6, error: errorText(err_73) });
                     return [3 /*break*/, 6];
                 case 6:
                     index_6 += 1;
@@ -13569,18 +14223,66 @@ function GameModSection(_a) {
     SP_REACT.useEffect(function () {
         void refreshGameModUpdate(false);
     }, [refreshGameModUpdate]);
+    SP_REACT.useEffect(function () {
+        modConfigsMountedRef.current = true;
+        modUpdateMountedRef.current = true;
+        return function () {
+            modConfigsMountedRef.current = false;
+            modUpdateMountedRef.current = false;
+            modConfigsSeqRef.current += 1;
+            modUpdateSeqRef.current += 1;
+        };
+    }, []);
+    SP_REACT.useEffect(function () {
+        // 游戏切换：重置 Mod 配置文件与自动更新检查状态，并让旧请求序号失效。
+        modConfigsGameRef.current = gameId;
+        modConfigsSeqRef.current += 1;
+        modConfigsDataRef.current = null;
+        setModConfigsOpen(false);
+        setModConfigsLoading(false);
+        setModConfigsError("");
+        setModConfigsData(null);
+        modUpdateGameRef.current = gameId;
+        modUpdateSeqRef.current += 1;
+        modUpdateCheckRef.current = false;
+        modUpdateAutoCheckRef.current = false;
+        setModUpdatesLoading(false);
+        setModUpdatesError("");
+        setModUpdatesData(null);
+        setModUpdateMessage("");
+        setModUpdateFailures([]);
+        setModUpdateProgress(null);
+        setModAutoCheckState("");
+    }, [gameId]);
+    SP_REACT.useEffect(function () {
+        // 挂载 / Mod 列表首次加载结束后自动检查一次；同一会话 5 分钟内或同一游戏不重复，
+        // 切换游戏或超过 5 分钟会重新检查。失败不 toast、不写错误行。
+        if (!gameId || !installed)
+            return;
+        if (modUpdateAutoCheckRef.current)
+            return;
+        if (loading && !data)
+            return;
+        var lastCheckedAt = modUpdateAutoCheckSession.gameId === gameId ? Number(modUpdateAutoCheckSession.checkedAt || 0) : 0;
+        if (lastCheckedAt > 0 && Date.now() - lastCheckedAt < MOD_UPDATE_AUTO_CHECK_INTERVAL_MS) {
+            modUpdateAutoCheckRef.current = true;
+            setModAutoCheckState("checked");
+            return;
+        }
+        modUpdateAutoCheckRef.current = true;
+        void refreshModUpdates(false);
+    }, [data, gameId, installed, loading, refreshModUpdates]);
     var mods = Array.isArray(data === null || data === void 0 ? void 0 : data.items) ? data.items : [];
     var conflicts = Array.isArray(data === null || data === void 0 ? void 0 : data.conflicts) ? data.conflicts : [];
     var profiles = Array.isArray(data === null || data === void 0 ? void 0 : data.profiles) ? data.profiles : [];
     var activeProfile = data ? data.active_profile : "";
     var gameRoot = data ? data.game_root : "";
     var backendMessage = data ? data.message : "";
-    var canManage = Boolean(gameId) && Boolean(installed);
     var actionBusy = loading || Boolean(busyKey) || addBusy || urlBusy || Boolean(profileBusy) || profileExportBusy || Boolean(profileImportBusy) || Boolean(modUpdateBusyKey) || modUpdateAllBusy;
-    var modUpdateBusy = modUpdatesLoading || Boolean(modUpdateBusyKey) || modUpdateAllBusy;
+    var modUpdateBusy = modUpdatesLoading || modAutoCheckState === "checking" || Boolean(modUpdateBusyKey) || modUpdateAllBusy;
     var modUpdateEntryByKey = {};
-    for (var _i = 0, _35 = ((modUpdatesData && modUpdatesData.items) || []); _i < _35.length; _i++) {
-        var entry = _35[_i];
+    for (var _i = 0, _40 = ((modUpdatesData && modUpdatesData.items) || []); _i < _40.length; _i++) {
+        var entry = _40[_i];
         if (entry && entry.key)
             modUpdateEntryByKey[entry.key] = entry;
     }
@@ -13636,7 +14338,7 @@ function GameModSection(_a) {
         : "";
     var loaderPrimaryLabel = gameModLoaderLabel(loaderPrimaryKind) || loaderPrimaryKind;
     var loadBackups = SP_REACT.useCallback(function () { return __awaiter(_this, void 0, void 0, function () {
-        var result, err_70;
+        var result, err_74;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -13659,8 +14361,8 @@ function GameModSection(_a) {
                     setBackupsData(normalizeGameModLoaderBackups((result.data && typeof result.data === "object") ? result.data : {}));
                     return [3 /*break*/, 5];
                 case 3:
-                    err_70 = _a.sent();
-                    setBackupsError(errorText(err_70));
+                    err_74 = _a.sent();
+                    setBackupsError(errorText(err_74));
                     setBackupsData(null);
                     return [3 /*break*/, 5];
                 case 4:
@@ -13671,7 +14373,7 @@ function GameModSection(_a) {
         });
     }); }, [gameId, installed]);
     var loadNativeMods = SP_REACT.useCallback(function () { return __awaiter(_this, void 0, void 0, function () {
-        var result, err_71;
+        var result, err_75;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -13694,8 +14396,8 @@ function GameModSection(_a) {
                     setNativeData(normalizeGameModNativeMods((result.data && typeof result.data === "object") ? result.data : {}, loaderPrimaryKind));
                     return [3 /*break*/, 5];
                 case 3:
-                    err_71 = _a.sent();
-                    setNativeError(errorText(err_71));
+                    err_75 = _a.sent();
+                    setNativeError(errorText(err_75));
                     setNativeData(null);
                     return [3 /*break*/, 5];
                 case 4:
@@ -13706,7 +14408,7 @@ function GameModSection(_a) {
         });
     }); }, [gameId, installed, loaderPrimaryKind]);
     var doOpenLoaderFolder = SP_REACT.useCallback(function () { return __awaiter(_this, void 0, void 0, function () {
-        var result, payload, path, err_72;
+        var result, payload, path, err_76;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -13726,8 +14428,8 @@ function GameModSection(_a) {
                     toaster.toast({ title: "freedeckCY", body: path ? "\u5DF2\u6253\u5F00\u52A0\u8F7D\u5668\u539F\u751F Mod \u76EE\u5F55\uFF1A".concat(path) : "已打开加载器原生 Mod 目录" });
                     return [3 /*break*/, 5];
                 case 3:
-                    err_72 = _a.sent();
-                    toastError(err_72);
+                    err_76 = _a.sent();
+                    toastError(err_76);
                     return [3 /*break*/, 5];
                 case 4:
                     setLoaderFolderBusy(false);
@@ -13737,7 +14439,7 @@ function GameModSection(_a) {
         });
     }); }, [gameId, loaderFolderBusy, loaderPrimaryKind]);
     var doUninstallLoader = SP_REACT.useCallback(function (removeMods) { return __awaiter(_this, void 0, void 0, function () {
-        var purge, result, err_73;
+        var purge, result, err_77;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -13760,8 +14462,8 @@ function GameModSection(_a) {
                     void loadBackups();
                     return [3 /*break*/, 6];
                 case 4:
-                    err_73 = _a.sent();
-                    toastError(err_73);
+                    err_77 = _a.sent();
+                    toastError(err_77);
                     return [3 /*break*/, 6];
                 case 5:
                     setLoaderUninstallBusy("");
@@ -13790,7 +14492,7 @@ function GameModSection(_a) {
         }));
     }, [doUninstallLoader, gameId, loaderPrimaryKind, loaderPrimaryLabel, loaderUninstallBusy]);
     var doRestoreBackup = SP_REACT.useCallback(function (backup) { return __awaiter(_this, void 0, void 0, function () {
-        var backupId, payload, result, data_2, restored, err_74;
+        var backupId, payload, result, data_2, restored, err_78;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -13819,8 +14521,8 @@ function GameModSection(_a) {
                     _a.sent();
                     return [3 /*break*/, 6];
                 case 4:
-                    err_74 = _a.sent();
-                    toastError(err_74);
+                    err_78 = _a.sent();
+                    toastError(err_78);
                     return [3 /*break*/, 6];
                 case 5:
                     setBackupRestoreBusy("");
@@ -13848,7 +14550,7 @@ function GameModSection(_a) {
         }));
     }, [backupRestoreBusy, doRestoreBackup, gameId]);
     var onToggleNativeMod = SP_REACT.useCallback(function (nativeMod) { return __awaiter(_this, void 0, void 0, function () {
-        var modPath, nextEnabled, result, payload, changed, enabledValue, message_1, err_75;
+        var modPath, nextEnabled, result, payload, changed, enabledValue, message_1, err_79;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -13881,8 +14583,8 @@ function GameModSection(_a) {
                     _a.sent();
                     return [3 /*break*/, 6];
                 case 4:
-                    err_75 = _a.sent();
-                    toastError(err_75);
+                    err_79 = _a.sent();
+                    toastError(err_79);
                     return [3 /*break*/, 6];
                 case 5:
                     setNativeBusyPath("");
@@ -13898,7 +14600,7 @@ function GameModSection(_a) {
         void loadNativeMods();
     }, [loadNativeMods]);
     var doInstallLoader = SP_REACT.useCallback(function (loaderKind, sourcePath) { return __awaiter(_this, void 0, void 0, function () {
-        var kind, path, result, payload, installedKind, loaderLabel, installedVersion, successText, err_76;
+        var kind, path, result, payload, installedKind, loaderLabel, installedVersion, successText, err_80;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -13933,8 +14635,8 @@ function GameModSection(_a) {
                     void loadBackups();
                     return [3 /*break*/, 6];
                 case 4:
-                    err_76 = _a.sent();
-                    toastError(err_76);
+                    err_80 = _a.sent();
+                    toastError(err_80);
                     return [3 /*break*/, 6];
                 case 5:
                     setLoaderInstallBusy(false);
@@ -14047,7 +14749,7 @@ function GameModSection(_a) {
         setLoaderPickPath("");
     }, []);
     var onOpenModFolder = SP_REACT.useCallback(function () { return __awaiter(_this, void 0, void 0, function () {
-        var result, payload, path, err_77;
+        var result, payload, path, err_81;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -14068,8 +14770,8 @@ function GameModSection(_a) {
                     toaster.toast({ title: "freedeckCY", body: path ? "".concat(translateString("已打开 Mod 管理目录：")).concat(path) : translateString("已打开 Mod 管理目录") });
                     return [3 /*break*/, 5];
                 case 3:
-                    err_77 = _a.sent();
-                    toastError(err_77);
+                    err_81 = _a.sent();
+                    toastError(err_81);
                     return [3 /*break*/, 5];
                 case 4:
                     setFolderBusy(false);
@@ -14087,7 +14789,7 @@ function GameModSection(_a) {
         void loadNativeMods();
     }, [load, loadBackups, loadDependencies, loadLoader, loadNativeMods, refreshGameModUpdate]);
     var doInstallMod = SP_REACT.useCallback(function (sourcePath) { return __awaiter(_this, void 0, void 0, function () {
-        var path, result, payload, installedMod, installedName, warning_1, normalizedResult, successText, err_78;
+        var path, result, payload, installedMod, installedName, warning_1, normalizedResult, successText, err_82;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -14122,8 +14824,8 @@ function GameModSection(_a) {
                     void loadDependencies();
                     return [3 /*break*/, 6];
                 case 4:
-                    err_78 = _a.sent();
-                    toastError(err_78);
+                    err_82 = _a.sent();
+                    toastError(err_82);
                     return [3 /*break*/, 6];
                 case 5:
                     setAddBusy(false);
@@ -14312,7 +15014,7 @@ function GameModSection(_a) {
         }
     }, [addBusy, busyKey, gameId, item, load, loadDependencies, urlBusy]);
     var doInstallModFromUrl = SP_REACT.useCallback(function (modUrl) { return __awaiter(_this, void 0, void 0, function () {
-        var value, result, payload, normalizedResult, installedName, successText, err_79;
+        var value, result, payload, normalizedResult, installedName, successText, err_83;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -14349,10 +15051,10 @@ function GameModSection(_a) {
                     void loadDependencies();
                     return [3 /*break*/, 6];
                 case 4:
-                    err_79 = _a.sent();
+                    err_83 = _a.sent();
                     // 契约要求失败 toast 原样错误；输入区内同时保留错误，便于没有 toast 的场景排查。
-                    setUrlError(errorText(err_79));
-                    toastError(err_79);
+                    setUrlError(errorText(err_83));
+                    toastError(err_83);
                     return [3 /*break*/, 6];
                 case 5:
                     setUrlBusy(false);
@@ -14375,7 +15077,7 @@ function GameModSection(_a) {
         var kindText = gameModUrlKindText(checked.value);
         var descriptionParts = [
             translateString("将从该链接下载 Mod 压缩包并写入游戏目录；不会自动搜索或抓取其他内容。"),
-            translateString("仅支持 https 的 Thunderstore 页面链接或直链 zip；请只安装可信来源。"),
+            translateString("仅支持 https 的 Thunderstore 页面链接、GameBanana 下载链接、Nexus 下载直链（压缩包）或直链 zip；请只安装可信来源。"),
             translateString("Mod 可能包含 DLL / 可执行代码，会写入游戏目录并可能覆盖原文件；被覆盖的原文件会先备份。请只安装可信来源。"),
         ];
         if (kindText)
@@ -14393,7 +15095,7 @@ function GameModSection(_a) {
         }));
     }, [addBusy, doInstallModFromUrl, gameId, installed, urlBusy, urlDraft]);
     var onToggleMod = SP_REACT.useCallback(function (mod, enabled) { return __awaiter(_this, void 0, void 0, function () {
-        var modId, result, err_80;
+        var modId, result, err_84;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -14419,8 +15121,8 @@ function GameModSection(_a) {
                     void loadDependencies();
                     return [3 /*break*/, 6];
                 case 4:
-                    err_80 = _a.sent();
-                    toastError(err_80);
+                    err_84 = _a.sent();
+                    toastError(err_84);
                     return [3 /*break*/, 6];
                 case 5:
                     setBusyKey("");
@@ -14430,7 +15132,7 @@ function GameModSection(_a) {
         });
     }); }, [addBusy, busyKey, gameId, load, loadDependencies, profileBusy]);
     var onMoveModPriority = SP_REACT.useCallback(function (mod, direction) { return __awaiter(_this, void 0, void 0, function () {
-        var modId, list, index, neighbor, currentPriority, neighborPriority, priority, result, err_81;
+        var modId, list, index, neighbor, currentPriority, neighborPriority, priority, result, err_85;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -14464,8 +15166,8 @@ function GameModSection(_a) {
                     void loadDependencies();
                     return [3 /*break*/, 6];
                 case 4:
-                    err_81 = _a.sent();
-                    toastError(err_81);
+                    err_85 = _a.sent();
+                    toastError(err_85);
                     return [3 /*break*/, 6];
                 case 5:
                     setBusyKey("");
@@ -14475,7 +15177,7 @@ function GameModSection(_a) {
         });
     }); }, [addBusy, busyKey, data, gameId, load, loadDependencies, profileBusy]);
     var doUninstallMod = SP_REACT.useCallback(function (mod) { return __awaiter(_this, void 0, void 0, function () {
-        var modId, result, err_82;
+        var modId, result, err_86;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -14501,8 +15203,8 @@ function GameModSection(_a) {
                     void loadDependencies();
                     return [3 /*break*/, 6];
                 case 4:
-                    err_82 = _a.sent();
-                    toastError(err_82);
+                    err_86 = _a.sent();
+                    toastError(err_86);
                     return [3 /*break*/, 6];
                 case 5:
                     setBusyKey("");
@@ -14526,7 +15228,7 @@ function GameModSection(_a) {
         }));
     }, [addBusy, busyKey, doUninstallMod, profileBusy]);
     var doRestoreVanilla = SP_REACT.useCallback(function () { return __awaiter(_this, void 0, void 0, function () {
-        var result, err_83;
+        var result, err_87;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -14551,8 +15253,8 @@ function GameModSection(_a) {
                     void loadDependencies();
                     return [3 /*break*/, 6];
                 case 4:
-                    err_83 = _a.sent();
-                    toastError(err_83);
+                    err_87 = _a.sent();
+                    toastError(err_87);
                     return [3 /*break*/, 6];
                 case 5:
                     setBusyKey("");
@@ -14580,7 +15282,7 @@ function GameModSection(_a) {
         defaultProfileIndex += 1;
     var defaultProfileName = "\u914D\u7F6E ".concat(defaultProfileIndex);
     var doCreateProfile = SP_REACT.useCallback(function () { return __awaiter(_this, void 0, void 0, function () {
-        var name, result, err_84;
+        var name, result, err_88;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -14605,8 +15307,8 @@ function GameModSection(_a) {
                     _a.sent();
                     return [3 /*break*/, 6];
                 case 4:
-                    err_84 = _a.sent();
-                    toastError(err_84);
+                    err_88 = _a.sent();
+                    toastError(err_88);
                     return [3 /*break*/, 6];
                 case 5:
                     setProfileBusy("");
@@ -14616,7 +15318,7 @@ function GameModSection(_a) {
         });
     }); }, [defaultProfileName, gameId, load, profileBusy, profileDraft]);
     var onApplyProfile = SP_REACT.useCallback(function (profileName) { return __awaiter(_this, void 0, void 0, function () {
-        var name, result, err_85;
+        var name, result, err_89;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -14642,8 +15344,8 @@ function GameModSection(_a) {
                     void loadDependencies();
                     return [3 /*break*/, 6];
                 case 4:
-                    err_85 = _a.sent();
-                    toastError(err_85);
+                    err_89 = _a.sent();
+                    toastError(err_89);
                     return [3 /*break*/, 6];
                 case 5:
                     setProfileBusy("");
@@ -14653,7 +15355,7 @@ function GameModSection(_a) {
         });
     }); }, [gameId, load, loadDependencies, profileBusy]);
     var doDeleteProfile = SP_REACT.useCallback(function (profileName) { return __awaiter(_this, void 0, void 0, function () {
-        var name, result, err_86;
+        var name, result, err_90;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -14677,8 +15379,8 @@ function GameModSection(_a) {
                     _a.sent();
                     return [3 /*break*/, 6];
                 case 4:
-                    err_86 = _a.sent();
-                    toastError(err_86);
+                    err_90 = _a.sent();
+                    toastError(err_90);
                     return [3 /*break*/, 6];
                 case 5:
                     setProfileBusy("");
@@ -14704,7 +15406,7 @@ function GameModSection(_a) {
     }, [doDeleteProfile, profileBusy]);
     // ===== Mod 配置导出（JSON） =====
     var doExportProfile = SP_REACT.useCallback(function (profileName, outputPath) { return __awaiter(_this, void 0, void 0, function () {
-        var result, exported, err_87;
+        var result, exported, err_91;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -14731,9 +15433,9 @@ function GameModSection(_a) {
                     toaster.toast({ title: "freedeckCY", body: exported.path ? "".concat(translateString("配置已导出：")).concat(exported.path) : translateString("配置已导出") });
                     return [3 /*break*/, 5];
                 case 3:
-                    err_87 = _a.sent();
-                    setProfileExportError(errorText(err_87));
-                    toastError(err_87);
+                    err_91 = _a.sent();
+                    setProfileExportError(errorText(err_91));
+                    toastError(err_91);
                     return [3 /*break*/, 5];
                 case 4:
                     setProfileExportBusy(false);
@@ -14772,7 +15474,7 @@ function GameModSection(_a) {
     }, [activeProfile, canManage, doExportProfile, profileExportBusy, profileExportPath]);
     // ===== Mod 配置导入（JSON） =====
     var doApplyProfileImport = SP_REACT.useCallback(function (importPath) { return __awaiter(_this, void 0, void 0, function () {
-        var path, result, applied, err_88;
+        var path, result, applied, err_92;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -14800,9 +15502,9 @@ function GameModSection(_a) {
                     void loadDependencies();
                     return [3 /*break*/, 6];
                 case 4:
-                    err_88 = _a.sent();
-                    setProfileImportError(errorText(err_88));
-                    toastError(err_88);
+                    err_92 = _a.sent();
+                    setProfileImportError(errorText(err_92));
+                    toastError(err_92);
                     return [3 /*break*/, 6];
                 case 5:
                     setProfileImportBusy("");
@@ -14812,7 +15514,7 @@ function GameModSection(_a) {
         });
     }); }, [gameId, load, loadDependencies, profileImportBusy]);
     var onPickProfileImport = SP_REACT.useCallback(function () { return __awaiter(_this, void 0, void 0, function () {
-        var picked, pickError_4, pickedPath, validation, inspectResult, inspected, importPath, planResult, planPayload, err_89;
+        var picked, pickError_4, pickedPath, validation, inspectResult, inspected, importPath, planResult, planPayload, err_93;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -14872,9 +15574,9 @@ function GameModSection(_a) {
                     });
                     return [3 /*break*/, 10];
                 case 8:
-                    err_89 = _a.sent();
-                    setProfileImportError(errorText(err_89));
-                    toastError(err_89);
+                    err_93 = _a.sent();
+                    setProfileImportError(errorText(err_93));
+                    toastError(err_93);
                     return [3 /*break*/, 10];
                 case 9:
                     setProfileImportBusy("");
@@ -15093,8 +15795,8 @@ function GameModSection(_a) {
             }
             if (modUpdateFailures.length > 0) {
                 modUpdateRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", fontWeight: 700, color: "#ffb4a8" }, children: "\u5931\u8D25\u6E05\u5355 (".concat(modUpdateFailures.length, ")") }) }, "game_mod_update_failure_title"));
-                for (var _36 = 0, _37 = modUpdateFailures.slice(0, 12).entries(); _36 < _37.length; _36++) {
-                    var _38 = _37[_36], failureIndex = _38[0], failure = _38[1];
+                for (var _41 = 0, _42 = modUpdateFailures.slice(0, 12).entries(); _41 < _42.length; _41++) {
+                    var _43 = _42[_41], failureIndex = _43[0], failure = _43[1];
                     modUpdateRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: errorTextStyle, children: "\u2022 ".concat(failure.name, "\uFF1A").concat(failure.error) }) }, "game_mod_update_failure_".concat(failureIndex)));
                 }
             }
@@ -15132,8 +15834,8 @@ function GameModSection(_a) {
                     _local_SP_JSX.jsx(DFL.DialogButton, { onClick: function () { return onDeleteProfile(profileName); }, disabled: !canManage || actionBusy, style: buttonStyle, children: profileBusy === "delete:".concat(profileName) ? "删除中..." : "删除" }),
                 ] }) }, "game_mod_profile_".concat(profileName)));
     };
-    for (var _39 = 0, profiles_1 = profiles; _39 < profiles_1.length; _39++) {
-        var profileName = profiles_1[_39];
+    for (var _44 = 0, profiles_1 = profiles; _44 < profiles_1.length; _44++) {
+        var profileName = profiles_1[_44];
         _loop_3(profileName);
     }
     profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "配置名称", description: "留空自动使用默认名称", placeholder: "例如：配置 1", value: profileDraft, disabled: !canManage || Boolean(profileBusy), onChange: function (event) { return setProfileDraft(getTextFieldValue(event)); } }) }, "game_mod_profile_name"));
@@ -15210,8 +15912,8 @@ function GameModSection(_a) {
             { key: "version_mismatch", label: "版本不匹配", entries: importPlan.version_mismatch, count: importPlan.counts.version_mismatch, color: "#ffd479" },
             { key: "unknown", label: "未知 Mod", entries: importPlan.unknown, count: importPlan.counts.unknown, color: "#9eacbb" },
         ];
-        for (var _40 = 0, planSections_1 = planSections; _40 < planSections_1.length; _40++) {
-            var planSection = planSections_1[_40];
+        for (var _45 = 0, planSections_1 = planSections; _45 < planSections_1.length; _45++) {
+            var planSection = planSections_1[_45];
             if (planSection.count <= 0)
                 continue;
             profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "3px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: [
@@ -15222,8 +15924,8 @@ function GameModSection(_a) {
         if (importPlan.counts.matched === 0) {
             profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: warnTextStyle, children: "没有匹配的 Mod，导入不会写入任何改动。" }) }, "game_mod_profile_import_no_match"));
         }
-        for (var _41 = 0, _42 = importPlan.warnings.entries(); _41 < _42.length; _41++) {
-            var _43 = _42[_41], warningIndex = _43[0], planWarning = _43[1];
+        for (var _46 = 0, _47 = importPlan.warnings.entries(); _46 < _47.length; _46++) {
+            var _48 = _47[_46], warningIndex = _48[0], planWarning = _48[1];
             profileRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: warnTextStyle, children: "\u2022 ".concat(planWarning) }) }, "game_mod_profile_import_plan_warning_".concat(warningIndex)));
         }
     }
@@ -15241,6 +15943,67 @@ function GameModSection(_a) {
                     appliedImport.warnings.length > 0 ? (_local_SP_JSX.jsx("div", { style: { display: "flex", flexDirection: "column", gap: "2px" }, children: appliedImport.warnings.slice(0, 6).map(function (item, index) { return (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: warnTextStyle, children: "\u2022 ".concat(item) }, "game_mod_profile_import_apply_warning_".concat(index))); }) })) : null,
                     _local_SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: _local_SP_JSX.jsx(DFL.DialogButton, { onClick: function () { return setProfileImportResult(null); }, style: buttonStyle, children: "关闭" }) }),
                 ] }) }, "game_mod_profile_import_result"));
+    }
+    // ===== Mod 配置文件（BepInEx/config、SMAPI Mods/*/config.json、MelonLoader Preferences 等）=====
+    var modConfigRows = [];
+    var modConfigItems = modConfigsData ? modConfigsData.items : [];
+    var modConfigWarnings = modConfigsData ? modConfigsData.warnings : [];
+    modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "直接编辑游戏的 Mod 配置文件（如 BepInEx/config、SMAPI Mods/*/config.json、MelonLoader Preferences 等）；保存会写入游戏目录并先自动备份，不会自动应用或重启游戏。" }) }, "game_mod_config_hint"));
+    modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-config-toolbar", "flow-children": "row", style: rowStyle, children: [
+                _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-config-toggle", onClick: toggleModConfigs, disabled: !gameId, style: buttonStyle, children: modConfigsOpen ? "收起 Mod 配置文件" : "展开 Mod 配置文件" }),
+                _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-config-refresh", onClick: refreshModConfigs, disabled: !gameId || modConfigsLoading, style: buttonStyle, children: modConfigsLoading ? "刷新中..." : "刷新" }),
+            ] }) }, "game_mod_config_toolbar"));
+    if (modConfigsOpen) {
+        if (modConfigsLoading && !modConfigsData)
+            modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.8 }, children: "正在读取 Mod 配置文件列表..." }) }, "game_mod_config_loading"));
+        if (modConfigsError) {
+            modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                        _local_SP_JSX.jsxs("span", { style: errorTextStyle, children: ["读取 Mod 配置文件列表失败：", _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: modConfigsError })] }),
+                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: function () { return void loadModConfigs(); }, disabled: modConfigsLoading, style: buttonStyle, children: "重试" }),
+                    ] }) }, "game_mod_config_error"));
+        }
+        if (modConfigsData) {
+            if (modConfigWarnings.length > 0) {
+                modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: __assign(__assign({}, warnTextStyle), { whiteSpace: "pre-wrap" }), children: modConfigWarnings.join("\n") }) }, "game_mod_config_warnings"));
+            }
+            if (modConfigItems.length === 0 && !modConfigsError && !modConfigsLoading) {
+                modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75 }, children: "未发现可编辑配置（BepInEx/config、SMAPI Mods/*/config.json、MelonLoader Preferences 等）。" }) }, "game_mod_config_empty"));
+            }
+            var _loop_4 = function (config) {
+                var configFormat = gameModConfigFormatLabel(config.format);
+                var configSize = formatBytesText(config.size_bytes);
+                var configScopeName = config.scope === "mod" ? String(config.mod_name || config.mod_id || "").trim() : "";
+                var configMtime = config.mtime !== "" && config.mtime !== undefined && config.mtime !== null ? formatBackupTimeText(config.mtime) : "";
+                modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { className: "fdc-mod-config-item", style: __assign(__assign({}, cardStyle), { gap: "6px" }), children: [
+                            _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", minWidth: 0 }, children: [
+                                    _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "13px", fontWeight: 700, minWidth: 0, wordBreak: "break-word" }, children: config.name }),
+                                    config.editable ? null : (_local_SP_JSX.jsx("span", { style: baseBadgeStyle, children: "只读" })),
+                                ] }),
+                            _local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.45 }, children: [
+                                    _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "相对路径：" }),
+                                    _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-all", opacity: 0.86 }, children: config.path || "-" }),
+                                ] }),
+                            _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", fontSize: "11px", lineHeight: 1.45 }, children: [
+                                    _local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "格式：" }),
+                                    _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: chipTextStyle, children: configFormat }),
+                                    _local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "大小：" }),
+                                    _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { opacity: 0.86 }, children: configSize }),
+                                    _local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "作用域：" }),
+                                    configScopeName
+                                        ? (_local_SP_JSX.jsxs("span", { style: chipTextStyle, children: [_local_SP_JSX.jsx("span", { children: "Mod" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: configScopeName })] }))
+                                        : (_local_SP_JSX.jsx("span", { style: chipTextStyle, children: "全局" })),
+                                    _local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "备份数：" }),
+                                    _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { opacity: 0.86 }, children: String(config.backup_count) }),
+                                    configMtime ? (_local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [_local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "修改时间：" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { opacity: 0.86 }, children: configMtime })] })) : null,
+                                ] }),
+                            _local_SP_JSX.jsx(DFL.Focusable, { className: "fdc-mod-config-actions", "flow-children": "row", style: { display: "flex", flexWrap: "wrap", gap: "8px" }, children: config.editable ? (_local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-config-edit", onClick: function () { return openModConfigEditor(config); }, disabled: modConfigsLoading, style: buttonStyle, children: "编辑" })) : null }),
+                        ] }) }, "game_mod_config_".concat(config.id)));
+            };
+            for (var _49 = 0, modConfigItems_1 = modConfigItems; _49 < modConfigItems_1.length; _49++) {
+                var config = modConfigItems_1[_49];
+                _loop_4(config);
+            }
+        }
     }
     var loaderRows = [];
     // P3-2：推荐加载器已安装时不再隐藏按钮，改为「重新安装 / 更新加载器」，
@@ -15301,15 +16064,15 @@ function GameModSection(_a) {
             var pickedName = String(loaderPickPath.split("/").pop() || loaderPickPath || "").trim();
             var loaderKindChoices = [];
             var seenLoaderKinds = new Set();
-            for (var _44 = 0, loaderCandidates_1 = loaderCandidates; _44 < loaderCandidates_1.length; _44++) {
-                var candidate = loaderCandidates_1[_44];
+            for (var _50 = 0, loaderCandidates_1 = loaderCandidates; _50 < loaderCandidates_1.length; _50++) {
+                var candidate = loaderCandidates_1[_50];
                 if (seenLoaderKinds.has(candidate.kind))
                     continue;
                 seenLoaderKinds.add(candidate.kind);
                 loaderKindChoices.push({ kind: candidate.kind, name: candidate.name, installed: candidate.installed });
             }
-            for (var _45 = 0, GAME_MOD_LOADER_DEFAULT_KINDS_1 = GAME_MOD_LOADER_DEFAULT_KINDS; _45 < GAME_MOD_LOADER_DEFAULT_KINDS_1.length; _45++) {
-                var entry = GAME_MOD_LOADER_DEFAULT_KINDS_1[_45];
+            for (var _51 = 0, GAME_MOD_LOADER_DEFAULT_KINDS_1 = GAME_MOD_LOADER_DEFAULT_KINDS; _51 < GAME_MOD_LOADER_DEFAULT_KINDS_1.length; _51++) {
+                var entry = GAME_MOD_LOADER_DEFAULT_KINDS_1[_51];
                 if (seenLoaderKinds.has(entry.kind))
                     continue;
                 seenLoaderKinds.add(entry.kind);
@@ -15568,19 +16331,20 @@ function GameModSection(_a) {
                                     _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenSteamWorkshop, disabled: !gameId || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "Steam 工坊" }),
                                     _local_SP_JSX.jsx(DFL.DialogButton, { onClick: openNexusSearch, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "N网搜索" }),
                                     _local_SP_JSX.jsx(DFL.DialogButton, { onClick: openSteamWorkshop, disabled: !canManage || addBusy || Boolean(busyKey) || Boolean(profileBusy) || urlBusy || loading, style: buttonStyle, children: "Steam 创意工坊" }),
-                                    _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onRefreshAll, disabled: loading || addBusy || urlBusy || Boolean(busyKey) || Boolean(profileBusy), style: buttonStyle, children: loading ? "刷新中..." : "刷新" }),
-                                    _local_SP_JSX.jsx(DFL.DialogButton, { onClick: function () { return void refreshModUpdates(true); }, disabled: !canManage || loading || modUpdateBusy, style: buttonStyle, children: modUpdatesLoading ? "检查中..." : "检查更新" }),
+                                    _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-refresh", onClick: onRefreshAll, disabled: loading || addBusy || urlBusy || Boolean(busyKey) || Boolean(profileBusy), style: buttonStyle, children: loading ? "刷新中..." : "刷新" }),
+                                    _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-check-updates", onClick: function () { return void refreshModUpdates(true); }, disabled: !canManage || loading || modUpdateBusy, style: buttonStyle, children: modUpdatesLoading ? "检查中..." : "检查更新" }),
                                     _local_SP_JSX.jsx(DFL.DialogButton, { onClick: function () { return void doUpdateAllMods(); }, disabled: !canManage || loading || modUpdateBusy || modUpdatableCount === 0, style: buttonStyle, children: modUpdateAllBusy ? "更新中..." : "全部更新" }),
                                     _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onRestoreVanilla, disabled: !canManage || actionBusy || mods.length === 0, style: buttonStyle, children: "恢复原版" }),
+                                    modAutoCheckState === "checking" ? (_local_SP_JSX.jsx("span", { className: "fdc-mod-auto-check-state", style: { fontSize: "10px", opacity: 0.72, alignSelf: "center" }, children: "检查中..." })) : modAutoCheckState === "checked" ? (_local_SP_JSX.jsx("span", { className: "fdc-mod-auto-check-state", style: { fontSize: "10px", opacity: 0.72, alignSelf: "center" }, children: "已检查" })) : null,
                                 ] }) }),
                         urlInstallOpen ? (_local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
-                                _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "Mod 链接", description: "仅支持 https 的 Thunderstore 页面链接、GameBanana 下载链接或直链 zip；不会自动搜索或抓取。", placeholder: "https://thunderstore.io/package/...", value: urlDraft, disabled: !canManage || urlBusy, onChange: function (event) { setUrlDraft(getTextFieldValue(event)); setUrlValidation(""); setUrlError(""); } }) }, "game_mod_url_input"),
+                                _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "Mod 链接", description: "仅支持 https 的 Thunderstore 页面链接、GameBanana 下载链接、Nexus 下载直链（压缩包）或直链 zip；不会自动搜索或抓取。", placeholder: "https://thunderstore.io/package/... | https://cf-files.nexusmods.com/...zip", value: urlDraft, disabled: !canManage || urlBusy, onChange: function (event) { setUrlDraft(getTextFieldValue(event)); setUrlValidation(""); setUrlError(""); } }) }, "game_mod_url_input"),
                                 _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-url-actions", "flow-children": "row", style: rowStyle, children: [
                                             _local_SP_JSX.jsx(DFL.DialogButton, { onClick: function () { return confirmInstallModFromUrl(); }, disabled: !canManage || urlBusy || addBusy, style: buttonStyle, children: urlBusy ? "安装中..." : "安装" }),
                                             _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onCancelUrlInstall, disabled: urlBusy, style: buttonStyle, children: "取消" }),
                                             urlBusy ? (_local_SP_JSX.jsx("span", { style: infoTextStyle, children: "正在下载并安装 Mod..." })) : null,
                                         ] }) }, "game_mod_url_actions"),
-                                _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: infoTextStyle, children: "仅支持 https 的 Thunderstore 页面链接、GameBanana 下载链接或直链 zip；不会自动搜索或抓取，请只安装可信来源。" }) }, "game_mod_url_hint"),
+                                _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: infoTextStyle, children: "仅支持 https 的 Thunderstore 页面链接、GameBanana 下载链接、Nexus 下载直链（压缩包）或直链 zip；不会自动搜索或抓取，请只安装可信来源。" }) }, "game_mod_url_hint"),
                                 urlValidation ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: warnTextStyle, children: urlValidation }) }, "game_mod_url_validation")) : null,
                                 urlError ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: [
                                             _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto" }, children: "从链接安装失败：" }),
@@ -15594,6 +16358,7 @@ function GameModSection(_a) {
                 _local_SP_JSX.jsxs(DFL.PanelSection, { title: "Mod 配置", children: __spreadArray([
                         _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "把当前 Mod 启用状态与优先级保存为配置，随时切换；应用配置会覆盖当前启用状态。" }) })
                     ], profileRows, true) }),
+                _local_SP_JSX.jsxs(DFL.PanelSection, { title: "Mod 配置文件", children: modConfigRows }),
             ] }) }));
 }
 function GameDetailModal(props) {

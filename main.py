@@ -2844,3 +2844,96 @@ class Plugin:
             return self._feature_ok(data)
         except Exception as exc:
             return self._feature_error(exc)
+
+    # ------------------- 新能力：Mod / 加载器配置编辑器 -------------------
+
+    async def list_tianyi_game_mod_configs(
+        self, payload=None, game_id: str = ""
+    ) -> dict:
+        """列出已安装游戏内可编辑的 Mod / 加载器配置文件。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().list_game_mod_configs(
+                game_id=game_id
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def read_tianyi_game_mod_config(
+        self, payload=None, game_id: str = "", config_id: str = ""
+    ) -> dict:
+        """读取一个 Mod / 加载器配置的文本与备份列表。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                config_id = str(
+                    payload.get("config_id", payload.get("id", config_id)) or ""
+                )
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().read_game_mod_config(
+                game_id=game_id,
+                config_id=config_id,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def save_tianyi_game_mod_config(
+        self,
+        payload=None,
+        game_id: str = "",
+        config_id: str = "",
+        text: str = "",
+    ) -> dict:
+        """校验并保存一个 Mod / 加载器配置（保存前自动备份原内容）。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                config_id = str(
+                    payload.get("config_id", payload.get("id", config_id)) or ""
+                )
+                if "text" in payload:
+                    text = payload.get("text")
+                elif "content" in payload:
+                    text = payload.get("content")
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().save_game_mod_config(
+                game_id=game_id,
+                config_id=config_id,
+                text=text,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
+
+    async def restore_tianyi_game_mod_config_backup(
+        self,
+        payload=None,
+        game_id: str = "",
+        config_id: str = "",
+        backup_id: str = "",
+    ) -> dict:
+        """把指定备份（空 = 最新）写回配置；写回前先备份当前内容。"""
+        try:
+            if isinstance(payload, dict):
+                game_id = str(payload.get("game_id", game_id) or "")
+                config_id = str(
+                    payload.get("config_id", payload.get("id", config_id)) or ""
+                )
+                backup_id = str(payload.get("backup_id", backup_id) or "")
+            elif isinstance(payload, str) and not game_id:
+                game_id = payload
+            data = await self._get_tianyi_service().restore_game_mod_config_backup(
+                game_id=game_id,
+                config_id=config_id,
+                backup_id=backup_id,
+            )
+            return self._feature_ok(data)
+        except Exception as exc:
+            return self._feature_error(exc)
