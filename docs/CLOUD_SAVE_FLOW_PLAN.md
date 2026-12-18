@@ -1,4 +1,4 @@
-# freedeckCY 云存档域拆分计划（CLOUD_SAVE_FLOW_PLAN，阶段 2B 执行规格）
+# FreedeckCY 云存档域拆分计划（CLOUD_SAVE_FLOW_PLAN，阶段 2B 执行规格）
 
 > 状态：**已完成（v0.42.0）**：`cloud_save_flow.py`（722 行 / 16 方法）、`cloud_save_restore_flow.py`（996 行 / 13 方法）、`cloud_path_flow.py`（1,195 行 / 26 方法）已落地，主文件 11,103 → 8,347 行，全量 2,886 tests。以下保留原始执行计划作为历史参考。
 > 目标：把云存档域 **55 个方法（方法代码 2,726 行；含方法间空行 2,781 行）** 从 [`py_modules/tianyi_service.py`](../py_modules/tianyi_service.py) 拆到

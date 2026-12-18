@@ -1,4 +1,4 @@
-"""freedeckCY Web 账号与游戏级云存档（Save Vault）客户端。
+"""FreedeckCY Web 账号与游戏级云存档（Save Vault）客户端。
 
 服务端接口（Web 1.64.0 起，默认从内置目录地址推导）::
 
@@ -150,7 +150,7 @@ CODE_WRITE_FAILED = "write_failed"
 
 
 class WebSyncError(RuntimeError):
-    """freedeckCY Web 同步接口错误。
+    """FreedeckCY Web 同步接口错误。
 
     :param message: 面向用户/日志的可读错误信息（保证非空）
     :param status: HTTP 状态码；0 表示未拿到 HTTP 响应
@@ -339,7 +339,7 @@ def _http_error_code(status: int, unauthorized_code: str = CODE_UNAUTHORIZED) ->
 
 
 class WebSyncClient:
-    """freedeckCY Web 账号 + Save Vault 云存档客户端（asyncio / aiohttp）。
+    """FreedeckCY Web 账号 + Save Vault 云存档客户端（asyncio / aiohttp）。
 
     典型用法::
 

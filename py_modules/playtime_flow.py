@@ -36,7 +36,7 @@ class PlaytimeFlowMixin:
         return ""
 
     def _derive_tianyi_launch_token(self, game_id: str) -> str:
-        """与 steam_shortcuts 使用同一规则构造 freedeckCY 启动 token。"""
+        """与 steam_shortcuts 使用同一规则构造 FreedeckCY 启动 token。"""
         token = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(game_id or "")).strip("_")
         return token or "game"
 
@@ -243,7 +243,7 @@ class PlaytimeFlowMixin:
             return {
                 "accepted": False,
                 "reason": "app_not_managed",
-                "message": "该 AppID 不属于 freedeckCY 安装记录",
+                "message": "该 AppID 不属于 FreedeckCY 安装记录",
                 "app_id": app_id_unsigned,
             }
 
@@ -336,7 +336,7 @@ class PlaytimeFlowMixin:
         }
 
     async def get_library_game_time_stats(self, *, app_id: str = "", title: str = "") -> Dict[str, Any]:
-        """按 Steam 库页面游戏返回 freedeckCY 时长数据。"""
+        """按 Steam 库页面游戏返回 FreedeckCY 时长数据。"""
         app_id_unsigned = max(0, _safe_int(app_id, 0))
         title_raw = str(title or "").strip()
         title_norm = self._normalize_cover_text(title_raw)
@@ -362,7 +362,7 @@ class PlaytimeFlowMixin:
             return {
                 "managed": False,
                 "reason": "not_managed",
-                "message": "当前库页面游戏不属于 freedeckCY 安装记录",
+                "message": "当前库页面游戏不属于 FreedeckCY 安装记录",
                 "app_id": app_id_unsigned,
                 "title": title_raw,
                 "my_playtime_seconds": 0,

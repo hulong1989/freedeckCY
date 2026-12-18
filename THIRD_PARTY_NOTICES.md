@@ -1,6 +1,6 @@
 # Third-Party Notices / 第三方组件声明
 
-本文件汇总 freedeckCY 仓库中分发或使用的第三方组件、它们的许可证与来源，供用户、发布包接收方和 Decky Plugin Store 审核参考。
+本文件汇总 FreedeckCY 仓库中分发或使用的第三方组件、它们的许可证与来源，供用户、发布包接收方和 Decky Plugin Store 审核参考。
 核对日期：**2026-12-18**（对应插件版本 **0.58.25**）；依赖升级后请同步更新本文件。
 
 - 本项目自身以 [BSD-3-Clause](LICENSE) 发布（保留 Decky 插件模板的原始版权声明）。

@@ -1483,9 +1483,9 @@ def _validate_manifest(
         raise BackupError("manifest.json 不是 JSON 对象", "manifest_invalid")
     declared_format = str(manifest.get("format") or "").strip()
     if declared_format and declared_format != BUNDLE_FORMAT:
-        raise BackupError("不是 freedeckCY 备份包（format 不匹配）", "manifest_invalid")
+        raise BackupError("不是 FreedeckCY 备份包（format 不匹配）", "manifest_invalid")
     if not declared_format:
-        warnings.append("manifest.json 缺少 format 字段，按 freedeckCY 备份包读取")
+        warnings.append("manifest.json 缺少 format 字段，按 FreedeckCY 备份包读取")
     version = _safe_int(manifest.get("bundle_version", manifest.get("version")), -1)
     if version < 0:
         raise BackupError("manifest.json 缺少 bundle_version", "manifest_invalid")

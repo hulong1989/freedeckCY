@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check_release.py - freedeckCY 发布前检查（tag 驱动发布的可验证门禁）。
+"""check_release.py - FreedeckCY 发布前检查（tag 驱动发布的可验证门禁）。
 
 本脚本只依赖 Python 标准库（Python 3.12 / Windows + Linux 均可运行），
 在打 tag、触发 .github/workflows/release.yml 之前做一次可复现的本地预检：
@@ -295,7 +295,7 @@ def run_checks(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="freedeckCY 发布前检查：版本/CHANGELOG/README/dist/运行时/发布 zip",
+        description="FreedeckCY 发布前检查：版本/CHANGELOG/README/dist/运行时/发布 zip",
     )
     parser.add_argument(
         "--repo",

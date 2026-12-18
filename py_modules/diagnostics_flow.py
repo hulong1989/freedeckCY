@@ -689,7 +689,7 @@ class DiagnosticsFlowMixin:
             archive.writestr("log-tail.txt", log_tail)
             archive.writestr(
                 "README.txt",
-                "freedeckCY 诊断包\n\n"
+                "FreedeckCY 诊断包\n\n"
                 "diagnostics.json：版本/路径/运行时/任务/已安装统计（cookie 与 token 已脱敏，HOME 替换为 ~）\n"
                 "self-check.json：自检结果（插件/目录/运行时/云实现/Steam/存储/网络/百度扫码/任务/日志）\n"
                 f"log-tail.txt：{diagnostics.get('paths', {}).get('log_file', '')} 末尾 300 行（同样脱敏）\n\n"

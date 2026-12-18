@@ -2,7 +2,7 @@
 
 > [English](UPSTREAM_SERVER.en.md) | 中文
 
-> 结论先行：**NewFreedeck 强依赖 `http://panyiwei.xyz/freedeck-catalog/`，且没有任何本地目录兜底**；本文记录其协议、缓存、失败模式与替代方案。**freedeckCY 不依赖该服务器**（目录/封面/模拟器均本地或官方源）。
+> 结论先行：**NewFreedeck 强依赖 `http://panyiwei.xyz/freedeck-catalog/`，且没有任何本地目录兜底**；本文记录其协议、缓存、失败模式与替代方案。**FreedeckCY 不依赖该服务器**（目录/封面/模拟器均本地或官方源）。
 
 ## 1. 依赖点清单
 
@@ -133,7 +133,7 @@ python3 -m http.server 8000
 # curated: http://127.0.0.1:8000/curated/gba.json
 ```
 
-freedeckCY 自身也可以用 `FREEDECKCY_CATALOG_JSON=/path/to/all.json` 或 `FREEDECKCY_CATALOG_JSON=https://.../all.json` 在运行时直接读这份 JSON（远程缓存 6 小时，默认从 GitHub raw 读取，失败自动回退 CSV）。
+FreedeckCY 自身也可以用 `FREEDECKCY_CATALOG_JSON=/path/to/all.json` 或 `FREEDECKCY_CATALOG_JSON=https://.../all.json` 在运行时直接读这份 JSON（远程缓存 6 小时，默认从 GitHub raw 读取，失败自动回退 CSV）。
 
 要把 NewFreedeck 指到这份数据，需要改它的常量/URL（`main.py` 的 `all.json`、`platform/...`、`curated/...`，以及 `catalog_cache.py` 的 `_CATALOG_BASE`）；我们仓库不直接改第三方代码，只提供数据格式与导出工具。
 

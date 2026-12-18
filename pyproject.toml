@@ -1,4 +1,4 @@
-# freedeckCY 静态检查配置（ruff / mypy）
+# FreedeckCY 静态检查配置（ruff / mypy）
 #
 # 仅供本地与 CI 使用，不参与 Decky 运行时，也不改变插件行为。
 # 目标：先建立一条可绿的高置信度基线，不做全局格式化/大范围重构。

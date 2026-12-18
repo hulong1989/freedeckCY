@@ -129,7 +129,7 @@ def _from_base(row: Dict[str, str]) -> Dict[str, str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="合并 v0.6 目录到 freedeckCY 格式")
+    parser = argparse.ArgumentParser(description="合并 v0.6 目录到 FreedeckCY 格式")
     parser.add_argument("--v06-dir", required=True)
     parser.add_argument("--base", default="defaults/tianyi_catalog/gamebox_all_links_20260221_234730.csv")
     parser.add_argument("--out", default="defaults/tianyi_catalog/freedeckcy_catalog.csv")

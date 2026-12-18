@@ -192,7 +192,7 @@ _SWITCH_EDEN_KEYS_DIR = "~/.local/share/eden/keys"
 _SWITCH_EDEN_REGISTERED_DIR = "~/.local/share/eden/nand/system/Contents/registered"
 _NDS_DATA_DIRS: Tuple[str, ...] = ("~/.local/share/melonDS",)
 
-# 通过 freedeckCY portable 目录写入的配置（相对模拟器安装根目录）。
+# 通过 FreedeckCY portable 目录写入的配置（相对模拟器安装根目录）。
 _PORTABLE_CONFIG_FILES: Dict[str, Tuple[str, ...]] = {
     "gba": ("portable.ini", "qt.ini"),
     "psp": ("portable.txt", "memstick/PSP/SYSTEM/ppsspp.ini"),
@@ -1290,7 +1290,7 @@ def check_platform(
       flatpak_lister: 可调用对象，返回已安装 Flatpak app id 的可迭代对象/映射；
         返回 None 表示无法获取（未知），返回空序列表示“没有已安装的 Flatpak”。
       path_exists / path_isdir / list_dir / which: 路径/目录探测注入；默认只读本机文件系统。
-      home / send_dir: 覆盖用户目录与 freedeckCY 数据目录（测试用）。
+      home / send_dir: 覆盖用户目录与 FreedeckCY 数据目录（测试用）。
       env: 覆盖环境变量映射（默认 os.environ，用于读取 FREEDECKCY_*_BIN）。
       arch: 覆盖当前架构（默认 runtime_arch / platform.machine）。
 
@@ -1431,7 +1431,7 @@ def check_platform(
                     "version_mismatch",
                     SEVERITY_WARNING,
                     f"检测到 {profile.emulator} 版本 {detected_version}，与预期 {version_expected} 不一致",
-                    "重新安装该模拟器以更新到 freedeckCY 适配的版本",
+                    "重新安装该模拟器以更新到 FreedeckCY 适配的版本",
                 )
             )
 
@@ -1665,7 +1665,7 @@ def _plan_for_report(report: Mapping[str, Any]) -> Dict[str, Any]:
         platform=profile.platform,
         emulator=emulator,
         label=f"安装 / 更新 {emulator}",
-        detail="通过 freedeckCY 游戏库安装该平台游戏时自动安装，或手动安装后重新体检",
+        detail="通过 FreedeckCY 游戏库安装该平台游戏时自动安装，或手动安装后重新体检",
     )
 
     def add_issue_step(issue: Mapping[str, Any]) -> None:

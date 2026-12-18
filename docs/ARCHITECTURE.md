@@ -1,14 +1,14 @@
-# freedeckCY 架构说明
+# FreedeckCY 架构说明
 
 > [English](ARCHITECTURE.en.md) | 中文
 
-本文面向二次开发者与维护者，说明 freedeckCY **本仓库（`main` 分支）**的实现结构，内容已同步到 freedeckCY **v0.58.26**（2026-12）的代码。文中代码引用均使用仓库内相对路径；`文件:行号` 指向当前工作区，重构后可能偏移，函数名可作稳定锚点。
+本文面向二次开发者与维护者，说明 FreedeckCY **本仓库（`main` 分支）**的实现结构，内容已同步到 FreedeckCY **v0.58.27**（2026-12）的代码。文中代码引用均使用仓库内相对路径；`文件:行号` 指向当前工作区，重构后可能偏移，函数名可作稳定锚点。
 
 ---
 
 ## 1. 一句话定位
 
-freedeckCY 是一个运行在 **Steam Deck / SteamOS** 上的 **Decky Loader 插件**：它把随插件分发的天翼云盘 / 百度网盘分享清单变成"可安装游戏库"，用 aria2 多线程下载、7zz 解压，再写入 Steam 的快捷方式与 Proton 兼容层配置，让非 Steam 游戏像正版一样出现在 Steam 游戏模式库中；此外还提供一条基于天翼云盘的**云存档备份 / 恢复**链路。
+FreedeckCY 是一个运行在 **Steam Deck / SteamOS** 上的 **Decky Loader 插件**：它把随插件分发的天翼云盘 / 百度网盘分享清单变成"可安装游戏库"，用 aria2 多线程下载、7zz 解压，再写入 Steam 的快捷方式与 Proton 兼容层配置，让非 Steam 游戏像正版一样出现在 Steam 游戏模式库中；此外还提供一条基于天翼云盘的**云存档备份 / 恢复**链路。
 
 > 合规提示：项目 README 自述"仅限研发测试、资源源自互联网、24 小时内删除"，代码会解析第三方云盘分享链接并绕过官方客户端下载。这属于版权与云盘服务条款的高风险区，请自行评估后使用。
 
@@ -20,11 +20,11 @@ freedeckCY 是一个运行在 **Steam Deck / SteamOS** 上的 **Decky Loader 插
 
 这是阅读本仓库最容易踩的坑：**GitHub Releases 里的成品功能远多于仓库代码**。
 
-> 本仓库 **freedeckCY** 是上游 [Freedeck](https://github.com/panyiwei-home/Freedeck) 的衍生分支，版本号从 **0.1.0** 起步（与上游 0.2–0.3 不连续），当前 **0.57.0**。下面的"上游现状"描述的是上游仓库，不是本仓库已实现的功能。
+> 本仓库 **FreedeckCY** 是上游 [Freedeck](https://github.com/panyiwei-home/Freedeck) 的衍生分支，版本号从 **0.1.0** 起步（与上游 0.2–0.3 不连续），当前 **0.58.27**。下面的"上游现状"描述的是上游仓库，不是本仓库已实现的功能。
 
 | 位置 | 内容 | 说明 |
 |---|---|---|
-| 本仓库 `main` | `package.json` 版本 `0.57.0`，天翼云盘 + 百度网盘 + 多平台目录，适配 Steam Deck / DroidDeck | 从上游 Freedeck 2026-02 的早期版本（0.2）fork 而来，版本号重新从 0.1.0 起步；v0.1.1 完成"四件套"，v0.2.0 完成目录平台化/封面索引/分类筛选，v0.3.0 补齐全量目录与平台筛选 UI，v0.3.1 做分类清洗与目录数据体检，v0.4.0 做 DroidDeck（Android/ARM64）适配，v0.5.0 完成第一梯队浏览/分页/排序/已安装页签与诊断导出/更新检查，v0.6.0~v0.6.2 做 GBA 模拟器闭环与远程 JSON 目录，v0.7.0 做通用模拟器注册表并接入 PSP/NDS，v0.8.0 做 Ludusavi + gamewatch 自动云存档，v0.9.0 把模拟器注册表扩到 PS1/FC/MD（6 平台），v0.10.0 改为全部模拟器在线下载（插件包不集成），v0.11.0 补齐 10 平台 + 架构能力矩阵，v0.12.0 做模拟器 BIOS/固件部署 + portable 配置，v0.13.0 做仓库游戏提交（Issue/PR → 目录），v0.14.0 接入百度网盘官方 OpenAPI，v0.14.1 修复 3DS（Azahar）在 SteamOS 3.9.5 的兼容问题（优先官方 Flatpak），v0.15.0 把模拟器存档纳入云存档上传，v0.16.0 做模拟器存档恢复 + 按游戏拆分 + PS1 多碟 m3u，v0.17.0 百度网盘改为扫码登录（BDUSS/Cookie 主链路，OpenAPI 可选回退），v0.18.0 做扫描已安装游戏 + 百度扫码错误诊断，v0.19.0 下载/安装目录支持 SD 卡选择，v0.20.0 做 Decky 原生游戏库（不再依赖网页），v0.21.0 扫描已安装移到设置并自动补 Steam 快捷方式，v0.22.0 做诊断自检 + 一键诊断包，v0.23.0 原生库兜底 + 百度扫码超时/点击反馈，v0.24.0 修复原生库返回/关闭，v0.25.0 让 Steam 原有游戏不再显示插件时长块；v0.26.x 做架构拆分与稳定性修复；v0.27.0–v0.27.20 做游戏库视觉重构、详情页/搜索/筛选/更新按钮对齐、Steam Deck 手柄与触控板适配；v0.28.14 增加中英双语/首次语言选择与安装可靠性增强（已安装校验/修复、体检、失败诊断/换源、安装前环境自检）；v0.28.15 增加 Range 续传探测（恢复路径不支持续传时隔离半成品重下）；v0.28.16 增加失败任务批量重试；v0.28.17 增加插件内一键更新、存储清理中心、体检/校验直接重装；v0.28.18 增加详情页评论/点赞/点踩（本机存储）；v0.28.19 增加收藏/最近/隐藏、批量安装与共享评论服务端接入；v0.36.0 增加社区治理、评论点赞/举报/排序、昵称与离线队列 |
+| 本仓库 `main` | `package.json` 版本 `0.58.27`，天翼云盘 + 百度网盘 + 多平台目录，适配 Steam Deck / DroidDeck | 从上游 Freedeck 2026-02 的早期版本（0.2）fork 而来，版本号重新从 0.1.0 起步；v0.1.1 完成"四件套"，v0.2.0 完成目录平台化/封面索引/分类筛选，v0.3.0 补齐全量目录与平台筛选 UI，v0.3.1 做分类清洗与目录数据体检，v0.4.0 做 DroidDeck（Android/ARM64）适配，v0.5.0 完成第一梯队浏览/分页/排序/已安装页签与诊断导出/更新检查，v0.6.0~v0.6.2 做 GBA 模拟器闭环与远程 JSON 目录，v0.7.0 做通用模拟器注册表并接入 PSP/NDS，v0.8.0 做 Ludusavi + gamewatch 自动云存档，v0.9.0 把模拟器注册表扩到 PS1/FC/MD（6 平台），v0.10.0 改为全部模拟器在线下载（插件包不集成），v0.11.0 补齐 10 平台 + 架构能力矩阵，v0.12.0 做模拟器 BIOS/固件部署 + portable 配置，v0.13.0 做仓库游戏提交（Issue/PR → 目录），v0.14.0 接入百度网盘官方 OpenAPI，v0.14.1 修复 3DS（Azahar）在 SteamOS 3.9.5 的兼容问题（优先官方 Flatpak），v0.15.0 把模拟器存档纳入云存档上传，v0.16.0 做模拟器存档恢复 + 按游戏拆分 + PS1 多碟 m3u，v0.17.0 百度网盘改为扫码登录（BDUSS/Cookie 主链路，OpenAPI 可选回退），v0.18.0 做扫描已安装游戏 + 百度扫码错误诊断，v0.19.0 下载/安装目录支持 SD 卡选择，v0.20.0 做 Decky 原生游戏库（不再依赖网页），v0.21.0 扫描已安装移到设置并自动补 Steam 快捷方式，v0.22.0 做诊断自检 + 一键诊断包，v0.23.0 原生库兜底 + 百度扫码超时/点击反馈，v0.24.0 修复原生库返回/关闭，v0.25.0 让 Steam 原有游戏不再显示插件时长块；v0.26.x 做架构拆分与稳定性修复；v0.27.0–v0.27.20 做游戏库视觉重构、详情页/搜索/筛选/更新按钮对齐、Steam Deck 手柄与触控板适配；v0.28.14 增加中英双语/首次语言选择与安装可靠性增强（已安装校验/修复、体检、失败诊断/换源、安装前环境自检）；v0.28.15 增加 Range 续传探测（恢复路径不支持续传时隔离半成品重下）；v0.28.16 增加失败任务批量重试；v0.28.17 增加插件内一键更新、存储清理中心、体检/校验直接重装；v0.28.18 增加详情页评论/点赞/点踩（本机存储）；v0.28.19 增加收藏/最近/隐藏、批量安装与共享评论服务端接入；v0.36.0 增加社区治理、评论点赞/举报/排序、昵称与离线队列 |
 | Releases v0.2.3 → v0.6 | 发布包约 50 MB | 增加**百度网盘**支持、**模拟器整合**、**资源池（用户上传）**、CRT 滤镜、点赞等 |
 | Releases NewFreedeck v0.1 → v0.3 | 2026-08 ~ 09 重构版 | 模拟器可玩、稍后再玩 tab、分卷下载修复 |
 
@@ -114,7 +114,7 @@ freedeckCY 是一个运行在 **Steam Deck / SteamOS** 上的 **Decky Loader 插
 repo/
 ├── main.py                     # 插件入口：Plugin 类，24 个可调用 RPC，大部分薄转发给 TianyiService / server_manager
 ├── plugin.json                 # Decky 元信息（api_version=1, flags=[]，publish 描述已更新）
-├── package.json                # 版本 0.57.0；build=rollup；前端依赖
+├── package.json                # 版本 0.58.27；build=rollup；前端依赖
 ├── decky.pyi                   # Decky Python API 类型存根
 ├── Makefile                    # runtime / package / test / doctor / validate-catalog / validate-submissions / clean / help 目标（见 DEVELOPMENT.md）
 ├── requirements-dev.txt        # 开发与 CI 依赖（pytest 等，运行期依赖由 Decky 自带）
@@ -195,7 +195,7 @@ repo/
 │   ├── merge_v06_catalog.py    # 从上游 v0.6 目录合并生成 freedeckcy_catalog.csv + cover_index.csv（可复现）
 │   ├── normalize_catalog_categories.py  # 原地清洗分类（去平台名/去重/模拟器兜底，--check 只检查）
 │   └── validate_catalog.py     # 目录数据体检（--strict 用于 CI：重复/非法链接/分类混平台名/封面覆盖率…）
-├── tests/                      # pytest 单测（4743 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
+├── tests/                      # pytest 单测（4751 个用例，不联网、不碰 Steam 目录；模拟器下载/部署/存档发现/恢复计划/已安装扫描/挂载检测/自检走 mock；提交校验用临时 CSV；百度 HTTP/扫码走 mock；原生库/超时为前端构建验证）
 ├── docs/                       # 项目文档（ARCHITECTURE / DEVELOPMENT / ROADMAP / DROIDDECK / UPSTREAM_SERVER）
 ├── .github/workflows/ci.yml    # CI：pytest + 目录数据体检（validate_catalog --strict）+ pnpm build
 ├── gl/                         # 作者手工囤的数据：按日期 dump 的 CSV、模拟器分享链接 emu.csv
@@ -360,7 +360,7 @@ QAM 主面板由登录/操作入口、下载列表、已安装游戏预览等 `P
 - 单架构打包会删掉 `defaults/runtime/{aria2,7z,node}/*/<arch>` 下其它架构目录，避免包体积翻倍；打包前先 `make runtime ARCH=aarch64`（或 `ARCH=all`）准备 arm64 的 aria2c / 7zz / node（**模拟器不参与打包**，`make emulator-runtime` 与 `scripts/fetch_emulator.sh` 已在 v0.10.0 删除）；
 - **插件包不包含任何模拟器**：10 个平台的官方包全部在首次安装时按需下载（需要网络，失败会报错可重试），因此包体积从约 68 MB 降到约 45 MB；离线环境可提前把官方包放到 `~/.local/share/freedeckCY/emulators/<platform>/<arch>/`（AppImage 需可执行）或用 `FREEDECKCY_*_BIN` 指向本地版本；PS1 BIOS 仍由用户自备；
 - 产物命名后缀：`PACKAGE_ARCH=aarch64` → `-arm64`，`all` → `-universal`，`x86_64` 无后缀；
-- 部署到 DroidDeck：把 `-arm64.zip` 放进手机存储，用 Decky 的 **Import plugin zip** 安装（DroidDeck 按 `plugin.json` 的 name 覆盖安装）；首次使用与排障见 [DROIDDECK.md](DROIDDECK.md)。
+- 部署到 DroidDeck：把 `-arm64.zip` 放进手机存储，用 Decky 的 **Import plugin zip** 安装（DroidDeck 按 `plugin.json` 的 name 覆盖安装；v0.58.27 起 name 为 `FreedeckCY`，目录仍为 `freedeckCY/`，从 ≤v0.58.26 升级需重启 Decky Loader 或从文件重装一次）；首次使用与排障见 [DROIDDECK.md](DROIDDECK.md)。
 
 ### 5.8 旧版网页库交互与焦点模型（历史，v0.5.0）
 
@@ -773,7 +773,8 @@ UI 有两处入口：设置页新增「环境」Tab（`InstallPreflightSection`�
 ### 5.18 插件内一键更新（v0.28.17）
 
 - 后端新增 `prepare_update_install()`：复用 `check_update()` 的签名清单/GitHub 结果，按 `platform.machine()` 选 x64/arm64 包，返回 `{url, filename, version, sha256, size, install_type}`；SHA256 来自 asset `digest` 或同名 `.sha256` 资产。
-- 前端设置 → 诊断新增「安装更新」：先调 callable `prepare_tianyi_update_install`，再通过 Decky 加载器私有 API `window.DeckyBackend.call('utilities/install_plugin', url, 'freedeckCY', version, sha256, 2)` 交给 Decky 原生安装器。Decky 会弹出标准安装确认；确认后自行下载、校验 SHA256、覆盖插件目录并触发插件重载。
+- 前端设置 → 诊断新增「安装更新」：先调 callable `prepare_tianyi_update_install`，再通过 Decky 加载器私有 API `window.DeckyBackend.call('utilities/install_plugin', url, 'FreedeckCY', version, sha256, 2)` 交给 Decky 原生安装器。Decky 会弹出标准安装确认；确认后自行下载、校验 SHA256、覆盖插件目录并触发插件重载。
+- **身份名（v0.58.27）**：`plugin.json` 的 `name`、`manifest.name`、`definePlugin` 返回的 `name` 与上面的 `install_plugin` 参数统一为 `FreedeckCY`；Decky 的 `plugin_directory` / zip 顶层目录仍为 `freedeckCY`，设置/数据/日志目录按目录名定位，不受改名影响。从 ≤v0.58.26 首次升级时，旧版自动更新还会传旧 name `freedeckCY`，解压后 Decky 找不到同名插件（旧插件已卸载、新文件已落盘）——重启 Decky Loader 或从文件重装一次即可；v0.58.27 起自更新传入新 name。
 - 兼容/回退：`window.DeckyBackend` 不可用、准备失败或用户不想自动安装时，仍保留「下载更新包」+ Decky「从文件安装插件」旧流程；`prepare_update_install` 只读清单/自身不下载。
 - 真机验证：需在 Decky 3.x 的 QAM 环境确认 `DeckyBackend` 可见、Decky 原生确认弹窗出现、安装完成后插件版本变化。
 
@@ -1394,7 +1395,7 @@ apply          → 校验 plan_id + confirm → 覆盖前把同名文件/目录�
 
 ## 12. 问题清单
 
-> 本清单覆盖 2026-11 三轮工程补全 + freedeckCY v0.1.1 四件套 + v0.2.0 目录/封面后的状态；标注"（已修复）"的条目已落地，其余为当前仍存在的**已知问题**。维护建议见 [ROADMAP.md](ROADMAP.md)。
+> 本清单覆盖 2026-11 三轮工程补全 + FreedeckCY v0.1.1 四件套 + v0.2.0 目录/封面后的状态；标注"（已修复）"的条目已落地，其余为当前仍存在的**已知问题**。维护建议见 [ROADMAP.md](ROADMAP.md)。
 
 ### P0：会直接导致"装不上 / 丢数据 / 被利用"
 
@@ -1424,7 +1425,7 @@ apply          → 校验 plan_id + confirm → 覆盖前把同名文件/目录�
 
 ### P2：工程性
 
-21. `tianyi_service.py` 约 **1,004 行**（阶段 1~4F 已全部拆出，P0 目标 <1,500 达成）；`src/index.tsx` 约 3705 行单文件。已补 `tests/`（4743 个用例）与 GitHub Actions CI，并接入 ruff 高置信度规则 + mypy `task_center.py`/`service_common.py` 白名单；更大范围的 Python 类型覆盖仍待后续阶段。
+21. `tianyi_service.py` 约 **1,004 行**（阶段 1~4F 已全部拆出，P0 目标 <1,500 达成）；`src/index.tsx` 约 3705 行单文件。已补 `tests/`（4751 个用例）与 GitHub Actions CI，并接入 ruff 高置信度规则 + mypy `task_center.py`/`service_common.py` 白名单；更大范围的 Python 类型覆盖仍待后续阶段。
 22. 全硬编码中文，**无 i18n**；大量 `unknown` / `as` 断言绕过 TS 类型。（已知问题）
 23. ~~`clear_freedeckcy_tasks.sh` 写死 `/home/deck`~~：**本次补全已修复**——改用 `$HOME` 并支持 `FREEDECKCY_STATE_FILE` 覆盖。
 24. ~~日志路径仍写死 `/tmp/freedeckcy.log`，不可配置（已轮转，不再是无限增长）~~：**v0.37.0 已修复**——`FREEDECKCY_LOG_FILE` 可覆盖（绝对路径 / `~` / 父目录须已存在，拒绝目录/符号链接/非普通文件），默认仍为 `/tmp/freedeckcy.log`；诊断自检与诊断包里的 `log-tail.txt` 已统一读取 `config.LOG_FILE`（见 5.34）。
@@ -1510,7 +1511,7 @@ apply          → 校验 plan_id + confirm → 覆盖前把同名文件/目录�
 | gid | aria2 内部的下载任务 ID；本版本用运行时元数据 + flock 让插件重载后附着同一 aria2，gid 通常不变 |
 | 多分卷归档 / 主卷 | 一个大压缩包被拆成多个文件（`.7z.001`、`.part1.rar`、`.z01+zip` …）；主卷是入口卷，只有它需要解压 |
 | `bundled` | 任务 `install_status` 的一种：该文件属于多分卷归档但非主卷，由主卷统一解压 |
-| DevkitGameID | Steam 快捷方式字段；本项目写入 freedeckCY token，作为比 LaunchOptions 更稳的去重/启动标记 |
+| DevkitGameID | Steam 快捷方式字段；本项目写入 FreedeckCY token，作为比 LaunchOptions 更稳的去重/启动标记 |
 | group_id | 同一安装计划（分卷/多包）共享的分组 ID；整组下载完成后才安装、只注册一次 Steam |
 | `7z t` | 7-Zip 的归档测试子命令；本项目解压前跑它做完整性校验，7z 不可用时 best-effort 跳过 |
 | compatdata 回收 | 卸载时可选删除 `<library>/steamapps/compatdata/<appid>`（默认不删，需在确认框显式选择） |

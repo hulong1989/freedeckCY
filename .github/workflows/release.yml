@@ -1,4 +1,4 @@
-# freedeckCY Release
+# FreedeckCY Release
 #
 # tag 驱动发布：推送 v* tag（例如 v0.37.1）后自动执行：
 #   test     Python 3.12（基线）+ 3.14（Decky 4.0 运行时）矩阵全量测试 + 目录/提交校验 + 打包冒烟
@@ -314,7 +314,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: freedeckCY ${{ github.ref_name }}
+          name: FreedeckCY ${{ github.ref_name }}
           body_path: release-notes.md
           files: |
             release-assets/*.zip

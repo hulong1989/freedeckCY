@@ -720,7 +720,7 @@ class InstallPostFlowMixin:
             str(profile_overrides.get("launch_args") or ""),
         )
 
-        display_name = self._derive_display_title_for_steam(str(task.game_title or task.file_name or "freedeckCY Game"))
+        display_name = self._derive_display_title_for_steam(str(task.game_title or task.file_name or "FreedeckCY Game"))
 
         categories = ""
         try:
@@ -884,7 +884,7 @@ class InstallPostFlowMixin:
         # 启动脚本会忽略 Steam 传入的参数；token 仅用于卸载时定位快捷方式。
         launch_options = f"freedeckcy:tianyi:{launch_token}"
         display_name = self._derive_display_title_for_steam(
-            str(task.game_title or task.file_name or "freedeckCY GBA")
+            str(task.game_title or task.file_name or "FreedeckCY GBA")
         )
         categories = ""
         try:
@@ -936,7 +936,7 @@ class InstallPostFlowMixin:
         """优先取中文标题片段。"""
         raw = " ".join(str(title or "").replace("\u3000", " ").split())
         if not raw:
-            return "freedeckCY Game"
+            return "FreedeckCY Game"
 
         parts = [part.strip() for part in re.split(r"[\\/|｜丨]+", raw) if part and part.strip()]
         if not parts:

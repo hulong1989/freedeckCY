@@ -1,4 +1,4 @@
-# server_manager.py - freedeckCY 本地 HTTP 服务管理
+# server_manager.py - FreedeckCY 本地 HTTP 服务管理
 
 from __future__ import annotations
 
@@ -133,8 +133,8 @@ async def _handle_index(request: web.Request) -> web.Response:
     return web.json_response(
         {
             "status": "success",
-            "name": "freedeckCY",
-            "message": "freedeckCY local server running",
+            "name": "FreedeckCY",
+            "message": "FreedeckCY local server running",
         }
     )
 
@@ -150,7 +150,7 @@ async def _handle_options(request: web.Request) -> web.Response:
 
 
 def setup_main_server_routes(app: web.Application, plugin: Any) -> None:
-    """挂载 freedeckCY 需要的全部路由。"""
+    """挂载 FreedeckCY 需要的全部路由。"""
     app.router.add_get("/", _handle_index)
     app.router.add_get("/_healthz", _handle_health)
 
@@ -382,7 +382,7 @@ def ensure_download_dir(plugin: Any) -> str:
 
 
 async def load_settings(plugin: Any) -> None:
-    """加载 freedeckCY 设置。"""
+    """加载 FreedeckCY 设置。"""
     settings: dict = {}
     store = _get_settings_store(plugin)
 
@@ -414,7 +414,7 @@ async def load_settings(plugin: Any) -> None:
 
 
 async def save_settings(plugin: Any) -> None:
-    """保存 freedeckCY 设置。"""
+    """保存 FreedeckCY 设置。"""
     settings = {
         plugin.SETTING_RUNNING: bool(getattr(plugin, "server_running", False)),
         plugin.SETTING_PORT: int(getattr(plugin, "server_port", config.DEFAULT_SERVER_PORT)),

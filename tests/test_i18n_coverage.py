@@ -1521,7 +1521,7 @@ def test_report_current_i18n_gaps() -> None:
     missing_by_key = {entry.key: entry for entry in dictionaries.missing}
 
     lines = [
-        "freedeckCY 前端 i18n 覆盖率现状：",
+        "FreedeckCY 前端 i18n 覆盖率现状：",
         f"  词典: EN_BASE {len(dictionaries.base)} 条, EN_MISSING {len(dictionaries.missing)} 条, "
         f"合并后 {len(dictionaries.en())} 个唯一 key",
         f"  EN_MISSING 重复 key: {len(duplicates)} 个（存量）",

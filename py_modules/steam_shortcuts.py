@@ -1,4 +1,4 @@
-﻿"""Steam shortcut integration for freedeckCY Tianyi installs."""
+﻿"""Steam shortcut integration for FreedeckCY Tianyi installs."""
 
 from __future__ import annotations
 
@@ -427,7 +427,7 @@ def _backup_file(path: str, *, keep: int = 12) -> str:
 
 
 def _shortcut_tokens(entry: Dict[str, Any]) -> List[str]:
-    """读取一个快捷方式条目的 freedeckCY token（兼容 LaunchOptions 带参数）。"""
+    """读取一个快捷方式条目的 FreedeckCY token（兼容 LaunchOptions 带参数）。"""
     tokens: List[str] = []
     devkit = str(entry.get("DevkitGameID", "") or "").strip()
     if devkit:
@@ -515,7 +515,7 @@ def _upsert_shortcut_sync(
 
     new_fields: Dict[str, Any] = {
         "appid": int(app_id),
-        "AppName": str(display_name or Path(exe_real).stem or "freedeckCY Game"),
+        "AppName": str(display_name or Path(exe_real).stem or "FreedeckCY Game"),
         "exe": quoted_exe,
         "StartDir": quoted_start,
         "icon": str(target_entry.get("icon", "") or ""),
@@ -530,7 +530,7 @@ def _upsert_shortcut_sync(
         "DevkitOverrideAppID": "0",
         "LastPlayTime": 0,
         "FlatpakAppID": "",
-        "tags": {"0": "freedeckCY", "1": "Tianyi"},
+        "tags": {"0": "FreedeckCY", "1": "Tianyi"},
     }
     changed = any(target_entry.get(key) != value for key, value in new_fields.items())
     if target_entry and not changed and os.path.isfile(shortcuts_file):
@@ -713,7 +713,7 @@ def _reindex_shortcuts(shortcuts: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _remove_tianyi_shortcut_sync(*, game_id: str) -> Dict[str, Any]:
-    """Remove freedeckCY shortcut entry from shortcuts.vdf by game_id."""
+    """Remove FreedeckCY shortcut entry from shortcuts.vdf by game_id."""
     if vdf is None:
         return {"ok": False, "message": "vdf 模块不可用，无法写入 Steam shortcuts.vdf", "removed": False}
 
@@ -749,7 +749,7 @@ def _remove_tianyi_shortcut_sync(*, game_id: str) -> Dict[str, Any]:
         return {
             "ok": True,
             "removed": False,
-            "message": "未找到对应 freedeckCY 快捷方式",
+            "message": "未找到对应 FreedeckCY 快捷方式",
             "steam_root": steam_root,
             "user_id": user_id,
             "shortcut_path": shortcuts_file,
@@ -937,13 +937,13 @@ def _default_logo_cover(app_id: int) -> str:
 
 
 def _derive_tianyi_launch_token(game_id: str) -> str:
-    """Derive freedeckCY launch token for matching shortcuts."""
+    """Derive FreedeckCY launch token for matching shortcuts."""
     token = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(game_id or "")).strip("_")
     return token or "game"
 
 
 def list_all_shortcuts_sync() -> Dict[str, Any]:
-    """List all Steam shortcuts (not only freedeckCY) for duplicate detection."""
+    """List all Steam shortcuts (not only FreedeckCY) for duplicate detection."""
     steam_root = _find_steam_root()
     if not steam_root:
         return {"ok": False, "message": "未找到 Steam 安装目录", "rows": [], "by_name": {}}
@@ -986,7 +986,7 @@ def list_all_shortcuts_sync() -> Dict[str, Any]:
 
 
 def list_tianyi_shortcuts_sync() -> Dict[str, Any]:
-    """List freedeckCY Tianyi shortcuts in one pass for fast appid mapping."""
+    """List FreedeckCY Tianyi shortcuts in one pass for fast appid mapping."""
     steam_root = _find_steam_root()
     if not steam_root:
         return {"ok": False, "message": "未找到 Steam 安装目录", "rows": [], "by_token": {}, "by_appid": {}}
@@ -1045,7 +1045,7 @@ def list_tianyi_shortcuts_sync() -> Dict[str, Any]:
 
 
 def resolve_tianyi_shortcut_sync(*, game_id: str) -> Dict[str, Any]:
-    """Resolve freedeckCY shortcut metadata by game_id."""
+    """Resolve FreedeckCY shortcut metadata by game_id."""
     launch_options = f"freedeckcy:tianyi:{_derive_tianyi_launch_token(game_id)}"
     launch_token = _derive_tianyi_launch_token(game_id)
 
@@ -1075,7 +1075,7 @@ def resolve_tianyi_shortcut_sync(*, game_id: str) -> Dict[str, Any]:
     if not isinstance(target, dict):
         return {
             "ok": False,
-            "message": "未找到对应 freedeckCY 快捷方式",
+            "message": "未找到对应 FreedeckCY 快捷方式",
             "launch_options": launch_options,
             "steam_root": steam_root,
             "user_id": user_id,
@@ -1155,7 +1155,7 @@ def _update_tianyi_shortcut_launch_sync(
     if target_entry is None or target_idx is None:
         return {
             "ok": False,
-            "message": "未找到对应 freedeckCY 快捷方式，无法应用启动配置",
+            "message": "未找到对应 FreedeckCY 快捷方式，无法应用启动配置",
             "token": token,
             "launch_options": desired_launch,
             "steam_root": steam_root,
@@ -1323,7 +1323,7 @@ async def add_or_update_tianyi_shortcut(
 
 
 async def remove_tianyi_shortcut(*, game_id: str) -> Dict[str, Any]:
-    """Remove freedeckCY shortcut and best-effort cleanup Proton mapping and artwork."""
+    """Remove FreedeckCY shortcut and best-effort cleanup Proton mapping and artwork."""
     target_game_id = str(game_id or "").strip()
     if not target_game_id:
         return {"ok": False, "removed": False, "message": "game_id 不能为空"}

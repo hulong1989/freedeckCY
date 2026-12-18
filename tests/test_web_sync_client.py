@@ -1,4 +1,4 @@
-"""freedeckCY Web 云存档客户端离线单测。
+"""FreedeckCY Web 云存档客户端离线单测。
 
 被测模块：``py_modules/web_sync_client.py``。所有 HTTP 交互都由假 aiohttp
 对象接管，**不联网**；服务端契约（账号登录/Bearer、Save Vault 上传/列表/

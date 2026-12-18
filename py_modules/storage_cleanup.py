@@ -189,7 +189,7 @@ def scan_storage_cleanup(
         _group(
             "update_packages",
             "插件更新包",
-            "已下载的 freedeckCY 安装包；安装完成或不需要回滚时可删除，之后可重新下载。",
+            "已下载的 FreedeckCY 安装包；安装完成或不需要回滚时可删除，之后可重新下载。",
             _scan_update_packages(update_dir),
             safe=True,
         ),

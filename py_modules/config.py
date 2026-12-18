@@ -1,4 +1,4 @@
-# config.py - freedeckCY 配置与日志
+# config.py - FreedeckCY 配置与日志
 
 import base64
 import logging

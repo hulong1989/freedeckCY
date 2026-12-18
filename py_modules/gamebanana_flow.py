@@ -94,7 +94,7 @@ class GameBananaFlowMixin:
     ) -> Dict[str, Any]:
         """搜索 / 浏览 GameBanana Mod；未指定 GameBanana 游戏时按游戏标题自动匹配。
 
-        - ``game_id``：freedeckCY 的已安装游戏 ID（读取记录里的游戏标题）；
+        - ``game_id``：FreedeckCY 的已安装游戏 ID（读取记录里的游戏标题）；
         - ``gb_game_id`` / ``gb_game_name``：前端手动选择候选游戏时透传；
         - 匹配不到 GameBanana 游戏（或未读取到游戏标题）时返回
           ``needs_game=True`` + 候选 ``games``，不发起 Mod 搜索。

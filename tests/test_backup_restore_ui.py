@@ -171,7 +171,7 @@ def test_restore_callable_and_payload_contract(source: str, tab_source: str) -> 
     assert "restoreLockRef.current = true" in restore_fn and "restoreLockRef.current = false" in restore_fn
 
     # 成功：toast + 清空过期 plan；失败分支不得清空 plan（保留重试）。
-    assert 'toaster.toast({ title: "freedeckCY", body: "备份已恢复" })' in restore_fn
+    assert 'toaster.toast({ title: "FreedeckCY", body: "备份已恢复" })' in restore_fn
     success_part, _, rest = restore_fn.partition("catch (err) {")
     assert "setBackupPlan(null)" in success_part, "恢复成功后应清空过期恢复计划"
     catch_part = rest.partition("finally")[0]

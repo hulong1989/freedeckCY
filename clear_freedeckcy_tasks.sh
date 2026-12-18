@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 清空 freedeckCY 的下载任务列表（保留登录态、设置与已安装记录）。
+# 清空 FreedeckCY 的下载任务列表（保留登录态、设置与已安装记录）。
 #
 # 用法：bash clear_freedeckcy_tasks.sh
 # 注意：执行前先退出插件（Decky 里停用/重载），否则内存状态可能把任务写回。
@@ -41,4 +41,4 @@ chmod 600 "$STATE_FILE" 2>/dev/null || true
 
 echo "已清空下载任务列表。"
 echo "备份文件: $BACKUP_FILE"
-echo "如果 freedeckCY 当前正在打开，先退出再重新进入插件。"
+echo "如果 FreedeckCY 当前正在打开，先退出再重新进入插件。"

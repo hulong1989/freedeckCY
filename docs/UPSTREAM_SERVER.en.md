@@ -2,7 +2,7 @@
 
 # Reverse Engineering the Upstream Server Dependency: panyiwei.xyz
 
-> Bottom line up front: **NewFreedeck hard-depends on `http://panyiwei.xyz/freedeck-catalog/` and has no local catalog fallback whatsoever**; this document records its protocol, caching, failure modes, and alternatives. **freedeckCY does not depend on that server** (catalog, covers, and emulators are all local or from official sources).
+> Bottom line up front: **NewFreedeck hard-depends on `http://panyiwei.xyz/freedeck-catalog/` and has no local catalog fallback whatsoever**; this document records its protocol, caching, failure modes, and alternatives. **FreedeckCY does not depend on that server** (catalog, covers, and emulators are all local or from official sources).
 
 ## 1. Dependency Inventory
 
@@ -133,7 +133,7 @@ python3 -m http.server 8000
 # curated: http://127.0.0.1:8000/curated/gba.json
 ```
 
-freedeckCY itself can also read this JSON directly at runtime via `FREEDECKCY_CATALOG_JSON=/path/to/all.json` or `FREEDECKCY_CATALOG_JSON=https://.../all.json` (remote cache for 6 hours, reads from GitHub raw by default, automatically falls back to CSV on failure).
+FreedeckCY itself can also read this JSON directly at runtime via `FREEDECKCY_CATALOG_JSON=/path/to/all.json` or `FREEDECKCY_CATALOG_JSON=https://.../all.json` (remote cache for 6 hours, reads from GitHub raw by default, automatically falls back to CSV on failure).
 
 To point NewFreedeck at this data, you would need to change its constants/URLs (the `all.json`, `platform/...`, `curated/...` URLs in `main.py`, plus `_CATALOG_BASE` in `catalog_cache.py`); our repo does not modify third-party code directly — it only provides the data format and export tools.
 

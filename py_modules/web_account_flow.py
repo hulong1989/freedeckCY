@@ -1,4 +1,4 @@
-# web_account_flow.py - freedeckCY Web 账号与云存档接入
+# web_account_flow.py - FreedeckCY Web 账号与云存档接入
 #
 # 说明：
 # - 该模块负责插件侧 Web 账号会话、游戏级 Save Vault 上传/恢复。

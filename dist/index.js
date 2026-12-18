@@ -95,8 +95,8 @@ const EN_MISSING = {
     "${minutes} 分钟": "${minutes} min",
     "Language / 语言": "Language",
     "Steam 快捷方式已写入": "Steam Shortcut Added",
-    "freedeckCY 设置": "freedeckCY Settings",
-    "freedeckCY 游戏库": "freedeckCY Game Library",
+    "FreedeckCY 设置": "FreedeckCY Settings",
+    "FreedeckCY 游戏库": "FreedeckCY Game Library",
     "二维码图片加载失败，请打开：": "Failed to load QR code image. Open:",
     "下载完成后自动安装已固定开启。": "Auto-install after download is always on.",
     "导出失败：${message}": "Export failed: ${message}",
@@ -998,9 +998,9 @@ const EN_MISSING = {
     "读取云存档超时": "Cloud save list request timed out",
     "登录超时": "Sign-in timed out",
     "登录失败": "Sign-in failed",
-    "已登录 freedeckCY 账号": "Signed in to freedeckCY account",
+    "已登录 FreedeckCY 账号": "Signed in to FreedeckCY account",
     "退出超时": "Sign-out timed out",
-    "已退出 freedeckCY 账号": "Signed out of freedeckCY account",
+    "已退出 FreedeckCY 账号": "Signed out of FreedeckCY account",
     "上传云存档超时": "Cloud save upload timed out",
     "上传失败": "Upload failed",
     "存档已上传到云端": "Save uploaded to cloud",
@@ -1008,7 +1008,7 @@ const EN_MISSING = {
     "将下载云端存档并覆盖当前游戏存档，覆盖前会自动创建本地安全备份。确定继续？": "The cloud save will be downloaded and overwrite the current game saves; a local safety backup is created first. Continue?",
     "恢复云存档超时": "Cloud save restore timed out",
     "恢复失败": "Restore failed",
-    "登录 freedeckCY 账号后，可把本游戏存档上传到云端，在其他设备恢复。": "Sign in to freedeckCY to upload this game's saves and restore them on another device.",
+    "登录 FreedeckCY 账号后，可把本游戏存档上传到云端，在其他设备恢复。": "Sign in to FreedeckCY to upload this game's saves and restore them on another device.",
     "账号用户名": "Account username",
     "登录中...": "Signing in...",
     "登录账号": "Sign in",
@@ -1397,16 +1397,16 @@ const EN_BASE = {
     "任务操作超时，请稍后重试": "Task action timed out, please try again later",
     "正在获取百度二维码...": "Getting Baidu QR code...",
     "读取设置超时，请稍后重试": "Reading settings timed out, please try again later",
-    "freedeckCY 自检": "freedeckCY Self-check",
+    "FreedeckCY 自检": "FreedeckCY Self-check",
     "游戏列表已是最新，无需下载": "Game list is up to date; no download needed",
     "请先选择要恢复的游戏和版本": "Select the game and version to restore first",
     "（含 Proton 前缀）": "(includes Proton prefix)",
-    "freedeckCY 诊断包": "freedeckCY Diagnostics",
+    "FreedeckCY 诊断包": "FreedeckCY Diagnostics",
     "恢复计划缺少 plan_id": "Restore plan is missing plan_id",
     "正在下载服务器最新目录...": "Downloading the latest catalog from the server...",
     "获取登录地址超时，请稍后重试": "Getting sign-in URL timed out, please try again later",
     "读取面板状态超时，请稍后重试": "Reading panel status timed out, please try again later",
-    "freedeckCY 目录已更新": "freedeckCY catalog updated",
+    "FreedeckCY 目录已更新": "FreedeckCY catalog updated",
     "分片数必须在 1 到 64 之间": "Shard count must be between 1 and 64",
     "已请求 Steam 刷新快捷方式": "Steam shortcut refresh requested",
     "已通过 Steam 客户端请求重启": "Restart requested via Steam client",
@@ -1473,8 +1473,8 @@ const EN_BASE = {
     " 依赖问题": " dependency issues",
     " 需要 ": " requires ",
     "Steam 快捷方式": "Steam shortcut",
-    "freedeckCY 更新": "freedeckCY Update",
-    "freedeckCY 清理": "freedeckCY Cleanup",
+    "FreedeckCY 更新": "FreedeckCY Update",
+    "FreedeckCY 清理": "FreedeckCY Cleanup",
     "、": ", ",
     "例如 /home/deck/Downloads/catalog.csv；先校验、备份旧清单再原子替换": "For example /home/deck/Downloads/catalog.csv; the old catalog is validated and backed up, then atomically replaced",
     "卸载 Mod 失败": "Failed to uninstall the mod",
@@ -2072,7 +2072,7 @@ function useI18nRoot(elementRef) {
                 startI18nObserver(doc);
             }
             catch (error) {
-                console.error("freedeckCY i18n observer failed", error);
+                console.error("FreedeckCY i18n observer failed", error);
             }
         };
         run();
@@ -2083,7 +2083,7 @@ function useI18nRoot(elementRef) {
 // @ts-nocheck
 
 const _local_SP_JSX = { jsx: SP_JSX.jsx, jsxs: SP_JSX.jsxs, Fragment: SP_JSX.Fragment };
-const manifest = { "name": "freedeckCY" };
+const manifest = { "name": "FreedeckCY" };
 // 固定连接 Decky loader 的 API v2：Decky Loader 3.3.1 最高支持 v2，4.0.0 支持 v1–v3。
 // 本插件只使用 v2 已有的 callable/routerHook/toaster/openFilePicker/addEventListener 等能力，
 // 不使用 v3 新增的标签页 hook；保持 v2 可同时兼容旧版与 4.0 新版 loader。
@@ -2662,7 +2662,7 @@ function errorText(error) {
     return text || "操作失败";
 }
 function toastError(error) {
-    toaster.toast({ title: "freedeckCY", body: errorText(error) });
+    toaster.toast({ title: "FreedeckCY", body: errorText(error) });
 }
 function normalizeLibraryPreferenceIds(value) {
     const ids = [];
@@ -3513,7 +3513,7 @@ function LibraryTimeBlock({ appId, title }) {
             clearTimer();
         };
     }, [appIdText, cacheKey, titleText]);
-    // 只给 freedeckCY 安装记录对应的游戏显示时长；Steam 原有游戏不插入任何时长/日期块。
+    // 只给 FreedeckCY 安装记录对应的游戏显示时长；Steam 原有游戏不插入任何时长/日期块。
     if (!data || data.managed !== true)
         return null;
     const myPlaytime = formatPlaytimeText(data.my_playtime_seconds || 0, data.my_playtime_text);
@@ -3975,7 +3975,7 @@ function TianyiToolsTab() {
             return;
         const items = scanPlan.items.filter(localImportItemImportable).map(localImportItemPayload);
         if (items.length === 0) {
-            toaster.toast({ title: "freedeckCY", body: "没有可导入的文件" });
+            toaster.toast({ title: "FreedeckCY", body: "没有可导入的文件" });
             return;
         }
         setImportBusy(true);
@@ -3992,7 +3992,7 @@ function TianyiToolsTab() {
                 errors: countEntries(data.errors),
             };
             setImportResult(summary);
-            toaster.toast({ title: "freedeckCY", body: `导入完成：成功 ${summary.imported}，跳过 ${summary.skipped}` });
+            toaster.toast({ title: "FreedeckCY", body: `导入完成：成功 ${summary.imported}，跳过 ${summary.skipped}` });
         }
         catch (err) {
             toastError(err);
@@ -4006,7 +4006,7 @@ function TianyiToolsTab() {
             return;
         const importableCount = scanPlan.items.filter(localImportItemImportable).length;
         if (importableCount === 0) {
-            toaster.toast({ title: "freedeckCY", body: "没有可导入的文件" });
+            toaster.toast({ title: "FreedeckCY", body: "没有可导入的文件" });
             return;
         }
         showFdcModal(_local_SP_JSX.jsx(FdcConfirmModal, {
@@ -4042,7 +4042,7 @@ function TianyiToolsTab() {
                 setBackupDraft(pathText);
             const sizeValue = Number(data.size || data.size_bytes || 0);
             setBackupMessage(`备份已导出：${pathText || "默认位置"} (${sizeValue > 0 ? formatBytesText(sizeValue) : "大小未知"})`);
-            toaster.toast({ title: "freedeckCY", body: "备份已导出" });
+            toaster.toast({ title: "FreedeckCY", body: "备份已导出" });
         }
         catch (err) {
             setBackupError(errorText(err));
@@ -4072,7 +4072,7 @@ function TianyiToolsTab() {
             const raw = (result.data && typeof result.data === "object") ? result.data : {};
             const bundle = (raw.bundle && typeof raw.bundle === "object") ? raw.bundle : raw;
             setBackupInfo(bundle);
-            toaster.toast({ title: "freedeckCY", body: "备份包检查通过" });
+            toaster.toast({ title: "FreedeckCY", body: "备份包检查通过" });
         }
         catch (err) {
             setBackupError(errorText(err));
@@ -4104,7 +4104,7 @@ function TianyiToolsTab() {
             const raw = (result.data && typeof result.data === "object") ? result.data : {};
             const plan = (raw.plan && typeof raw.plan === "object") ? raw.plan : raw;
             setBackupPlan(plan);
-            toaster.toast({ title: "freedeckCY", body: "恢复计划已生成；确认后可执行恢复" });
+            toaster.toast({ title: "FreedeckCY", body: "恢复计划已生成；确认后可执行恢复" });
         }
         catch (err) {
             setBackupError(errorText(err));
@@ -4140,7 +4140,7 @@ function TianyiToolsTab() {
             setBackupRestoreResult(data);
             setBackupPlan(null);
             setBackupInfo(null);
-            toaster.toast({ title: "freedeckCY", body: "备份已恢复" });
+            toaster.toast({ title: "FreedeckCY", body: "备份已恢复" });
         }
         catch (err) {
             setBackupRestoreError(errorText(err));
@@ -4761,7 +4761,7 @@ function SettingsPage() {
             if (fallback && !selectedRestoreGameKey) {
                 setSelectedRestoreGameKey(String(fallback.game_key || ""));
             }
-            toaster.toast({ title: "freedeckCY", body: `已刷新云存档版本（游戏 ${games.length} 个）` });
+            toaster.toast({ title: "FreedeckCY", body: `已刷新云存档版本（游戏 ${games.length} 个）` });
         }
         catch (error) {
             toastError(error);
@@ -4856,7 +4856,7 @@ function SettingsPage() {
             const next = Object.assign({}, EMPTY_SETTINGS, result.data || {});
             setSettings(next);
             setSplitDraft(Math.max(1, Math.min(64, Number(next.split_count || 16))));
-            toaster.toast({ title: "freedeckCY", body: successMessage });
+            toaster.toast({ title: "FreedeckCY", body: successMessage });
         }
         catch (error) {
             toastError(error);
@@ -4878,7 +4878,7 @@ function SettingsPage() {
             const next = Object.assign({}, EMPTY_SETTINGS, result.data || {});
             setSettings(next);
             setCommunityNickname(String(next.community_nickname || ""));
-            toaster.toast({ title: "freedeckCY", body: "昵称已保存" });
+            toaster.toast({ title: "FreedeckCY", body: "昵称已保存" });
             try {
                 await refreshSettings();
             }
@@ -4901,7 +4901,7 @@ function SettingsPage() {
             await savePatch({ download_dir: selected }, `下载目录已更新：${selected}`);
         }
         catch (error) {
-            toaster.toast({ title: "freedeckCY", body: `选择下载目录失败：${errorText(error)}` });
+            toaster.toast({ title: "FreedeckCY", body: `选择下载目录失败：${errorText(error)}` });
         }
     }, [savePatch, settings.download_dir]);
     const onPickInstallDir = SP_REACT.useCallback(async () => {
@@ -4912,13 +4912,13 @@ function SettingsPage() {
             await savePatch({ install_dir: selected }, `安装目录已更新：${selected}`);
         }
         catch (error) {
-            toaster.toast({ title: "freedeckCY", body: `选择安装目录失败：${errorText(error)}` });
+            toaster.toast({ title: "FreedeckCY", body: `选择安装目录失败：${errorText(error)}` });
         }
     }, [savePatch, settings.download_dir, settings.install_dir]);
     const onSaveSplit = SP_REACT.useCallback(async () => {
         const value = Number(splitDraft);
         if (!Number.isFinite(value) || value < 1 || value > 64) {
-            toaster.toast({ title: "freedeckCY", body: "分片数必须在 1 到 64 之间" });
+            toaster.toast({ title: "FreedeckCY", body: "分片数必须在 1 到 64 之间" });
             return;
         }
         await savePatch({ split_count: value }, "下载参数已更新");
@@ -4951,7 +4951,7 @@ function SettingsPage() {
             setTargetCandidates([]);
             setSelectedRestoreTargetDir("");
             const body = String(result.data?.message || "已注销天翼云账号");
-            toaster.toast({ title: "freedeckCY", body });
+            toaster.toast({ title: "FreedeckCY", body });
         }
         catch (error) {
             toastError(error);
@@ -4984,7 +4984,7 @@ function SettingsPage() {
                         user_account: String(next.user_account || ""),
                         message: String(next.message || "已登录"),
                     });
-                    toaster.toast({ title: "freedeckCY", body: "百度网盘扫码登录成功" });
+                    toaster.toast({ title: "FreedeckCY", body: "百度网盘扫码登录成功" });
                     try {
                         await refreshSettings();
                     }
@@ -5020,7 +5020,7 @@ function SettingsPage() {
         baiduQrPollFailuresRef.current = 0;
         setBaiduQrBusy(true);
         setBaiduQr({ stage: "starting" });
-        toaster.toast({ title: "freedeckCY", body: "正在获取百度二维码..." });
+        toaster.toast({ title: "FreedeckCY", body: "正在获取百度二维码..." });
         try {
             const result = await withTimeout(startBaiduQrLogin(), 25000, "获取百度二维码超时（网络/TLS 可能受阻，请稍后重试或运行诊断）");
             if (result.status !== "success" || !result.data) {
@@ -5035,7 +5035,7 @@ function SettingsPage() {
             // 失败也要落到 failed，避免 UI 停留在上一轮的二维码/过期提示里没有反馈。
             const message = errorText(error);
             setBaiduQr({ stage: "failed", message });
-            toaster.toast({ title: "freedeckCY", body: message });
+            toaster.toast({ title: "FreedeckCY", body: message });
         }
         finally {
             setBaiduQrBusy(false);
@@ -5061,7 +5061,7 @@ function SettingsPage() {
             setBaiduWebLogin(result.data || EMPTY_BAIDU_WEB_STATE);
             setBaiduQr({ stage: "idle" });
             setBaiduHealth(null);
-            toaster.toast({ title: "freedeckCY", body: "已退出百度网盘" });
+            toaster.toast({ title: "FreedeckCY", body: "已退出百度网盘" });
         }
         catch (error) {
             toastError(error);
@@ -5080,7 +5080,7 @@ function SettingsPage() {
                 throw new Error(result.message || "百度登录检查失败");
             }
             setBaiduHealth(result.data);
-            toaster.toast({ title: "freedeckCY", body: String(result.data.message || "检查完成"), duration: 5000 });
+            toaster.toast({ title: "FreedeckCY", body: String(result.data.message || "检查完成"), duration: 5000 });
         }
         catch (error) {
             setBaiduHealth({ ok: false, message: errorText(error), checks: [] });
@@ -5123,7 +5123,7 @@ function SettingsPage() {
             }
             const downloadText = String(result.data.message || "更新包已下载");
             setUpdateMessage(result.data.tls_insecure ? `${downloadText}（TLS 证书校验失败，已降级）` : downloadText);
-            toaster.toast({ title: "freedeckCY", body: downloadText, duration: 7000 });
+            toaster.toast({ title: "FreedeckCY", body: downloadText, duration: 7000 });
         }
         catch (error) {
             setUpdateMessage(errorText(error));
@@ -5148,10 +5148,10 @@ function SettingsPage() {
                 throw new Error("当前 Decky 版本不支持自动安装，请使用「下载更新包」后手动安装");
             }
             setUpdateMessage(`正在把 ${target.version || target.latest || "更新"} 交给 Decky 安装...`);
-            await backend.call("utilities/install_plugin", target.url, "freedeckCY", target.version || target.latest, target.sha256, target.install_type ?? 2);
+            await backend.call("utilities/install_plugin", target.url, "FreedeckCY", target.version || target.latest, target.sha256, target.install_type ?? 2);
             const message = `已发起 ${target.version || target.latest || "更新"} 更新，请在 Decky 弹窗确认安装；完成后插件会自动重新加载。`;
             setUpdateMessage(message);
-            toaster.toast({ title: "freedeckCY 更新", body: message, duration: 8000 });
+            toaster.toast({ title: "FreedeckCY 更新", body: message, duration: 8000 });
         }
         catch (error) {
             setUpdateMessage(errorText(error));
@@ -5174,7 +5174,7 @@ function SettingsPage() {
             setDiagnosticsReport(result.data);
             const summary = result.data.summary || {};
             toaster.toast({
-                title: "freedeckCY 自检",
+                title: "FreedeckCY 自检",
                 body: `OK ${summary.ok || 0} / 警告 ${summary.warn || 0} / 失败 ${summary.fail || 0}`,
             });
         }
@@ -5182,7 +5182,7 @@ function SettingsPage() {
             // 自检失败时把原因留在页面上，toast 消失后仍能看到。
             const message = errorText(error);
             setDiagnosticsError(message);
-            toaster.toast({ title: "freedeckCY", body: message });
+            toaster.toast({ title: "FreedeckCY", body: message });
         }
         finally {
             setDiagnosticsBusy(false);
@@ -5200,12 +5200,12 @@ function SettingsPage() {
             }
             const message = result.data.message || `已导出：${result.data.path || ""}`;
             setDiagnosticsExportMessage(message);
-            toaster.toast({ title: "freedeckCY 诊断包", body: message });
+            toaster.toast({ title: "FreedeckCY 诊断包", body: message });
         }
         catch (error) {
             const message = errorText(error);
             setDiagnosticsExportMessage(`导出失败：${message}`);
-            toaster.toast({ title: "freedeckCY", body: message });
+            toaster.toast({ title: "FreedeckCY", body: message });
         }
         finally {
             setDiagnosticsExportBusy(false);
@@ -5226,7 +5226,7 @@ function SettingsPage() {
                 ? data.added_games.filter((item) => Boolean(item.steam_added)).length
                 : 0) + Number(data.steam_recovered_count || 0);
             toaster.toast({
-                title: "freedeckCY",
+                title: "FreedeckCY",
                 body: `${message}${steamAdded ? `（自动加入 Steam：${steamAdded}）` : ""}`,
             });
         }
@@ -5247,7 +5247,7 @@ function SettingsPage() {
                 throw new Error(result.message || "安装环境检查失败");
             }
             setPreflightReport(result.data);
-            toaster.toast({ title: "freedeckCY", body: result.data.ok ? "安装环境正常" : "安装环境存在异常，请查看检查结果" });
+            toaster.toast({ title: "FreedeckCY", body: result.data.ok ? "安装环境正常" : "安装环境存在异常，请查看检查结果" });
         }
         catch (error) {
             toastError(error);
@@ -5294,7 +5294,7 @@ function SettingsPage() {
                         const data = result.data;
                         const message = `已清理 ${Number(data.deleted_files || 0)} 个文件，释放 ${formatBytesText(Number(data.freed_bytes || 0))}${data.errors?.length ? `；${data.errors.length} 项跳过` : ""}`;
                         setStorageCleanupMessage(message);
-                        toaster.toast({ title: "freedeckCY 清理", body: message });
+                        toaster.toast({ title: "FreedeckCY 清理", body: message });
                         const refreshed = await withTimeout(scanTianyiStorageCleanup(), 60000, "扫描清理项超时");
                         if (refreshed.status === "success" && refreshed.data) {
                             setStorageCleanupReport(refreshed.data);
@@ -5319,7 +5319,7 @@ function SettingsPage() {
             if (result.status !== "success")
                 throw new Error(result.message || "保存百度应用失败");
             setBaiduLogin(result.data || EMPTY_BAIDU_OPENAPI_STATE);
-            toaster.toast({ title: "freedeckCY", body: "百度开放平台应用已保存" });
+            toaster.toast({ title: "FreedeckCY", body: "百度开放平台应用已保存" });
         }
         catch (error) {
             toastError(error);
@@ -5358,7 +5358,7 @@ function SettingsPage() {
                 throw new Error(result.message || "百度授权失败");
             setBaiduLogin(result.data || EMPTY_BAIDU_OPENAPI_STATE);
             setBaiduAuthCode("");
-            toaster.toast({ title: "freedeckCY", body: "百度网盘授权成功" });
+            toaster.toast({ title: "FreedeckCY", body: "百度网盘授权成功" });
         }
         catch (error) {
             toastError(error);
@@ -5376,7 +5376,7 @@ function SettingsPage() {
             if (result.status !== "success")
                 throw new Error(result.message || "清除百度授权失败");
             setBaiduLogin(result.data || EMPTY_BAIDU_OPENAPI_STATE);
-            toaster.toast({ title: "freedeckCY", body: "已清除百度网盘授权" });
+            toaster.toast({ title: "FreedeckCY", body: "已清除百度网盘授权" });
         }
         catch (error) {
             toastError(error);
@@ -5398,7 +5398,7 @@ function SettingsPage() {
             if (data?.state) {
                 setCloudSaveUploadState(normalizeCloudSaveUploadState(data.state));
             }
-            toaster.toast({ title: "freedeckCY", body: String(data?.message || "云存档上传任务已启动") });
+            toaster.toast({ title: "FreedeckCY", body: String(data?.message || "云存档上传任务已启动") });
             await refreshCloudSaveUploadStatus();
         }
         catch (error) {
@@ -5412,7 +5412,7 @@ function SettingsPage() {
         if (loadingRestoreEntries)
             return;
         if (!selectedRestoreGame || !selectedRestoreVersion) {
-            toaster.toast({ title: "freedeckCY", body: "请先选择游戏和版本" });
+            toaster.toast({ title: "FreedeckCY", body: "请先选择游戏和版本" });
             return;
         }
         setLoadingRestoreEntries(true);
@@ -5431,7 +5431,7 @@ function SettingsPage() {
             setSelectedRestoreEntryIds(rows.map((item) => String(item.entry_id || "")).filter(Boolean));
             setTargetCandidates([]);
             setSelectedRestoreTargetDir("");
-            toaster.toast({ title: "freedeckCY", body: `已读取存档项 ${rows.length} 个` });
+            toaster.toast({ title: "FreedeckCY", body: `已读取存档项 ${rows.length} 个` });
             await refreshCloudSaveRestoreStatus();
         }
         catch (error) {
@@ -5480,7 +5480,7 @@ function SettingsPage() {
             const backedUp = Math.max(0, Number(data.backed_up_files || 0));
             const countsText = `恢复 ${restored} 个，跳过 ${skipped} 个，保留两份 ${keptBoth} 个` + (backedUp > 0 ? `，覆盖前已备份 ${backedUp} 个同名路径` : "");
             toaster.toast({
-                title: "freedeckCY",
+                title: "FreedeckCY",
                 body: success && hasCounts ? countsText : message,
             });
         }
@@ -5501,15 +5501,15 @@ function SettingsPage() {
         if (planningRestore || applyingRestore)
             return;
         if (!selectedRestoreGame || !selectedRestoreVersion) {
-            toaster.toast({ title: "freedeckCY", body: "请先选择要恢复的游戏和版本" });
+            toaster.toast({ title: "FreedeckCY", body: "请先选择要恢复的游戏和版本" });
             return;
         }
         if (!restoreEntries.length) {
-            toaster.toast({ title: "freedeckCY", body: "请先读取存档项" });
+            toaster.toast({ title: "FreedeckCY", body: "请先读取存档项" });
             return;
         }
         if (!selectedRestoreEntryIds.length) {
-            toaster.toast({ title: "freedeckCY", body: "请至少选择一个存档项" });
+            toaster.toast({ title: "FreedeckCY", body: "请至少选择一个存档项" });
             return;
         }
         setPlanningRestore(true);
@@ -5535,7 +5535,7 @@ function SettingsPage() {
                 setSelectedRestoreTargetDir(nextCandidates[0]);
             }
             if (!plan.accepted) {
-                toaster.toast({ title: "freedeckCY", body: String(plan.message || "请先完成恢复前置步骤") });
+                toaster.toast({ title: "FreedeckCY", body: String(plan.message || "请先完成恢复前置步骤") });
                 await refreshCloudSaveRestoreStatus();
                 return;
             }
@@ -5684,12 +5684,12 @@ function SettingsPage() {
             const total = Number(result.data.total || 0);
             if (result.data.updated === false) {
                 setCatalogUpdateMessage(`已是最新：${total} 条（服务器没有更新）`);
-                toaster.toast({ title: "freedeckCY", body: "游戏列表已是最新，无需下载" });
+                toaster.toast({ title: "FreedeckCY", body: "游戏列表已是最新，无需下载" });
             }
             else {
                 const addedCount = Number(result.data.added_count || 0);
                 setCatalogUpdateMessage(`已更新：${total} 条${addedCount > 0 ? `，新增 ${addedCount} 个游戏` : ""}（${result.data.source || "csv"}）`);
-                toaster.toast({ title: "freedeckCY", body: `游戏列表已更新：${total} 条${addedCount > 0 ? `，新增 ${addedCount}` : ""}` });
+                toaster.toast({ title: "FreedeckCY", body: `游戏列表已更新：${total} 条${addedCount > 0 ? `，新增 ${addedCount}` : ""}` });
             }
             await refreshSettings();
         }
@@ -5716,7 +5716,7 @@ function SettingsPage() {
             const rows = Number(result.data.rows || 0);
             const backup = Boolean(result.data.backup);
             setCatalogUpdateMessage(`\u5DF2\u5BFC\u5165\u672C\u5730\u76EE\u5F55\uFF1A${rows} \u884C${backup ? "\uFF0C\u65E7\u6E05\u5355\u5DF2\u5907\u4EFD" : ""}`);
-            toaster.toast({ title: "freedeckCY", body: `\u672C\u5730\u76EE\u5F55\u5DF2\u5BFC\u5165\uFF1A${rows} \u884C` });
+            toaster.toast({ title: "FreedeckCY", body: `\u672C\u5730\u76EE\u5F55\u5DF2\u5BFC\u5165\uFF1A${rows} \u884C` });
             await refreshSettings();
         }
         catch (error) {
@@ -5739,7 +5739,7 @@ function SettingsPage() {
                 throw new Error(result.message || "\u56DE\u6EDA\u76EE\u5F55\u5931\u8D25");
             }
             setCatalogUpdateMessage(`\u5DF2\u56DE\u6EDA\u76EE\u5F55\uFF1A${Number(result.data.rows || 0)} \u884C`);
-            toaster.toast({ title: "freedeckCY", body: "\u76EE\u5F55\u5DF2\u56DE\u6EDA\u5230\u4E0A\u4E00\u4EFD\u5907\u4EFD" });
+            toaster.toast({ title: "FreedeckCY", body: "\u76EE\u5F55\u5DF2\u56DE\u6EDA\u5230\u4E0A\u4E00\u4EFD\u5907\u4EFD" });
             await refreshSettings();
         }
         catch (error) {
@@ -5976,7 +5976,7 @@ function SettingsPage() {
         window.requestAnimationFrame(() => focusSettingsTabRow(tabId));
     }, [focusSettingsTabRow]);
     if (loading) {
-        return (_local_SP_JSX.jsx(DFL.PanelSection, { title: "freedeckCY \u8BBE\u7F6E", children: _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: "\u52A0\u8F7D\u4E2D..." }) }));
+        return (_local_SP_JSX.jsx(DFL.PanelSection, { title: "FreedeckCY \u8BBE\u7F6E", children: _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: "\u52A0\u8F7D\u4E2D..." }) }));
     }
     return (_local_SP_JSX.jsxs("div", { ref: settingsContainerRef, "data-fdc-i18n": "1", className: "freedeckcy-settings-root", style: {
             paddingTop: 48,
@@ -6098,7 +6098,7 @@ function Content() {
         catalogNoticeRef.current = key;
         const titles = Array.isArray(notice.titles) ? notice.titles.filter(Boolean).slice(0, 3) : [];
         toaster.toast({
-            title: "freedeckCY 目录已更新",
+            title: "FreedeckCY 目录已更新",
             body: `新增 ${count} 个游戏${titles.length ? `：${titles.join("、")}` : ""}`,
             duration: 6000,
         });
@@ -6114,7 +6114,7 @@ function Content() {
             return;
         installedUpdatesNoticeRef.current = key;
         toaster.toast({
-            title: "freedeckCY",
+            title: "FreedeckCY",
             body: `发现 ${count} 个游戏可更新，可在「已安装」页更新`,
             duration: 6000,
         });
@@ -6239,7 +6239,7 @@ function Content() {
             DFL.Navigation.Navigate(LIBRARY_ROUTE);
         }
         catch (error) {
-            toaster.toast({ title: "freedeckCY", body: `打开游戏库失败：${errorText(error)}` });
+            toaster.toast({ title: "FreedeckCY", body: `打开游戏库失败：${errorText(error)}` });
         }
     }, []);
     const onOpenSettings = SP_REACT.useCallback(() => {
@@ -6253,7 +6253,7 @@ function Content() {
             DFL.Navigation.Navigate(SETTINGS_ROUTE);
         }
         catch (error) {
-            toaster.toast({ title: "freedeckCY", body: `打开设置失败：${errorText(error)}` });
+            toaster.toast({ title: "FreedeckCY", body: `打开设置失败：${errorText(error)}` });
         }
     }, []);
     const installedGames = SP_REACT.useMemo(() => state.installed?.preview || [], [state.installed]);
@@ -6295,7 +6295,7 @@ function Content() {
         const installPath = String(item.install_path || "").trim();
         const title = String(item.title || gameId || "该游戏");
         if (!installPath) {
-            toaster.toast({ title: "freedeckCY", body: "安装路径为空，无法卸载" });
+            toaster.toast({ title: "FreedeckCY", body: "安装路径为空，无法卸载" });
             return;
         }
         if (uninstallingKey)
@@ -6318,7 +6318,7 @@ function Content() {
                     ? `（已回收 Proton 前缀 ${formatBytesText(freedBytes)}）`
                     : "（含 Proton 前缀）"
                 : "";
-            toaster.toast({ title: "freedeckCY", body: `已卸载：${title}${suffix}` });
+            toaster.toast({ title: "FreedeckCY", body: `已卸载：${title}${suffix}` });
             try {
                 await syncState();
             }
@@ -6338,7 +6338,7 @@ function Content() {
         const installPath = String(item.install_path || "").trim();
         const title = String(item.title || gameId || "该游戏");
         if (!installPath) {
-            toaster.toast({ title: "freedeckCY", body: "安装路径为空，无法卸载" });
+            toaster.toast({ title: "FreedeckCY", body: "安装路径为空，无法卸载" });
             return;
         }
         if (uninstallingKey || previewingKey)
@@ -6407,7 +6407,7 @@ function Content() {
                             ? "已切换下载源"
                             : "已移除";
             toaster.toast({
-                title: "freedeckCY",
+                title: "FreedeckCY",
                 body: `${label}：${task.game_title || task.file_name || taskId}`,
             });
             try {
@@ -6467,7 +6467,7 @@ function Content() {
             const result = await withTimeout(pauseAllTianyiTasks(), 20000, "暂停全部超时");
             if (result.status !== "success")
                 throw new Error(result.message || "暂停全部失败");
-            toaster.toast({ title: "freedeckCY", body: "已暂停全部下载" });
+            toaster.toast({ title: "FreedeckCY", body: "已暂停全部下载" });
             await syncState(PANEL_POLL_MODE_ACTIVE);
         }
         catch (error) {
@@ -6485,7 +6485,7 @@ function Content() {
             const result = await withTimeout(resumeAllTianyiTasks(), 20000, "继续全部超时");
             if (result.status !== "success")
                 throw new Error(result.message || "继续全部失败");
-            toaster.toast({ title: "freedeckCY", body: "已继续全部下载" });
+            toaster.toast({ title: "FreedeckCY", body: "已继续全部下载" });
             await syncState(PANEL_POLL_MODE_ACTIVE);
         }
         catch (error) {
@@ -6508,7 +6508,7 @@ function Content() {
             const succeeded = Number(data.succeeded || 0);
             const failed = Number(data.failed || 0);
             toaster.toast({
-                title: "freedeckCY",
+                title: "FreedeckCY",
                 body: attempted === 0
                     ? "没有失败任务"
                     : `重试完成：成功 ${succeeded} 个${failed > 0 ? `，失败 ${failed} 个` : ""}`,
@@ -6531,7 +6531,7 @@ function Content() {
             const result = await withTimeout(setTianyiSpeedLimit({ limit_kb: value }), 15000, "设置限速超时");
             if (result.status !== "success")
                 throw new Error(result.message || "设置限速失败");
-            toaster.toast({ title: "freedeckCY", body: value > 0 ? `下载限速已设为 ${value} KB/s` : "已取消下载限速" });
+            toaster.toast({ title: "FreedeckCY", body: value > 0 ? `下载限速已设为 ${value} KB/s` : "已取消下载限速" });
             await syncState(PANEL_POLL_MODE_IDLE);
         }
         catch (error) {
@@ -6557,12 +6557,12 @@ function Content() {
         try {
             const refreshed = await tryRefreshSteamLibrary();
             if (!refreshed) {
-                toaster.toast({ title: "freedeckCY", body: "当前 Steam 不支持免重启刷新，请手动重启", duration: 5000 });
+                toaster.toast({ title: "FreedeckCY", body: "当前 Steam 不支持免重启刷新，请手动重启", duration: 5000 });
                 return;
             }
             await clearSteamRestartPending();
             setState((prev) => ({ ...prev, steam_restart: { pending: false } }));
-            toaster.toast({ title: "freedeckCY", body: "已请求 Steam 刷新快捷方式" });
+            toaster.toast({ title: "FreedeckCY", body: "已请求 Steam 刷新快捷方式" });
         }
         catch (error) {
             toastError(error);
@@ -6581,7 +6581,7 @@ function Content() {
             }
         }
         catch (error) {
-            toaster.toast({ title: "freedeckCY", body: `稍后处理失败：${errorText(error)}` });
+            toaster.toast({ title: "FreedeckCY", body: `稍后处理失败：${errorText(error)}` });
             return false;
         }
         if (key)
@@ -6603,15 +6603,15 @@ function Content() {
                 dismissedSteamRestartRef.current.add(key);
             setState((prev) => ({ ...prev, steam_restart: { pending: false } }));
             void clearSteamRestartPending().catch(() => undefined);
-            toaster.toast({ title: "freedeckCY", body: "已请求重启 Steam" });
+            toaster.toast({ title: "FreedeckCY", body: "已请求重启 Steam" });
         }
         catch (error) {
             if (tryRestartSteamViaClient()) {
-                toaster.toast({ title: "freedeckCY", body: "已通过 Steam 客户端请求重启" });
+                toaster.toast({ title: "FreedeckCY", body: "已通过 Steam 客户端请求重启" });
             }
             else {
                 toaster.toast({
-                    title: "freedeckCY",
+                    title: "FreedeckCY",
                     body: `自动重启失败：${errorText(error)}；请手动重启 Steam`,
                     duration: 6000,
                 });
@@ -6730,13 +6730,13 @@ function GameCommunitySection({ gameId }) {
         if (!result || !result.data || !result.data.banned)
             return false;
         setCommunity((previous) => ({ ...previous, banned: true }));
-        toaster.toast({ title: "freedeckCY", body: "已被限制发言" });
+        toaster.toast({ title: "FreedeckCY", body: "已被限制发言" });
         return true;
     }, []);
     const toastActionError = SP_REACT.useCallback((err) => {
         const message = String(errorText(err) || "");
         if (/fetch|network|load failed|failed to fetch/i.test(message)) {
-            toaster.toast({ title: "freedeckCY", body: "网络不可用，请稍后重试" });
+            toaster.toast({ title: "FreedeckCY", body: "网络不可用，请稍后重试" });
             return;
         }
         toastError(err);
@@ -6862,7 +6862,7 @@ function GameCommunitySection({ gameId }) {
                     return;
                 throw new Error(result.message || "举报失败");
             }
-            toaster.toast({ title: "freedeckCY", body: "已收到举报" });
+            toaster.toast({ title: "FreedeckCY", body: "已收到举报" });
         }
         catch (err) {
             toastActionError(err);
@@ -7044,7 +7044,7 @@ function ShareGameProfileModal(props) {
             if (result.status !== "success" || !result.data)
                 throw new Error(result.message || "提交分享失败");
             setShared(result.data);
-            toaster.toast({ title: "freedeckCY", body: "已提交，等待管理员审核" });
+            toaster.toast({ title: "FreedeckCY", body: "已提交，等待管理员审核" });
         }
         catch (err) {
             toastError(err);
@@ -7366,7 +7366,7 @@ function XunleiLoginSection() {
             setAuthorization("");
             setCookie("");
             await load();
-            toaster.toast({ title: "freedeckCY", body: "迅雷网盘凭据已保存" });
+            toaster.toast({ title: "FreedeckCY", body: "迅雷网盘凭据已保存" });
         }
         catch (err) {
             setError(errorText(err));
@@ -7405,7 +7405,7 @@ function XunleiLoginSection() {
                 throw new Error((result && result.message) || "清除失败");
             setHealth(null);
             await load();
-            toaster.toast({ title: "freedeckCY", body: "已清除迅雷网盘凭据" });
+            toaster.toast({ title: "FreedeckCY", body: "已清除迅雷网盘凭据" });
         }
         catch (err) {
             setError(errorText(err));
@@ -7416,7 +7416,7 @@ function XunleiLoginSection() {
     }, [busy, load]);
     const onQrSuccess = SP_REACT.useCallback(async () => {
         await load();
-        toaster.toast({ title: "freedeckCY", body: "扫码登录成功" });
+        toaster.toast({ title: "FreedeckCY", body: "扫码登录成功" });
     }, [load]);
     const configured = Boolean(status && status.logged_in);
     return (_local_SP_JSX.jsx(DFL.PanelSection, { title: "迅雷网盘", children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
@@ -7471,7 +7471,7 @@ function QuarkLoginSection() {
                 throw new Error((result && result.message) || "保存失败");
             setCookie("");
             await load();
-            toaster.toast({ title: "freedeckCY", body: "夸克 Cookie 已保存" });
+            toaster.toast({ title: "FreedeckCY", body: "夸克 Cookie 已保存" });
         }
         catch (err) {
             setError(errorText(err));
@@ -7510,7 +7510,7 @@ function QuarkLoginSection() {
                 throw new Error((result && result.message) || "清除失败");
             setHealth(null);
             await load();
-            toaster.toast({ title: "freedeckCY", body: "已清除夸克登录" });
+            toaster.toast({ title: "FreedeckCY", body: "已清除夸克登录" });
         }
         catch (err) {
             setError(errorText(err));
@@ -7521,7 +7521,7 @@ function QuarkLoginSection() {
     }, [busy, load]);
     const onQrSuccess = SP_REACT.useCallback(async () => {
         await load();
-        toaster.toast({ title: "freedeckCY", body: "扫码登录成功" });
+        toaster.toast({ title: "FreedeckCY", body: "扫码登录成功" });
     }, [load]);
     const loggedIn = Boolean(status && status.logged_in);
     return (_local_SP_JSX.jsx(DFL.PanelSection, { title: "夸克网盘", children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
@@ -7581,7 +7581,7 @@ function WebSaveVaultPanel({ gameId, snapshots }) {
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "登录失败");
             setPassword("");
-            toaster.toast({ title: "freedeckCY", body: "已登录 freedeckCY 账号" });
+            toaster.toast({ title: "FreedeckCY", body: "已登录 FreedeckCY 账号" });
             await load();
         }
         catch (err) {
@@ -7599,7 +7599,7 @@ function WebSaveVaultPanel({ gameId, snapshots }) {
             await withTimeout(logoutWebAccount({}), 15000, "退出超时");
             setAccount(null);
             setRemote([]);
-            toaster.toast({ title: "freedeckCY", body: "已退出 freedeckCY 账号" });
+            toaster.toast({ title: "FreedeckCY", body: "已退出 FreedeckCY 账号" });
         }
         catch (err) {
             setError(errorText(err));
@@ -7617,7 +7617,7 @@ function WebSaveVaultPanel({ gameId, snapshots }) {
             const result = await withTimeout(uploadWebSaveVaultSnapshot({ game_id: gameId, snapshot_id: latestSnapshotId }), 120000, "上传云存档超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "上传失败");
-            toaster.toast({ title: "freedeckCY", body: "存档已上传到云端" });
+            toaster.toast({ title: "FreedeckCY", body: "存档已上传到云端" });
             await load();
         }
         catch (err) {
@@ -7643,7 +7643,7 @@ function WebSaveVaultPanel({ gameId, snapshots }) {
                     if (!result || result.status !== "success")
                         throw new Error((result && result.message) || "恢复失败");
                     const data = (result.data && typeof result.data === "object") ? result.data : {};
-                    toaster.toast({ title: "freedeckCY", body: `已恢复 ${Number(data.restored || 0)} 个存档文件` });
+                    toaster.toast({ title: "FreedeckCY", body: `已恢复 ${Number(data.restored || 0)} 个存档文件` });
                 }
                 catch (err) {
                     toastError(err);
@@ -7667,7 +7667,7 @@ function WebSaveVaultPanel({ gameId, snapshots }) {
         }));
     }, [busy, gameId]);
     const rows = [];
-    rows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "登录 freedeckCY 账号后，可把本游戏存档上传到云端，在其他设备恢复。" }) }, "web_save_intro"));
+    rows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "登录 FreedeckCY 账号后，可把本游戏存档上传到云端，在其他设备恢复。" }) }, "web_save_intro"));
     if (!account || !account.logged_in) {
         rows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "账号用户名", value: username, disabled: Boolean(busy), onChange: (event) => setUsername(getTextFieldValue(event)) }) }, "web_save_user"));
         rows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { label: "密码", value: password, disabled: Boolean(busy), onChange: (event) => setPassword(getTextFieldValue(event)) }) }, "web_save_pass"));
@@ -7762,7 +7762,7 @@ function GameSaveVaultSection({ item }) {
                 throw new Error((result && result.message) || "创建存档快照失败");
             setMessage("存档快照已创建");
             setInfo(String((result.data && result.data.message) || ""));
-            toaster.toast({ title: "freedeckCY", body: "存档快照已创建" });
+            toaster.toast({ title: "FreedeckCY", body: "存档快照已创建" });
             await load();
         }
         catch (err) {
@@ -7783,7 +7783,7 @@ function GameSaveVaultSection({ item }) {
             const result = await withTimeout(deleteTianyiSaveVaultSnapshot({ game_id: gameId, snapshot_id: snapshotId }), 30000, "删除存档快照超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "删除存档快照失败");
-            toaster.toast({ title: "freedeckCY", body: "存档快照已删除" });
+            toaster.toast({ title: "FreedeckCY", body: "存档快照已删除" });
             await load();
         }
         catch (err) {
@@ -7960,7 +7960,7 @@ function GameLaunchProfileSection({ item, installed }) {
             return;
         const parsedEnv = gameProfileParseEnvText(envText);
         if (showEnvField && !parsedEnv.ok) {
-            toaster.toast({ title: "freedeckCY", body: `环境变量格式错误：${parsedEnv.line}` });
+            toaster.toast({ title: "FreedeckCY", body: `环境变量格式错误：${parsedEnv.line}` });
             return;
         }
         // 环境变量行仅对模拟器展示；PC 保存时保留已读取的 dict，避免误清空。
@@ -7981,9 +7981,9 @@ function GameLaunchProfileSection({ item, installed }) {
             if (result.status !== "success" || !result.data)
                 throw new Error(result.message || "保存启动配置失败");
             applyProfileData(result.data);
-            toaster.toast({ title: "freedeckCY", body: "启动配置已保存" });
+            toaster.toast({ title: "FreedeckCY", body: "启动配置已保存" });
             if (result.data.requires_steam_restart)
-                toaster.toast({ title: "freedeckCY", body: "需要重启 Steam 生效" });
+                toaster.toast({ title: "FreedeckCY", body: "需要重启 Steam 生效" });
         }
         catch (err) {
             toastError(err);
@@ -8001,9 +8001,9 @@ function GameLaunchProfileSection({ item, installed }) {
             if (result.status !== "success" || !result.data)
                 throw new Error(result.message || "恢复默认配置失败");
             applyProfileData(result.data);
-            toaster.toast({ title: "freedeckCY", body: "已恢复默认配置" });
+            toaster.toast({ title: "FreedeckCY", body: "已恢复默认配置" });
             if (result.data.requires_steam_restart)
-                toaster.toast({ title: "freedeckCY", body: "需要重启 Steam 生效" });
+                toaster.toast({ title: "FreedeckCY", body: "需要重启 Steam 生效" });
         }
         catch (err) {
             toastError(err);
@@ -8054,7 +8054,7 @@ function GameLaunchProfileSection({ item, installed }) {
         if (!profileId || sharedBusyId)
             return false;
         if (sharedProfileMismatch(dataPlatform, dataEmulator, sharedItem)) {
-            toaster.toast({ title: "freedeckCY", body: "平台不匹配，无法应用" });
+            toaster.toast({ title: "FreedeckCY", body: "平台不匹配，无法应用" });
             return false;
         }
         setSharedBusyId(profileId);
@@ -8067,9 +8067,9 @@ function GameLaunchProfileSection({ item, installed }) {
             if (!result || result.status !== "success" || !result.data)
                 throw new Error((result && result.message) || "应用失败");
             applyProfileData(result.data);
-            toaster.toast({ title: "freedeckCY", body: "配置已应用" });
+            toaster.toast({ title: "FreedeckCY", body: "配置已应用" });
             if (result.data.requires_steam_restart)
-                toaster.toast({ title: "freedeckCY", body: "需要重启 Steam 生效" });
+                toaster.toast({ title: "FreedeckCY", body: "需要重启 Steam 生效" });
             return true;
         }
         catch (err) {
@@ -8089,7 +8089,7 @@ function GameLaunchProfileSection({ item, installed }) {
             const result = await withTimeout(reportTianyiSharedProfile({ profile_id: profileId, reason: "用户举报" }), 15000, "举报超时");
             if (result && result.status === "error")
                 throw new Error(result.message || "举报失败");
-            toaster.toast({ title: "freedeckCY", body: "已收到举报" });
+            toaster.toast({ title: "FreedeckCY", body: "已收到举报" });
         }
         catch (err) {
             toastError(err);
@@ -8127,7 +8127,7 @@ function GameLaunchProfileSection({ item, installed }) {
                 }
                 return { ...entry, my_rating: rating, rating_avg: nextAvg, rating_count: nextCount };
             }));
-            toaster.toast({ title: "freedeckCY", body: "评分已提交" });
+            toaster.toast({ title: "FreedeckCY", body: "评分已提交" });
         }
         catch (err) {
             toastError(err);
@@ -8181,7 +8181,7 @@ function GameLaunchProfileSection({ item, installed }) {
     }, [applySharedProfile, dataEmulator, dataPlatform, gameId]);
     const onShareProfile = SP_REACT.useCallback(() => {
         if (!hasLocalProfile) {
-            toaster.toast({ title: "freedeckCY", body: "先保存本机配置" });
+            toaster.toast({ title: "FreedeckCY", body: "先保存本机配置" });
             return;
         }
         let modal = null;
@@ -9710,7 +9710,7 @@ function ThunderstoreInstallConfirmModal(props) {
                 return;
             }
             const successText = installed.length > 1 ? `已安装 ${installed.length} 个 Mod，跳过 ${skipped.length} 个依赖` : `已安装 Mod：${name || namespace}`;
-            toaster.toast({ title: "freedeckCY", body: successText });
+            toaster.toast({ title: "FreedeckCY", body: successText });
             setProgress(null);
             if (typeof props?.onSuccess === "function") {
                 try {
@@ -10450,7 +10450,7 @@ function GamebananaMarketModal(props) {
             setInstalledIds((previous) => ({ ...previous, [String(detail.modId)]: true }));
             const successText = `已从香蕉网安装 Mod：${detail.name || detail.modId}`;
             setStatusMessage(successText);
-            toaster.toast({ title: "freedeckCY", body: successText });
+            toaster.toast({ title: "FreedeckCY", body: successText });
             if (typeof props?.onInstalled === "function") {
                 try {
                     await props.onInstalled();
@@ -11110,7 +11110,7 @@ function NexusMarketModal(props) {
             setInstalledIds((previous) => ({ ...previous, [String(detail.modId)]: true }));
             const successText = String(data.message || "").trim() || `已从 N 网安装 Mod：${detail.name || detail.modId}`;
             setStatusMessage(successText);
-            toaster.toast({ title: "freedeckCY", body: successText });
+            toaster.toast({ title: "FreedeckCY", body: successText });
             if (typeof props?.onInstalled === "function") {
                 try {
                     await props.onInstalled();
@@ -12135,7 +12135,7 @@ class GameModSectionErrorBoundary extends SP_REACT.Component {
     }
     componentDidCatch(error, info) {
         try {
-            console.error("[freedeckCY] GameModSection render failed", error, info);
+            console.error("[FreedeckCY] GameModSection render failed", error, info);
         }
         catch {
             // 忽略日志失败。
@@ -12164,7 +12164,7 @@ class DetailSectionErrorBoundary extends SP_REACT.Component {
     }
     componentDidCatch(error, info) {
         try {
-            console.error(`[freedeckCY] ${String((this.props && this.props.title) || "DetailSection")} render failed`, error, info);
+            console.error(`[FreedeckCY] ${String((this.props && this.props.title) || "DetailSection")} render failed`, error, info);
         }
         catch {
             // 忽略日志失败。
@@ -12604,7 +12604,7 @@ function GameModSection({ item, installed }) {
             }
             else {
                 setModUpdateMessage(`已更新 Mod：${name}`);
-                toaster.toast({ title: "freedeckCY", body: `已更新 Mod：${name}` });
+                toaster.toast({ title: "FreedeckCY", body: `已更新 Mod：${name}` });
                 await load();
                 setModUpdatesData((previous) => {
                     if (!previous)
@@ -12855,7 +12855,7 @@ function GameModSection({ item, installed }) {
                 throw new Error((result && result.message) || "打开原生 Mod 目录失败");
             const payload = (result.data && typeof result.data === "object") ? result.data : {};
             const path = String(payload.path || payload.folder || payload.mod_dir || "").trim();
-            toaster.toast({ title: "freedeckCY", body: path ? `已打开加载器原生 Mod 目录：${path}` : "已打开加载器原生 Mod 目录" });
+            toaster.toast({ title: "FreedeckCY", body: path ? `已打开加载器原生 Mod 目录：${path}` : "已打开加载器原生 Mod 目录" });
         }
         catch (err) {
             toastError(err);
@@ -12873,7 +12873,7 @@ function GameModSection({ item, installed }) {
             const result = await withTimeout(uninstallTianyiGameModLoader({ game_id: gameId, loader_kind: loaderPrimaryKind, remove_mods: purge }), 60000, "卸载加载器超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "卸载加载器失败");
-            toaster.toast({ title: "freedeckCY", body: purge ? "加载器与原生 Mod 已删除" : "加载器已卸载，Mod 已保留" });
+            toaster.toast({ title: "FreedeckCY", body: purge ? "加载器与原生 Mod 已删除" : "加载器已卸载，Mod 已保留" });
             await Promise.all([loadLoader(), load()]);
             void loadBackups();
         }
@@ -12919,7 +12919,7 @@ function GameModSection({ item, installed }) {
             const restored = Array.isArray(data.restored_files)
                 ? data.restored_files.length
                 : Math.max(0, Math.floor(Number(data.restored_files || 0) || 0));
-            toaster.toast({ title: "freedeckCY", body: restored > 0 ? `已恢复加载器备份：${restored} 个文件` : "已恢复加载器备份" });
+            toaster.toast({ title: "FreedeckCY", body: restored > 0 ? `已恢复加载器备份：${restored} 个文件` : "已恢复加载器备份" });
             await Promise.all([loadLoader(), loadBackups()]);
         }
         catch (err) {
@@ -12962,11 +12962,11 @@ function GameModSection({ item, installed }) {
             const changed = payload.changed === undefined ? true : Boolean(payload.changed);
             const enabledValue = payload.enabled === undefined ? nextEnabled : Boolean(payload.enabled);
             if (changed) {
-                toaster.toast({ title: "freedeckCY", body: enabledValue ? "已启用原生 Mod" : "已禁用原生 Mod" });
+                toaster.toast({ title: "FreedeckCY", body: enabledValue ? "已启用原生 Mod" : "已禁用原生 Mod" });
             }
             else {
                 const message = String(payload.message || "").trim();
-                toaster.toast({ title: "freedeckCY", body: message || "当前加载器不支持原生 Mod 启停" });
+                toaster.toast({ title: "FreedeckCY", body: message || "当前加载器不支持原生 Mod 启停" });
             }
             await loadNativeMods();
         }
@@ -13002,7 +13002,7 @@ function GameModSection({ item, installed }) {
             const loaderLabel = gameModLoaderLabel(installedKind);
             const installedVersion = String(payload.version || "").trim();
             const successText = `加载器已安装：${loaderLabel}${installedVersion ? " " + installedVersion : ""}`;
-            toaster.toast({ title: "freedeckCY", body: successText });
+            toaster.toast({ title: "FreedeckCY", body: successText });
             setMessage(successText);
             setLoaderPickPath("");
             await Promise.all([loadLoader(), load()]);
@@ -13064,7 +13064,7 @@ function GameModSection({ item, installed }) {
         if (!sourcePath)
             return;
         if (!isGameModArchivePath(sourcePath)) {
-            toaster.toast({ title: "freedeckCY", body: "请选择 zip/tar/tgz/7z/rar 加载器压缩包，或使用「选择文件夹」" });
+            toaster.toast({ title: "FreedeckCY", body: "请选择 zip/tar/tgz/7z/rar 加载器压缩包，或使用「选择文件夹」" });
             return;
         }
         beginLoaderInstall(sourcePath);
@@ -13105,7 +13105,7 @@ function GameModSection({ item, installed }) {
             const payload = (result.data && typeof result.data === "object") ? result.data : {};
             const path = String(payload.path || payload.folder || payload.mod_dir || "").trim();
             // P3-7：打开的是插件 Mod 管理目录（后端返回 path），不是加载器原生 Mod 目录。
-            toaster.toast({ title: "freedeckCY", body: path ? `${translateString("已打开 Mod 管理目录：")}${path}` : translateString("已打开 Mod 管理目录") });
+            toaster.toast({ title: "FreedeckCY", body: path ? `${translateString("已打开 Mod 管理目录：")}${path}` : translateString("已打开 Mod 管理目录") });
         }
         catch (err) {
             toastError(err);
@@ -13141,7 +13141,7 @@ function GameModSection({ item, installed }) {
             const normalizedResult = normalizeGameModInstallResult(payload);
             setInstallResult(normalizedResult);
             const successText = installedName ? `已安装 Mod：${installedName}` : "Mod 已安装";
-            toaster.toast({ title: "freedeckCY", body: successText });
+            toaster.toast({ title: "FreedeckCY", body: successText });
             setMessage(successText);
             setWarning(warning);
             await load();
@@ -13320,7 +13320,7 @@ function GameModSection({ item, installed }) {
             const successText = installedName ? `已从链接安装 Mod：${installedName}` : "已从链接安装 Mod";
             // 安全提示（data.warning）在安装结果卡内展示，这里不再重复占用全局 warning 行。
             setMessage(successText);
-            toaster.toast({ title: "freedeckCY", body: successText });
+            toaster.toast({ title: "FreedeckCY", body: successText });
             setUrlDraft("");
             setUrlInstallOpen(false);
             await load();
@@ -13378,7 +13378,7 @@ function GameModSection({ item, installed }) {
             const result = await withTimeout(setTianyiGameModEnabled({ game_id: gameId, mod_id: modId, enabled: Boolean(enabled) }), 15000, "更新 Mod 状态超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "更新 Mod 状态失败");
-            toaster.toast({ title: "freedeckCY", body: enabled ? "已启用 Mod" : "已禁用 Mod" });
+            toaster.toast({ title: "FreedeckCY", body: enabled ? "已启用 Mod" : "已禁用 Mod" });
             await load();
             void loadDependencies();
         }
@@ -13409,7 +13409,7 @@ function GameModSection({ item, installed }) {
             const result = await withTimeout(setTianyiGameModPriority({ game_id: gameId, mod_id: modId, priority: priority }), 15000, "更新 Mod 优先级超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "更新 Mod 优先级失败");
-            toaster.toast({ title: "freedeckCY", body: "优先级已更新" });
+            toaster.toast({ title: "FreedeckCY", body: "优先级已更新" });
             await load();
             void loadDependencies();
         }
@@ -13432,7 +13432,7 @@ function GameModSection({ item, installed }) {
             const result = await withTimeout(uninstallTianyiGameMod({ game_id: gameId, mod_id: modId }), 30000, "卸载 Mod 超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "卸载 Mod 失败");
-            toaster.toast({ title: "freedeckCY", body: "Mod 已卸载" });
+            toaster.toast({ title: "FreedeckCY", body: "Mod 已卸载" });
             await load();
             void loadDependencies();
         }
@@ -13468,7 +13468,7 @@ function GameModSection({ item, installed }) {
             const result = await withTimeout(restoreTianyiGameModsVanilla({ game_id: gameId }), 60000, "恢复原版超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "恢复原版失败");
-            toaster.toast({ title: "freedeckCY", body: "已恢复原版" });
+            toaster.toast({ title: "FreedeckCY", body: "已恢复原版" });
             await load();
             void loadDependencies();
         }
@@ -13509,7 +13509,7 @@ function GameModSection({ item, installed }) {
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "创建 Mod 配置失败");
             setProfileDraft("");
-            toaster.toast({ title: "freedeckCY", body: `已创建配置：${name}` });
+            toaster.toast({ title: "FreedeckCY", body: `已创建配置：${name}` });
             await load();
         }
         catch (err) {
@@ -13531,7 +13531,7 @@ function GameModSection({ item, installed }) {
             const result = await withTimeout(applyTianyiGameModProfile({ game_id: gameId, name: name }), 30000, "应用 Mod 配置超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "应用 Mod 配置失败");
-            toaster.toast({ title: "freedeckCY", body: `已应用配置：${name}` });
+            toaster.toast({ title: "FreedeckCY", body: `已应用配置：${name}` });
             await load();
             void loadDependencies();
         }
@@ -13553,7 +13553,7 @@ function GameModSection({ item, installed }) {
             const result = await withTimeout(deleteTianyiGameModProfile({ game_id: gameId, name: name }), 15000, "删除 Mod 配置超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "删除 Mod 配置失败");
-            toaster.toast({ title: "freedeckCY", body: `已删除配置：${name}` });
+            toaster.toast({ title: "FreedeckCY", body: `已删除配置：${name}` });
             await load();
         }
         catch (err) {
@@ -13596,7 +13596,7 @@ function GameModSection({ item, installed }) {
                 throw new Error((result && result.message) || "导出 Mod 配置失败");
             const exported = normalizeGameModProfileExport(result.data);
             setProfileExportResult(exported);
-            toaster.toast({ title: "freedeckCY", body: exported.path ? `${translateString("配置已导出：")}${exported.path}` : translateString("配置已导出") });
+            toaster.toast({ title: "FreedeckCY", body: exported.path ? `${translateString("配置已导出：")}${exported.path}` : translateString("配置已导出") });
         }
         catch (err) {
             setProfileExportError(errorText(err));
@@ -13649,7 +13649,7 @@ function GameModSection({ item, installed }) {
             const applied = normalizeGameModProfileImportResult(result.data);
             setProfileImportResult(applied);
             setProfileImportState(null);
-            toaster.toast({ title: "freedeckCY", body: applied.message || translateString("Mod 配置导入完成") });
+            toaster.toast({ title: "FreedeckCY", body: applied.message || translateString("Mod 配置导入完成") });
             await load();
             void loadDependencies();
         }
@@ -13682,7 +13682,7 @@ function GameModSection({ item, installed }) {
         if (!isGameModProfileJsonPath(pickedPath)) {
             const validation = "请选择 .json 格式的 Mod 配置文件";
             setProfileImportValidation(validation);
-            toaster.toast({ title: "freedeckCY", body: validation });
+            toaster.toast({ title: "FreedeckCY", body: validation });
             return;
         }
         setProfileImportBusy("inspect");
@@ -14777,7 +14777,7 @@ function GameDetailModal(props) {
         setHealthAutoPicked(false);
         setSelectedProviderId(option && option.game_id !== undefined && option.game_id !== null ? option.game_id : "");
     };
-    return (_local_SP_JSX.jsxs(DFL.Focusable, { ref: detailRootRef, "data-fdc-i18n": "1", noFocusRing: true, onCancel: props.onClose, onButtonDown: handleDetailButton, onGamepadDirection: handleDetailDirection, onCancelActionDescription: "返回", onOKActionDescription: "选择", className: "fdc-detail", "flow-children": "column", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-backdrop", style: coverUrl ? { backgroundImage: `url("${coverUrl.replace(/"/g, "%22")}")` } : {} }), _local_SP_JSX.jsxs("div", { ref: detailScrollRef, className: "fdc-detail-scroll", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-top", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-poster", children: [coverUrl ? (_local_SP_JSX.jsx("img", { src: coverUrl, alt: title, onError: () => setImageFailed(true), decoding: "async" })) : (_local_SP_JSX.jsx("div", { className: "fdc-poster-fallback", children: primaryTitle.slice(0, 2) })), props.installed ? (_local_SP_JSX.jsx("div", { className: "fdc-badge fdc-installed fdc-detail-installed", children: "已安装" })) : null] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-info", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-eyebrow", children: "freedeckCY 游戏库" }), _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-title", children: primaryTitle }), secondaryTitle ? (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-subtitle", children: secondaryTitle })) : null, _local_SP_JSX.jsxs("div", { className: "fdc-detail-tags", children: [_local_SP_JSX.jsx("span", { children: String(props.item.platform || "pc").toUpperCase() }), _local_SP_JSX.jsx("span", { children: props.item.size_text || "大小未知" }), categoryTags.map((tag) => (_local_SP_JSX.jsx("span", { children: tag }, tag)))] }), _local_SP_JSX.jsx("div", { className: "fdc-detail-description", children: "下载完成后会自动解压并写入 Steam 快捷方式。双网盘资源可以选择更合适的下载源。" })] })] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-section fdc-source-section", children: [
+    return (_local_SP_JSX.jsxs(DFL.Focusable, { ref: detailRootRef, "data-fdc-i18n": "1", noFocusRing: true, onCancel: props.onClose, onButtonDown: handleDetailButton, onGamepadDirection: handleDetailDirection, onCancelActionDescription: "返回", onOKActionDescription: "选择", className: "fdc-detail", "flow-children": "column", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-backdrop", style: coverUrl ? { backgroundImage: `url("${coverUrl.replace(/"/g, "%22")}")` } : {} }), _local_SP_JSX.jsxs("div", { ref: detailScrollRef, className: "fdc-detail-scroll", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-top", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-poster", children: [coverUrl ? (_local_SP_JSX.jsx("img", { src: coverUrl, alt: title, onError: () => setImageFailed(true), decoding: "async" })) : (_local_SP_JSX.jsx("div", { className: "fdc-poster-fallback", children: primaryTitle.slice(0, 2) })), props.installed ? (_local_SP_JSX.jsx("div", { className: "fdc-badge fdc-installed fdc-detail-installed", children: "已安装" })) : null] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-info", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-eyebrow", children: "FreedeckCY 游戏库" }), _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-title", children: primaryTitle }), secondaryTitle ? (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-subtitle", children: secondaryTitle })) : null, _local_SP_JSX.jsxs("div", { className: "fdc-detail-tags", children: [_local_SP_JSX.jsx("span", { children: String(props.item.platform || "pc").toUpperCase() }), _local_SP_JSX.jsx("span", { children: props.item.size_text || "大小未知" }), categoryTags.map((tag) => (_local_SP_JSX.jsx("span", { children: tag }, tag)))] }), _local_SP_JSX.jsx("div", { className: "fdc-detail-description", children: "下载完成后会自动解压并写入 Steam 快捷方式。双网盘资源可以选择更合适的下载源。" })] })] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-section fdc-source-section", children: [
                             _local_SP_JSX.jsx("div", { className: "fdc-detail-section-title", children: "下载源" }),
                             _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-source-row", "flow-children": "row", children: [
                                     providerOptions.map((option, optionIndex) => {
@@ -15479,7 +15479,7 @@ function LibraryPage({ onClose }) {
                 throw new Error(result.message || "检查更新失败");
             const snapshot = applyInstalledUpdates(result.data);
             await loadInstalled();
-            toaster.toast({ title: "freedeckCY", body: snapshot.updates.length > 0 ? `发现 ${snapshot.updates.length} 个可更新的游戏` : "当前已是最新版本" });
+            toaster.toast({ title: "FreedeckCY", body: snapshot.updates.length > 0 ? `发现 ${snapshot.updates.length} 个可更新的游戏` : "当前已是最新版本" });
         }
         catch (error) {
             setUpdatesError(errorText(error));
@@ -15595,7 +15595,7 @@ function LibraryPage({ onClose }) {
             if (result.status !== "success")
                 throw new Error(result.message || "任务操作失败");
             const label = action === "pause" ? "已暂停" : action === "resume" ? "已继续" : action === "retry" ? "已重新开始" : action === "fallback" ? "已换源重试" : "已移除任务记录";
-            toaster.toast({ title: "freedeckCY", body: `${label}：${taskViewTitle(task)}` });
+            toaster.toast({ title: "FreedeckCY", body: `${label}：${taskViewTitle(task)}` });
             await loadTasks(true);
         }
         catch (error) {
@@ -15666,10 +15666,10 @@ function LibraryPage({ onClose }) {
                 const attempted = Number(data.attempted || 0);
                 const succeeded = Number(data.succeeded || 0);
                 const failed = Number(data.failed || 0);
-                toaster.toast({ title: "freedeckCY", body: attempted === 0 ? "没有失败任务" : `重试完成：成功 ${succeeded} 个${failed > 0 ? `，失败 ${failed} 个` : ""}` });
+                toaster.toast({ title: "FreedeckCY", body: attempted === 0 ? "没有失败任务" : `重试完成：成功 ${succeeded} 个${failed > 0 ? `，失败 ${failed} 个` : ""}` });
             }
             else {
-                toaster.toast({ title: "freedeckCY", body: action === "pause" ? "已暂停全部任务" : "已继续全部任务" });
+                toaster.toast({ title: "FreedeckCY", body: action === "pause" ? "已暂停全部任务" : "已继续全部任务" });
             }
             await loadTasks(true);
         }
@@ -15689,7 +15689,7 @@ function LibraryPage({ onClose }) {
             const result = await withTimeout(setTianyiGameFavorite({ game_id: gameId, favorite: Boolean(favorite) }), 15000, "更新收藏超时");
             if (result.status !== "success")
                 throw new Error(result.message || "更新收藏失败");
-            toaster.toast({ title: "freedeckCY", body: favorite ? "已收藏" : "已取消收藏" });
+            toaster.toast({ title: "FreedeckCY", body: favorite ? "已收藏" : "已取消收藏" });
             void loadPrefs();
             refreshMyGames();
             return true;
@@ -15711,7 +15711,7 @@ function LibraryPage({ onClose }) {
             const result = await withTimeout(setTianyiGameHidden({ game_id: gameId, hidden: Boolean(hidden) }), 15000, "更新隐藏超时");
             if (result.status !== "success")
                 throw new Error(result.message || "更新隐藏失败");
-            toaster.toast({ title: "freedeckCY", body: hidden ? "已隐藏" : "已取消隐藏" });
+            toaster.toast({ title: "FreedeckCY", body: hidden ? "已隐藏" : "已取消隐藏" });
             void loadPrefs();
             refreshMyGames();
             void loadCatalog(1, false);
@@ -15741,7 +15741,7 @@ function LibraryPage({ onClose }) {
             const failedValue = Number(data.failed);
             const started = Number.isFinite(startedValue) ? startedValue : (Array.isArray(data.results) ? data.results.length : gameIds.length);
             const failed = Number.isFinite(failedValue) ? failedValue : (Array.isArray(data.errors) ? data.errors.length : Math.max(0, gameIds.length - started));
-            toaster.toast({ title: "freedeckCY", body: `已开始 ${started} 个，失败 ${failed} 个` });
+            toaster.toast({ title: "FreedeckCY", body: `已开始 ${started} 个，失败 ${failed} 个` });
             setBatchMode(false);
             setSelectedGameIds([]);
         }
@@ -15807,7 +15807,7 @@ function LibraryPage({ onClose }) {
             setPage(1);
             await loadCatalog(1);
             toaster.toast({
-                title: "freedeckCY",
+                title: "FreedeckCY",
                 body: `目录已刷新：${result.data?.total ?? 0} 条（${result.data?.source || "unknown"}）`,
             });
         }
@@ -15954,7 +15954,7 @@ function LibraryPage({ onClose }) {
                             if (started.status !== "success") {
                                 throw new Error(started.message || "启动安装失败");
                             }
-                            toaster.toast({ title: "freedeckCY", body: "已加入下载队列，可在插件主页查看任务进度" });
+                            toaster.toast({ title: "FreedeckCY", body: "已加入下载队列，可在插件主页查看任务进度" });
                         }
                         catch (error) {
                             toastError(error);
@@ -15976,7 +15976,7 @@ function LibraryPage({ onClose }) {
             const result = await withTimeout(launchTianyiInstalledGame(item.game_id), 20000, "启动游戏超时");
             if (result.status !== "success")
                 throw new Error(result.message || "启动失败");
-            toaster.toast({ title: "freedeckCY", body: `正在启动 ${item.title}` });
+            toaster.toast({ title: "FreedeckCY", body: `正在启动 ${item.title}` });
         }
         catch (error) {
             toastError(error);
@@ -16017,7 +16017,7 @@ function LibraryPage({ onClose }) {
                             }
                             const startedData = started.data;
                             toaster.toast({
-                                title: "freedeckCY",
+                                title: "FreedeckCY",
                                 body: startedData.failed > 0
                                     ? `已开始重新下载 ${startedData.started || 0} 个，失败 ${startedData.failed} 个`
                                     : `已开始重新下载 ${startedData.started || 0} 个游戏`,
@@ -16050,7 +16050,7 @@ function LibraryPage({ onClose }) {
                                 failed.push(item.title || item.game_id);
                             }
                         }
-                        toaster.toast({ title: "freedeckCY", body: failed.length > 0 ? `修复完成：成功 ${repaired} 个，失败 ${failed.length} 个` : `已修复 ${repaired} 个游戏` });
+                        toaster.toast({ title: "FreedeckCY", body: failed.length > 0 ? `修复完成：成功 ${repaired} 个，失败 ${failed.length} 个` : `已修复 ${repaired} 个游戏` });
                         try {
                             await loadInstalled();
                         }
@@ -16144,7 +16144,7 @@ function LibraryPage({ onClose }) {
                         }), 120000, "卸载超时（大目录删除可能较慢，请稍后刷新确认）");
                         if (result.status !== "success")
                             throw new Error(result.message || "卸载失败");
-                        toaster.toast({ title: "freedeckCY", body: `已卸载：${item.title || item.game_id}` });
+                        toaster.toast({ title: "FreedeckCY", body: `已卸载：${item.title || item.game_id}` });
                         await loadInstalled();
                     }
                     catch (error) {
@@ -16180,7 +16180,7 @@ function LibraryPage({ onClose }) {
                     setUpdateBusyId(gameId);
                     try {
                         const data = await runInstalledGameUpdate(gameId);
-                        toaster.toast({ title: "freedeckCY", body: String(data.message || "").trim() || `已开始更新：${title}` });
+                        toaster.toast({ title: "FreedeckCY", body: String(data.message || "").trim() || `已开始更新：${title}` });
                         await loadInstalled();
                         await loadInstalledUpdates(true);
                         void loadTasks(true);
@@ -16223,7 +16223,7 @@ function LibraryPage({ onClose }) {
                                 failed += 1;
                             }
                         }
-                        toaster.toast({ title: "freedeckCY", body: failed > 0 ? `已开始更新 ${started} 个游戏，失败 ${failed} 个` : `已开始更新 ${started} 个游戏` });
+                        toaster.toast({ title: "FreedeckCY", body: failed > 0 ? `已开始更新 ${started} 个游戏，失败 ${failed} 个` : `已开始更新 ${started} 个游戏` });
                         await loadInstalled();
                         await loadInstalledUpdates(true);
                         void loadTasks(true);
@@ -16326,7 +16326,7 @@ function LibraryPage({ onClose }) {
         if (!id)
             return;
         if (!selectedGameIds.includes(id) && selectedGameIds.length >= 20) {
-            toaster.toast({ title: "freedeckCY", body: "最多选择 20 个游戏" });
+            toaster.toast({ title: "FreedeckCY", body: "最多选择 20 个游戏" });
             return;
         }
         setSelectedGameIds((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
@@ -16365,7 +16365,7 @@ function LibraryPage({ onClose }) {
             touchAction: "pan-y",
             WebkitOverflowScrolling: "touch",
             overscrollBehavior: "contain",
-        }, children: [_local_SP_JSX.jsx("style", { children: LIBRARY_CSS }), _local_SP_JSX.jsx("div", { "aria-hidden": "true", style: { position: "fixed", top: 0, left: 0, right: 0, height: "40px", background: "#0b0f14", zIndex: 50, pointerEvents: "none" } }), _local_SP_JSX.jsx("div", { "aria-hidden": "true", style: { position: "fixed", bottom: 0, left: 0, right: 0, height: "72px", background: "#0b0f14", zIndex: 50, pointerEvents: "none" } }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-topbar", "flow-children": "row", children: [_local_SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "6px", flex: "0 1 auto", minWidth: 0 }, children: [_local_SP_JSX.jsx(DFL.DialogButton, { onClick: handleClose, style: { width: "auto", padding: "8px 14px" }, children: "返回" }), _local_SP_JSX.jsx(DFL.DialogButton, { onClick: handleSteamLibrary, style: { width: "auto", padding: "8px 14px" }, children: "Steam 库" })] }), _local_SP_JSX.jsxs("div", { className: "fdc-heading", children: [_local_SP_JSX.jsx("div", { className: "fdc-title", children: "freedeckCY 游戏库" }), _local_SP_JSX.jsx("div", { className: "fdc-subtitle", children: tab === "catalog" ? `${catalog.total} 款游戏${hasActiveFilters ? " · 已筛选" : ""}` : tab === "installed" ? `${installed.total} 款已安装${installedUpdateCount > 0 ? ` · ${installedUpdateCount} 个可更新` : ""}` : tab === "tasks" ? `${taskActiveCount} 个进行中 · ${taskFailedCount} 个失败` : `${myGames.total} 款` })] }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-tabs", "flow-children": "row", children: [_local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-tab" + (tab === "catalog" ? " fdc-tab-active" : ""), onClick: () => setTab("catalog"), children: "游戏库" }), _local_SP_JSX.jsxs(DFL.DialogButton, { className: "fdc-tab" + (tab === "installed" ? " fdc-tab-active" : ""), onClick: () => setTab("installed"), children: ["已安装", installed.total ? ` (${installed.total})` : ""] }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-tab" + (tab === "my" ? " fdc-tab-active" : ""), onClick: () => setTab("my"), children: "我的" }), _local_SP_JSX.jsxs(DFL.DialogButton, { className: "fdc-tab" + (tab === "tasks" ? " fdc-tab-active" : ""), onClick: () => setTab("tasks"), children: ["任务", taskActiveCount > 0 ? ` (${taskActiveCount})` : ""] })] }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => void refreshCatalog(), disabled: refreshBusy, children: refreshBusy ? "刷新中..." : "刷新" }), tab === "installed" ? _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => void onCheckInstalledUpdates(), disabled: updatesChecking, children: updatesChecking ? "检查中..." : "检查更新" }) : null, tab === "installed" && installedUpdateCount > 0 ? _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => onUpdateAllInstalled(), disabled: updateAllBusy || Boolean(busyKey), children: updateAllBusy ? "处理中..." : "全部更新" }) : null, _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => void onHealthCheck(), disabled: healthBusy, children: healthBusy ? "体检中..." : "体检" }), tab === "catalog" ? _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button" + (batchMode ? " fdc-batch-toggle-active" : ""), onClick: batchMode ? exitBatchMode : enterBatchMode, disabled: batchBusy, children: batchMode ? "批量中" : "批量" }) : null] }), tab === "catalog" && batchMode ? (_local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-batch-bar", "flow-children": "row", children: [_local_SP_JSX.jsx("span", { className: "fdc-batch-count", children: `已选 ${selectedGameIds.length} 个` }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => void onBatchInstall(), disabled: batchBusy || selectedGameIds.length === 0, children: batchBusy ? "安装中..." : "安装选中" }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: exitBatchMode, children: "取消" })] })) : null, tab === "catalog" ? (_local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [_local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-search-row", "flow-children": "row", children: [_local_SP_JSX.jsx("div", { className: "fdc-search", children: _local_SP_JSX.jsx(DFL.TextField, { "aria-label": "搜索游戏", placeholder: "搜索游戏", value: query, onChange: (event) => setQuery(getTextFieldValue(event)), onKeyDown: (event) => { if (event.key === "Enter")
+        }, children: [_local_SP_JSX.jsx("style", { children: LIBRARY_CSS }), _local_SP_JSX.jsx("div", { "aria-hidden": "true", style: { position: "fixed", top: 0, left: 0, right: 0, height: "40px", background: "#0b0f14", zIndex: 50, pointerEvents: "none" } }), _local_SP_JSX.jsx("div", { "aria-hidden": "true", style: { position: "fixed", bottom: 0, left: 0, right: 0, height: "72px", background: "#0b0f14", zIndex: 50, pointerEvents: "none" } }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-topbar", "flow-children": "row", children: [_local_SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "6px", flex: "0 1 auto", minWidth: 0 }, children: [_local_SP_JSX.jsx(DFL.DialogButton, { onClick: handleClose, style: { width: "auto", padding: "8px 14px" }, children: "返回" }), _local_SP_JSX.jsx(DFL.DialogButton, { onClick: handleSteamLibrary, style: { width: "auto", padding: "8px 14px" }, children: "Steam 库" })] }), _local_SP_JSX.jsxs("div", { className: "fdc-heading", children: [_local_SP_JSX.jsx("div", { className: "fdc-title", children: "FreedeckCY 游戏库" }), _local_SP_JSX.jsx("div", { className: "fdc-subtitle", children: tab === "catalog" ? `${catalog.total} 款游戏${hasActiveFilters ? " · 已筛选" : ""}` : tab === "installed" ? `${installed.total} 款已安装${installedUpdateCount > 0 ? ` · ${installedUpdateCount} 个可更新` : ""}` : tab === "tasks" ? `${taskActiveCount} 个进行中 · ${taskFailedCount} 个失败` : `${myGames.total} 款` })] }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-tabs", "flow-children": "row", children: [_local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-tab" + (tab === "catalog" ? " fdc-tab-active" : ""), onClick: () => setTab("catalog"), children: "游戏库" }), _local_SP_JSX.jsxs(DFL.DialogButton, { className: "fdc-tab" + (tab === "installed" ? " fdc-tab-active" : ""), onClick: () => setTab("installed"), children: ["已安装", installed.total ? ` (${installed.total})` : ""] }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-tab" + (tab === "my" ? " fdc-tab-active" : ""), onClick: () => setTab("my"), children: "我的" }), _local_SP_JSX.jsxs(DFL.DialogButton, { className: "fdc-tab" + (tab === "tasks" ? " fdc-tab-active" : ""), onClick: () => setTab("tasks"), children: ["任务", taskActiveCount > 0 ? ` (${taskActiveCount})` : ""] })] }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => void refreshCatalog(), disabled: refreshBusy, children: refreshBusy ? "刷新中..." : "刷新" }), tab === "installed" ? _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => void onCheckInstalledUpdates(), disabled: updatesChecking, children: updatesChecking ? "检查中..." : "检查更新" }) : null, tab === "installed" && installedUpdateCount > 0 ? _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => onUpdateAllInstalled(), disabled: updateAllBusy || Boolean(busyKey), children: updateAllBusy ? "处理中..." : "全部更新" }) : null, _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => void onHealthCheck(), disabled: healthBusy, children: healthBusy ? "体检中..." : "体检" }), tab === "catalog" ? _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button" + (batchMode ? " fdc-batch-toggle-active" : ""), onClick: batchMode ? exitBatchMode : enterBatchMode, disabled: batchBusy, children: batchMode ? "批量中" : "批量" }) : null] }), tab === "catalog" && batchMode ? (_local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-batch-bar", "flow-children": "row", children: [_local_SP_JSX.jsx("span", { className: "fdc-batch-count", children: `已选 ${selectedGameIds.length} 个` }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => void onBatchInstall(), disabled: batchBusy || selectedGameIds.length === 0, children: batchBusy ? "安装中..." : "安装选中" }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: exitBatchMode, children: "取消" })] })) : null, tab === "catalog" ? (_local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [_local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-search-row", "flow-children": "row", children: [_local_SP_JSX.jsx("div", { className: "fdc-search", children: _local_SP_JSX.jsx(DFL.TextField, { "aria-label": "搜索游戏", placeholder: "搜索游戏", value: query, onChange: (event) => setQuery(getTextFieldValue(event)), onKeyDown: (event) => { if (event.key === "Enter")
                                         submitSearch(); } }) }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: submitSearch, children: "搜索" }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => setFiltersOpen((value) => !value), children: filtersOpen ? "收起筛选" : "筛选" })] }), filtersOpen ? (_local_SP_JSX.jsxs("div", { className: "fdc-filter-panel", children: [_local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-filter-row", "flow-children": "row", children: [_local_SP_JSX.jsx("span", { className: "fdc-label", children: "平台" }), renderChips(platformChips, platform, setPlatform)] }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-filter-row", "flow-children": "row", children: [_local_SP_JSX.jsx("span", { className: "fdc-label", children: "分类" }), renderChips(categoryChips, category, setCategory)] }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-filter-row", "flow-children": "row", children: [_local_SP_JSX.jsx("span", { className: "fdc-label", children: "排序" }), renderChips(sortOptions, sort, setSort), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-chip", onClick: resetSearch, children: "清空筛选" })] })] })) : null, showShelves && heroItem ? (_local_SP_JSX.jsxs("div", { className: "fdc-hero", children: [_local_SP_JSX.jsx("div", { className: "fdc-hero-bg", style: heroCover ? { backgroundImage: `url("${heroCover.replace(/"/g, "%22")}")` } : {} }), _local_SP_JSX.jsx("div", { className: "fdc-hero-shade" }), _local_SP_JSX.jsxs("div", { className: "fdc-hero-content", children: [_local_SP_JSX.jsx("div", { className: "fdc-hero-eyebrow", children: "推荐 · 最近更新" }), _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-hero-title", children: String(heroItem.title || "未命名游戏").split("/")[0] }), _local_SP_JSX.jsx("div", { className: "fdc-hero-meta", children: [String(heroItem.platform || "pc").toUpperCase(), heroItem.size_text, heroItem.provider_label].filter(Boolean).join(" · ") }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-hero-actions", "flow-children": "row", children: [_local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => onOpenDetail(heroItem), style: { width: "auto", padding: "9px 18px", background: "rgba(101,214,192,0.20)", border: "1px solid rgba(101,214,192,0.55)" }, children: "查看详情" }), catalog.items.length > 1 ? (_local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => setFiltersOpen(true), style: { width: "auto", padding: "9px 18px" }, children: "全部游戏" })) : null] })] })] })) : null, showShelves && catalogUpdate.items.length ? (_local_SP_JSX.jsxs("section", { className: "fdc-shelf-block", children: [_local_SP_JSX.jsxs("div", { className: "fdc-section-head", children: [_local_SP_JSX.jsx("div", { className: "fdc-section-title", children: `最近更新（${catalogUpdate.added_count || catalogUpdate.items.length}）` }), _local_SP_JSX.jsx("div", { className: "fdc-section-count", children: "新加入目录" })] }), _local_SP_JSX.jsx(DFL.Focusable, { className: "fdc-shelf", "flow-children": "row", children: catalogUpdate.items.map((item) => (_local_SP_JSX.jsx(LibraryCoverCard, { title: item.title || "未命名游戏", platform: item.platform, meta: [item.size_text, item.provider_label].filter(Boolean).join(" · ") || "-", providerLabel: item.provider_label || "", coverUrl: item.cover_portrait_url || item.cover_url, installed: Boolean(item.game_id && installedGameIds.has(item.game_id)), selected: selectedGameIds.includes(String(item.game_id || "")), busyLabel: busyKey === item.game_id ? "处理中..." : "", disabled: Boolean(busyKey) || batchBusy, coverProxyBase: coverProxyBase, onPress: () => handleCatalogPress(item), width: 158 }, `recent:${item.game_id}`))) })] })) : null, loadingCatalog && catalog.items.length === 0 ? renderSkeletonGrid(12) : catalog.items.length === 0 ? (_local_SP_JSX.jsx("div", { className: "fdc-empty", children: "没有匹配游戏，试试清空筛选或更换关键词" })) : showShelves ? (_local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [categorySections.map(([sectionTitle, items]) => (_local_SP_JSX.jsxs("section", { className: "fdc-shelf-block", children: [_local_SP_JSX.jsxs("div", { className: "fdc-section-head", children: [_local_SP_JSX.jsx("div", { className: "fdc-section-title", children: sectionTitle }), _local_SP_JSX.jsx("div", { className: "fdc-section-count", children: `${items.length} 款` })] }), _local_SP_JSX.jsx(DFL.Focusable, { className: "fdc-shelf", "flow-children": "row", children: items.map((item) => (_local_SP_JSX.jsx(LibraryCoverCard, { title: item.title || "未命名游戏", platform: item.platform, meta: [item.size_text, item.provider_label].filter(Boolean).join(" · ") || "-", providerLabel: item.provider_label || "", coverUrl: item.cover_portrait_url || item.cover_url, installed: Boolean(item.game_id && installedGameIds.has(item.game_id)), selected: selectedGameIds.includes(String(item.game_id || "")), busyLabel: busyKey === item.game_id ? "处理中..." : "", disabled: Boolean(busyKey) || batchBusy, coverProxyBase: coverProxyBase, onPress: () => handleCatalogPress(item), width: 158 }, item.game_id))) })] }, `shelf:${sectionTitle}`)))] })) : (_local_SP_JSX.jsx(DFL.Focusable, { className: "fdc-grid", "flow-children": "row", children: catalog.items.map((item) => renderCatalogCard(item)) })), catalog.items.length < catalog.total ? (_local_SP_JSX.jsxs("div", { className: "fdc-footer", children: [_local_SP_JSX.jsx(DFL.DialogButton, { onClick: loadMore, disabled: loadingCatalog, style: { width: "auto", padding: "8px 20px" }, children: loadingCatalog ? "加载中..." : "加载更多" }), _local_SP_JSX.jsx("span", { children: `已显示 ${catalog.items.length} / ${catalog.total}` })] })) : null] })) : tab === "installed" ? (_local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [updatesError ? (_local_SP_JSX.jsxs("div", { className: "fdc-my-warning", children: [_local_SP_JSX.jsx("span", { children: `检查更新失败：${updatesError}` }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-chip", onClick: () => void onCheckInstalledUpdates(), children: "重试" })] })) : null, loadingInstalled && installed.items.length === 0 ? renderSkeletonGrid(8) : installed.items.length === 0 ? (_local_SP_JSX.jsx("div", { className: "fdc-empty", children: "还没有已安装游戏" })) : (_local_SP_JSX.jsx(DFL.Focusable, { className: "fdc-grid", "flow-children": "row", children: installed.items.map((item) => renderInstalledCard(item)) }))] })) : tab === "tasks" ? (_local_SP_JSX.jsx(TaskCenterPanel, { data: taskCenter, loading: tasksLoading, error: tasksError, actionBusy: taskActionBusy, bulkBusy: taskBulkBusy, onRetry: () => void loadTasks(false), onAction: runTaskAction, onFallback: (view) => void runTaskAction("fallback", view), onDiagnose: runTaskDiagnose, onBulk: runTaskBulkAction, onRemove: confirmRemoveTask })) : (_local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
                     _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-filter-row fdc-my-chips", "flow-children": "row", children: myKindChips.map((chip) => (_local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-chip" + (myKind === chip.value ? " fdc-chip-active" : ""), onClick: () => setMyKind(chip.value), children: chip.label }, chip.value))) }),
                     prefsError ? (_local_SP_JSX.jsxs("div", { className: "fdc-my-warning", children: [_local_SP_JSX.jsx("span", { children: `收藏状态读取失败：${prefsError}` }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-chip", onClick: () => void loadPrefs(), children: "重试" })] })) : null,
@@ -16384,8 +16384,8 @@ var index = definePlugin(() => {
         // 忽略全局游戏事件监听初始化失败，避免影响插件主 UI。
     }
     return {
-        name: "freedeckCY",
-        titleView: _local_SP_JSX.jsx("div", { className: DFL.staticClasses?.Title || "freedeckcy-title-view", children: "freedeckCY" }),
+        name: "FreedeckCY",
+        titleView: _local_SP_JSX.jsx("div", { className: DFL.staticClasses?.Title || "freedeckcy-title-view", children: "FreedeckCY" }),
         content: _local_SP_JSX.jsx(Content, {}),
         icon: _local_SP_JSX.jsx(FaCloudDownloadAlt, {}),
         onDismount() {

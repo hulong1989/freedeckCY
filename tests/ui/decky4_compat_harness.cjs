@@ -300,7 +300,7 @@ function scenarioLoader4ConnectV2AndMissingStaticClasses() {
     const app = createApp({ loader: 'v4', dfl: {} });
     assertEqual(app.connectCalls.length, 1, 'loader 4 connect is called exactly once');
     assertEqual(app.connectCalls[0].version, 2, 'loader 4.0 (v1..v3) is asked for API v2');
-    assertEqual(app.connectCalls[0].pluginName, 'freedeckCY', 'plugin name is passed to connect');
+    assertEqual(app.connectCalls[0].pluginName, 'FreedeckCY', 'plugin display name is passed to connect');
     for (const field of ['callable', 'routerHook', 'openFilePicker']) {
         assert(app.apiAccess.includes(field), `v2 init reads api.${field}`);
     }
@@ -308,18 +308,18 @@ function scenarioLoader4ConnectV2AndMissingStaticClasses() {
     assert(!app.apiAccess.includes('useQuickAccessVisible'), 'unused optional v2 fields are not required');
     assert(!app.warnings.some((line) => /API version|only supports version/.test(line)), 'no API version warning on loader 4');
 
-    app.mod.toaster.toast({ title: 'freedeckCY', body: 'compat' });
+    app.mod.toaster.toast({ title: 'FreedeckCY', body: 'compat' });
     assert(app.apiAccess.includes('toaster'), 'v2 api.toaster is used lazily by the translated toast wrapper');
     assertEqual(app.toasts.length, 1, 'translated toast reaches api.toaster.toast');
-    assertEqual(app.toasts[0].title, 'freedeckCY', 'toast title is passed through');
+    assertEqual(app.toasts[0].title, 'FreedeckCY', 'toast title is passed through');
 
     assertEqual(app.mod.resolveStaticClassByKey('Title'), '', 'missing DFL.staticClasses resolves safely to empty string');
     assertEqual(app.mod.getGamepadTabClassMap(), null, 'missing DFL.gamepadTabbedPageClasses returns null');
 
     const plugin = app.mod.default();
-    assertEqual(plugin.name, 'freedeckCY', 'plugin name');
+    assertEqual(plugin.name, 'FreedeckCY', 'plugin name matches the manifest/plugin.json identity');
     assertEqual(plugin.titleView && plugin.titleView.type, 'div', 'titleView is a div');
-    assertEqual(plugin.titleView.props.children, 'freedeckCY', 'titleView text is unchanged');
+    assertEqual(plugin.titleView.props.children, 'FreedeckCY', 'titleView text uses the display brand');
     assertEqual(titleClassOf(plugin), 'freedeckcy-title-view', 'missing staticClasses.Title uses the fallback class');
     assert(plugin.content && typeof plugin.content === 'object', 'plugin content is created');
     assert(plugin.icon && typeof plugin.icon === 'object', 'plugin icon is created');

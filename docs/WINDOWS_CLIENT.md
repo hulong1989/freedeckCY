@@ -1,9 +1,9 @@
 > Windows 客户端源代码不在本仓库；这里同步当前 Windows 端软件说明、架构、数据目录与发布信息。
-> 当前版本：Win **0.12.36** / 插件 **0.58.25** / Web **1.82.1**
+> 当前版本：Win **0.12.36** / 插件 **0.58.25** / Web **1.82.2**
 
 # FreedeckCY for Windows
 
-Windows 桌面客户端，功能对齐 freedeckCY Decky 插件与 Web 游戏库。
+Windows 桌面客户端，功能对齐 FreedeckCY Decky 插件与 Web 游戏库。
 
 **当前版本：0.12.36**
 
@@ -26,7 +26,7 @@ FreedeckCY for Windows 是面向 PC 的游戏库与下载客户端：
 - Mod 市场内 N网搜索 / Steam 创意工坊快捷入口
 - GameBanana（香蕉网）Mod 市场：游戏匹配、搜索/分页、详情/文件选择、zip/7z/rar 安装
 - 社区评分、评论、推荐/不推荐
-- freedeckCY 账号登录与云存档同步
+- FreedeckCY 账号登录与云存档同步
 - 安全自动更新：签名清单、SHA256、Authenticode 校验、失败重试与日志
 - 目录封面代理、自动生成封面兜底
 
@@ -95,7 +95,7 @@ pnpm start
   emulator-saves/        模拟器存档
   save-backups/          存档安全备份
   game-saves.json        游戏级云存档目录配置
-  account.json           freedeckCY 账号 token（DPAPI 加密）
+  account.json           FreedeckCY 账号 token（DPAPI 加密）
   cloud-auth.json        云盘登录凭据
   update.log             自动更新日志
 ```

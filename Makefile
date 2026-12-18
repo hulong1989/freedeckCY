@@ -1,4 +1,4 @@
-# freedeckCY 开发/打包快捷入口
+# FreedeckCY 开发/打包快捷入口
 #
 # 常用：
 #   make runtime                 # 下载本机架构运行所需的 aria2/7z/node 到 defaults/runtime
@@ -36,7 +36,7 @@ REQUIREMENTS_DEV := requirements-dev.txt
 .PHONY: runtime catalog-json ludusavi-manifest package package-droiddeck test lint doctor cloud-smoke validate-catalog validate-submissions normalize-catalog clean help
 
 help:
-	@echo "freedeckCY 构建入口"
+	@echo "FreedeckCY 构建入口"
 	@echo ""
 	@echo "用法: make <target> [变量=值]"
 	@echo ""

@@ -336,7 +336,7 @@ export function useI18nRoot(elementRef?: React.RefObject<Element>): React.RefObj
                 startI18nObserver(doc);
             }
             catch (error) {
-                console.error("freedeckCY i18n observer failed", error);
+                console.error("FreedeckCY i18n observer failed", error);
             }
         };
         run();

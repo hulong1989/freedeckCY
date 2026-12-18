@@ -470,7 +470,7 @@ class InstalledFlowMixin:
 
         launch_token = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(record.game_id or "")).strip("_") or "game"
         launch_options = f"freedeckcy:tianyi:{launch_token}"
-        display_title = self._derive_display_title_for_steam(str(record.game_title or getattr(entry, "title", "") or "freedeckCY Game"))
+        display_title = self._derive_display_title_for_steam(str(record.game_title or getattr(entry, "title", "") or "FreedeckCY Game"))
 
         if platform == "pc":
             exe_path = await asyncio.to_thread(self._find_scanned_executable, install_path, entry)

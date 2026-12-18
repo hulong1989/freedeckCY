@@ -103,7 +103,7 @@ def verify(public: bytes, message: bytes, signature: bytes) -> bool:
     h = int.from_bytes(H(signature[:32] + public + message), "little") % l
     return _isequal(_scalarmult(B, S), _edwards(R, _scalarmult(A, h)))
 
-# ── freedeckCY 内置公钥 ─────────────────────────────────────────────────────
+# ── FreedeckCY 内置公钥 ─────────────────────────────────────────────────────
 import base64
 
 PUBLIC_KEY_B64 = "6jWTcEYZG75wQeTIpIj5EAbWwZdaPRPAqSM/l+N/yMM="

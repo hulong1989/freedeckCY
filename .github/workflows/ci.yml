@@ -1,4 +1,4 @@
-# freedeckCY CI
+# FreedeckCY CI
 #
 # 互不依赖、可并行的独立 job（按类别）：
 #   - python：Python 3.12（基线）+ 3.14（Decky Loader 4.0 自带 Python）矩阵跑 pytest +

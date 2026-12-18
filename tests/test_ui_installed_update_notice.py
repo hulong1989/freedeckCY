@@ -135,8 +135,8 @@ def test_installed_updates_notice_effect_reads_panel_state(index_source: str) ->
     assert re.search(r"toaster\.toast\(\s*\{", effect), (
         "installed_updates 提示 effect 未调用 toaster.toast"
     )
-    assert re.search(r"title:\s*[\"']freedeckCY[\"']", effect), (
-        "installed_updates toast 标题应为 freedeckCY"
+    assert re.search(r"title:\s*[\"']FreedeckCY[\"']", effect), (
+        "installed_updates toast 标题应为 FreedeckCY"
     )
 
 

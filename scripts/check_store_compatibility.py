@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check_store_compatibility.py - freedeckCY 的 Decky Plugin Store 上架前文件级自检。
+"""check_store_compatibility.py - FreedeckCY 的 Decky Plugin Store 上架前文件级自检。
 
 只依赖 Python 标准库，可在开发机 / CI 上直接运行：
 
@@ -954,7 +954,7 @@ def summarize(results: list[CheckResult]) -> dict[str, int]:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="freedeckCY 的 Decky Plugin Store 上架前文件级自检（不替代人工审核）",
+        description="FreedeckCY 的 Decky Plugin Store 上架前文件级自检（不替代人工审核）",
         epilog=(
             "退出码: 0=无 FAIL（可有 WARN）；1=有 FAIL，或 --strict 下有 WARN；2=参数/路径错误。"
             " 详细上架清单与政策阻断见 docs/STORE_SUBMISSION.md。"

@@ -1,4 +1,4 @@
-# tests/conftest.py - freedeckCY 测试公共环境
+# tests/conftest.py - FreedeckCY 测试公共环境
 #
 # 被测代码（py_modules/*.py）在 Decky 运行时里直接 `import decky`、`import config`，
 # 因此 pytest 收集用例前必须：

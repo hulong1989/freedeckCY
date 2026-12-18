@@ -1,25 +1,28 @@
 > English | [中文](README.md)
 
-# freedeckCY
+# FreedeckCY
 
 [![CI](https://github.com/hulong1989/freedeckCY/actions/workflows/ci.yml/badge.svg)](https://github.com/hulong1989/freedeckCY/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/hulong1989/freedeckCY)](https://github.com/hulong1989/freedeckCY/releases)
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
-> **About this project**: freedeckCY is a derivative fork of [Freedeck](https://github.com/panyiwei-home/Freedeck);
-> its version numbers start at **0.1.0** and are currently at **0.58.26**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
+> **About this project**: FreedeckCY is a derivative fork of [Freedeck](https://github.com/panyiwei-home/Freedeck);
+> its version numbers start at **0.1.0** and are currently at **0.58.27**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
 > Differences from upstream (already aligned / stronger here / not adopted) are documented in [docs/ARCHITECTURE.en.md](docs/ARCHITECTURE.en.md) §13.
 >
 > Community: see Issues / Discussions
 
-freedeckCY is a game-library downloader for **Steam Deck and Windows**: start from a community-maintained catalog, then browse → download from Tianyi / Baidu / Quark / Xunlei Drive → extract and install → add to the Steam library, with emulators, BIOS/firmware, save vault and cloud saves, game updates, community ratings and auto-updates.
+FreedeckCY is a game-library downloader for **Steam Deck and Windows**: start from a community-maintained catalog, then browse → download from Tianyi / Baidu / Quark / Xunlei Drive → extract and install → add to the Steam library, with emulators, BIOS/firmware, save vault and cloud saves, game updates, community ratings and auto-updates.
 
 This repository is the **Decky Loader plugin**. The Windows client and the Web catalog/cloud-save service share the same protocol.
 
-## Latest Platform Compatibility (v0.58.26)
+> **Brand note (v0.58.27)**: the user-visible name is now **FreedeckCY**; technical identifiers (repo name/URL, env vars, data dirs, cloud-save root, UA, routes, zip top-level dir and release asset names) remain `freedeckCY`. The plugin directory stays `freedeckCY/`, while `plugin.json` `name` is `FreedeckCY`; see [CHANGELOG.en.md](CHANGELOG.en.md) v0.58.27 for the ≤v0.58.26 upgrade note.
 
+## Latest Platform Compatibility (v0.58.27)
+
+- **Display brand (v0.58.27)**: user-visible text now uses `FreedeckCY`; `plugin.json` `name`, the frontend `manifest.name`, the `name` returned by `definePlugin`, and the self-update `utilities/install_plugin` argument are `FreedeckCY`; `plugin_directory` and the settings/data directories remain `freedeckCY` (unaffected). **Upgrading from ≤v0.58.26**: the old built-in updater still calls the Decky installer with the old name; if the update stops, restart Decky Loader or reinstall the v0.58.27 zip via "Developer → Install plugin from file" and restart Decky Loader once. From v0.58.27 on, self-update uses the new name.
 - **SteamOS 3.9.8 + Decky Loader 4.0.0**: frontend dependencies upgraded to `@decky/ui 5.0.4` / `@decky/api 1.2.0` for the new ESModule Steam client; the loader API still connects with v2 and remains compatible with Decky 3.3.1 and 4.0.0. 18 `DFL.*` exports/nested members were statically audited, with safe fallbacks when `staticClasses` / `gamepadTabbedPageClasses` are missing or empty; not yet verified on a physical Deck.
-- **Python 3.14**: Decky 4.0.0 bundles Python 3.14.8; this repo passes **4743 passed / 10 skipped** on both Python 3.14.11 and 3.12.14; CI now runs a 3.12 + 3.14 matrix.
+- **Python 3.14**: Decky 4.0.0 bundles Python 3.14.8; this repo passes **4751 passed / 10 skipped** on both Python 3.14.11 and 3.12.14; CI now runs a 3.12 + 3.14 matrix.
 - **Decky Plugin Store**: metadata, license, layout and checker adaptations are in place, but the plugin is **not submitted and not approved**; content-policy, AI/LLM and store-build runtime blockers remain. See [docs/STORE_SUBMISSION.md](docs/STORE_SUBMISSION.md) before submitting a PR.
 
 ## Overview
@@ -34,7 +37,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 - **Maintenance**: signed catalogs, game update detection, auto-update, diagnostics and backups.
 
 > Web: https://your-freedeckcy-server.example (catalog, submissions, accounts, cloud saves, community, covers and update delivery)
-> Current versions: plugin **0.58.26** / Windows **0.12.36** / Web **1.82.1**
+> Current versions: plugin **0.58.27** / Windows **0.12.36** / Web **1.82.2**
 
 > ⚠️ **Disclaimer**
 > This project collects game resource share links from the Internet; it constitutes **distribution of pirated resources**, violates cloud-drive terms of service, and involves copyright risk. The engineering work in this repository only covers dependencies, packaging, bug fixes, documentation and tests, and does **not recommend or endorse** deploying or using it on actual devices. Please support genuine copies.
@@ -52,13 +55,13 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 
 | | Description |
 |---|---|
-| Current version | **0.58.26** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
+| Current version | **0.58.27** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
 | Code baseline | Forked from upstream Freedeck's early version (0.2) dated 2026-02; upstream is no longer maintained |
-| Tests | **4743 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
+| Tests | **4751 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
 | CI | Python tests / UI build / frontend hooks scope check / x86_64 and aarch64 runtime smoke tests |
 | Data directory | `~/.local/share/freedeckCY/` (`state.json` permissions 0600, directory 0700) |
 | Game catalog data | **CSV is no longer synced to this repository**; clients/plugin fetch the Web catalog on first run (about 12k live entries, continuously updated) |
-| Web system | A separate project, not in this repository and not included in the plugin package; currently **Web 1.82.1** (game catalog, four cloud providers, accounts and cloud saves, community comments, cover proxy, plugin/Windows update delivery); the plugin only pulls and verifies the server CSV via `catalog_url` |
+| Web system | A separate project, not in this repository and not included in the plugin package; currently **Web 1.82.2** (game catalog, four cloud providers, accounts and cloud saves, community comments, cover proxy, plugin/Windows update delivery); the plugin only pulls and verifies the server CSV via `catalog_url` |
 
 ### Documentation Index
 
@@ -70,7 +73,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 | [docs/DEVELOPMENT.en.md](docs/DEVELOPMENT.en.md) | Local development, on-device CEF debugging, testing, troubleshooting, submission checklist |
 | [docs/DROIDDECK.en.md](docs/DROIDDECK.en.md) | Android/ARM64 installation, feature support, input and troubleshooting |
 | [docs/ROADMAP.en.md](docs/ROADMAP.en.md) | Future directions and what has landed |
-| [docs/UPSTREAM_SERVER.en.md](docs/UPSTREAM_SERVER.en.md) | Analysis of upstream server dependencies (freedeckCY does not depend on it) |
+| [docs/UPSTREAM_SERVER.en.md](docs/UPSTREAM_SERVER.en.md) | Analysis of upstream server dependencies (FreedeckCY does not depend on it) |
 | [CHANGELOG.md](CHANGELOG.md) | Per-version change log |
 
 ## Core Features
@@ -154,7 +157,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
   - 3DS/PS2/PS3 are x86_64 only; automatically hidden on aarch64.
   - BIOS/firmware deployment: PS1/PS2 BIOS, PS3 firmware, 3DS system files and Switch keys must be provided by the user.
 - **PS1 multi-disc**: multiple `.cue/.chd` files automatically generate `freedeckcy-multidisc.m3u`.
-- **Playtime**: accumulated by listening to Steam launch/exit events; displayed only on the detail pages of games managed by freedeckCY.
+- **Playtime**: accumulated by listening to Steam launch/exit events; displayed only on the detail pages of games managed by FreedeckCY.
 
 ### Engineering and Security
 
@@ -219,7 +222,7 @@ Use **Import plugin zip** in DroidDeck's Decky menu. See [docs/DROIDDECK.en.md](
 ## First Use
 
 1. Install the plugin and restart Decky Loader.
-2. Decky quick access menu → freedeckCY → Settings:
+2. Decky quick access menu → FreedeckCY → Settings:
    - Paths → Download directory: choose "Internal drive" or SD card.
    - Paths → Install directory: choose internal or external.
    - Game catalog: the built-in server is used by default; no input is needed.
@@ -246,7 +249,7 @@ pnpm check:ui       # hooks dependency scope check
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q          # or make test; currently 4743 cases
+.venv/bin/pytest -q          # or make test; currently 4751 cases
 make check-ui                # frontend hooks scope check
 make doctor                  # environment diagnostics (read-only)
 make package-droiddeck       # ARM64 package
@@ -343,7 +346,7 @@ submissions/                Repository game submission JSON / schema
 py_modules/node_fallback/*.js                Node fallback scripts (share resolver, cloud-save upload; Python is the default)
 scripts/                    Runtime fetching/packaging/diagnostics/catalog validation/submission merging
 docs/                       Architecture/development/roadmap/DroidDeck
-tests/                      pytest cases (3417)
+tests/                      pytest cases (4751)
 CHANGELOG.md                Version changes
 Makefile                    runtime / package / package-droiddeck / test / check-ui / doctor / ...
 ```

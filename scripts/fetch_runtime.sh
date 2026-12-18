@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# fetch_runtime.sh - 一键补齐 freedeckCY 运行所需的 Linux 二进制
+# fetch_runtime.sh - 一键补齐 FreedeckCY 运行所需的 Linux 二进制
 #
 # 默认下载到 <repo>/defaults/runtime/：
 #   aria2/<arch>/aria2c        abcfy2/aria2-static-build 1.37.0（musl 静态构建）
@@ -94,7 +94,7 @@ usage() {
     cat <<EOF
 用法: bash scripts/fetch_runtime.sh [选项]
 
-下载 freedeckCY 运行所需的 Linux 二进制到 defaults/runtime/：
+下载 FreedeckCY 运行所需的 Linux 二进制到 defaults/runtime/：
   aria2/<arch>/aria2c       aria2 ${ARIA2_VERSION} 静态构建（来自 ${ARIA2_REPO}）
   7z/<arch>/7zz             7-Zip ${SEVEN_ZIP_VERSION} 官方 Linux 版
   node/<arch>/bin/node      Node.js v${NODE_VERSION}（JS 回退实现使用；纯 Python 实现可用时可不下载）
@@ -739,7 +739,7 @@ write_runtime_manifest() {
         fi
     done
     {
-        echo "# freedeckCY runtime manifest（scripts/fetch_runtime.sh 生成，请勿手改）"
+        echo "# FreedeckCY runtime manifest（scripts/fetch_runtime.sh 生成，请勿手改）"
         # bash 3.2 下空数组展开会触发 set -u，先判长度。
         if [[ ${#lines[@]} -gt 0 ]]; then
             for line in "${lines[@]}"; do

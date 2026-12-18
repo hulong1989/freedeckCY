@@ -399,7 +399,7 @@ class TianyiStateStore:
                     _chmod_private(backup)
                 except Exception:
                     pass
-                print(f"[freedeckCY] state.json 损坏，已备份到 {backup}: {exc}", flush=True)
+                print(f"[FreedeckCY] state.json 损坏，已备份到 {backup}: {exc}", flush=True)
                 return
             if not isinstance(raw, dict):
                 return

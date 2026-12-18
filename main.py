@@ -1,4 +1,4 @@
-# main.py - freedeckCY 插件入口
+# main.py - FreedeckCY 插件入口
 #
 # 只保留天翼下载与本地网页服务所需能力。
 
@@ -18,7 +18,7 @@ from tianyi_service import COMMUNITY_BANNED_MESSAGE, LocalWebNotReadyError, Tian
 
 
 class Plugin:
-    """freedeckCY 主插件类。"""
+    """FreedeckCY 主插件类。"""
 
     # 本地 HTTP 服务状态
     server_running = False
@@ -43,8 +43,8 @@ class Plugin:
 
     async def _main(self):
         """插件主循环。"""
-        decky.logger.info("freedeckCY plugin initialized")
-        config.logger.info("freedeckCY plugin initialized")
+        decky.logger.info("FreedeckCY plugin initialized")
+        config.logger.info("FreedeckCY plugin initialized")
 
         os.makedirs(self.decky_send_dir, exist_ok=True)
         os.makedirs(self.downloads_dir, exist_ok=True)
@@ -85,7 +85,7 @@ class Plugin:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                decky.logger.error("freedeckCY maintenance tick failed: %s", exc)
+                decky.logger.error("FreedeckCY maintenance tick failed: %s", exc)
                 config.logger.exception("Maintenance tick failed: %s", exc)
 
     async def restart_steam(self) -> dict:
@@ -202,7 +202,7 @@ class Plugin:
 
     async def _unload(self):
         """插件卸载时清理服务。"""
-        decky.logger.info("Unloading freedeckCY plugin")
+        decky.logger.info("Unloading FreedeckCY plugin")
 
         try:
             await server_manager.stop_server(self)
@@ -218,7 +218,7 @@ class Plugin:
 
     async def _uninstall(self):
         """插件卸载钩子。"""
-        decky.logger.info("Uninstalling freedeckCY plugin")
+        decky.logger.info("Uninstalling FreedeckCY plugin")
 
     # ------------------------- 本地服务接口 -------------------------
 
@@ -1586,7 +1586,7 @@ class Plugin:
             return self._feature_error(exc)
 
     async def get_web_account_status(self, payload=None) -> dict:
-        """获取 freedeckCY Web 账号登录状态（联网校验 token）。"""
+        """获取 FreedeckCY Web 账号登录状态（联网校验 token）。"""
         try:
             data = await self._get_tianyi_service().get_web_account_status()
             return self._feature_ok(data)
@@ -1594,7 +1594,7 @@ class Plugin:
             return self._feature_error(exc)
 
     async def login_web_account(self, payload=None, username: str = "", password: str = "") -> dict:
-        """登录 freedeckCY Web 账号。"""
+        """登录 FreedeckCY Web 账号。"""
         try:
             if isinstance(payload, dict):
                 username = str(payload.get("username", username) or "")
@@ -1605,7 +1605,7 @@ class Plugin:
             return self._feature_error(exc)
 
     async def logout_web_account(self, payload=None) -> dict:
-        """退出 freedeckCY Web 账号。"""
+        """退出 FreedeckCY Web 账号。"""
         try:
             data = await self._get_tianyi_service().logout_web_account()
             return self._feature_ok(data)

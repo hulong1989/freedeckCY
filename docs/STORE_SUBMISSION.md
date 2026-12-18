@@ -1,6 +1,7 @@
-# Decky Plugin Store 上架适配清单（v0.58.25）
+# Decky Plugin Store 上架适配清单（v0.58.27）
 
 > 核对日期：**2026-12-18**（Asia/Shanghai）。适用仓库：<https://github.com/hulong1989/freedeckCY>。
+> v0.58.27（2026-12-19）品牌更新：用户可见名与 `plugin.json` `name` 改为 `FreedeckCY`；插件目录仍 `freedeckCY/`。
 > 本文档是上架前清单与风险评估，**不是审核通过证明，也不构成提交授权**。
 > **当前结论：NO-GO —— 现在不要向 decky-plugin-database 提交 PR。** 原因见 §0 与 §8：
 > 项目自述的**盗版资源分发**是内容合规硬阻断；Store 源码构建的**运行时缺失**尚未解决；
@@ -20,7 +21,7 @@ lockfileVersion **9.0**。外部规则会变化，提交前请重新核对文末
 | 元数据 / banner | `plugin.json` 的 `publish.image` → `docs/store-banner.png`（1280x720 PNG，约 210 KiB）；tags / description 已复核 | ✅ 文件级通过 |
 | 结构 / Store CLI 构建 | 已移除 `backend/`（会导致 CLI 0.0.7 报错）与模板 `defaults/defaults.txt`；Node 回退迁到 `py_modules/node_fallback/` | ✅ 已修（未跑真实 Store CI，见 §3.3） |
 | defaults 布局 | Store 构建把 `defaults/` 内容**铺平到插件根**；已用 `py_modules/store_paths.py` 做两布局回退 | ✅ 已修（新增测试） |
-| LICENSE | BSD-3-Clause，占位版权已改为 `freedeckCY contributors`，保留模板原始版权 | ✅ |
+| LICENSE | BSD-3-Clause，占位版权已改为 `FreedeckCY contributors`，保留模板原始版权 | ✅ |
 | 第三方声明 | `THIRD_PARTY_NOTICES.md` 已补；Release 里 aria2 的 GPL 文本仍缺 | ⚠️ Release 前待补 |
 | **运行时** | `defaults/runtime/` 被 gitignore；Store CI 只 checkout git → zip 里没有 aria2c/7zz → 下载/解压不可用 | ❌ **硬阻断**（方案 A/B 未落地，§6） |
 | **内容合规** | README 自己声明"属于盗版资源分发"；核心功能是网盘游戏资源下载 | ❌ **极可能被拒；先取得维护者确认**（§8.1） |
@@ -84,7 +85,7 @@ lockfileVersion **9.0**。外部规则会变化，提交前请重新核对文末
 
 | 字段 | 当前值 | 说明 |
 |---|---|---|
-| `name` | `freedeckCY` | 2026-12-18 线上 121 个 Store 插件中未见同名；提交前仍需再确认 |
+| `name` | `FreedeckCY` | v0.58.27 起由 `freedeckCY` 改为品牌大小写；线上 Store 唯一性需按新名重新确认（2026-12-18 旧名未见同名）；`plugin_directory` 仍 `freedeckCY` |
 | `author` | `Panyiwei` | 需能回答"original author / authorized maintainer"（PR 模板第一项） |
 | `flags` | `[]` | **无 `root`**；详见 §5 |
 | `api_version` | `1` | Decky Loader 4.0.0 仍接受 1；见 §3.2 |
@@ -94,6 +95,7 @@ lockfileVersion **9.0**。外部规则会变化，提交前请重新核对文末
 
 - banner 放在 `docs/store-banner.png`（不放 `assets/`，避免 review 对 assets 目录的清理要求；`assets/logo.png` 仍保留）。
 - `plugin.json` 未添加 `remote_binary` 配置；`package.json` 的 NPM 包名 `freedeckcy` 合法。
+- **v0.58.27 品牌 / identity 变更**：`name` 由 `freedeckCY` 改为 `FreedeckCY`（Decky 插件列表显示名）；`plugin_directory` / zip 顶层目录 / 设置与数据目录仍为 `freedeckCY`，既有数据不丢。Decky Loader 4.0 按 `plugin.json` `name` 查找/索引插件；从 ≤v0.58.26（自动更新仍传旧 name）首次升级可能需重启 Decky Loader，或用「从文件安装」重装一次后重启。商店若曾按旧名收录，需按新名重新登记（当前未提交，NO-GO 结论不变）。
 
 ### 3.2 构建与依赖（2026-12-18 适配后）
 
@@ -103,7 +105,7 @@ lockfileVersion **9.0**。外部规则会变化，提交前请重新核对文末
   `typescript` 5.6.2、`react-icons` 5.3.0、`tslib` 2.7.0；`pnpm-lock.yaml` 为 **9.0**。
   - Decky Loader 4.0.0 适配：兼容最新 `@decky/ui` 5.x，源码用 Loader 注入的 `DFL` / `SP_REACT` / `SP_JSX`，
     内联 `connect` 使用 API v2（兼容 Loader 3.3.1 与 4.0.0；不用 v3 tabsHook）；**不把 React/@decky/ui/api 打进 bundle**。
-  - 2026-12-18 全量 pytest：**4743 passed / 10 skipped**（Python 3.12.14，含本次新增 43 个测试；新增前 Python 3.14.11 亦 4700/10 通过）。
+  - 2026-12-19 全量 pytest（v0.58.27）：**4751 passed / 10 skipped**（Python 3.12.14 与 3.14.11 均通过；含品牌一致性测试 8 条；此前 v0.58.26 为 4743 passed / 10 skipped）。
   - `@decky/ui`/`@decky/api` 是 LGPL-2.1，由 Loader 提供，插件不打包、不修改。
 - `pnpm-lock.yaml` 必须留在 git 中（Store 的 `pnpm install` 依赖它可复现，review 要求 lockfileVersion 9.0）。
 - 没有 custom backend：根级 `main.py` + `py_modules/` 是 Decky Python 后端；`backend/` 不再存在（原因见 §3.3）。
@@ -137,7 +139,7 @@ lockfileVersion **9.0**。外部规则会变化，提交前请重新核对文末
 ## 4. 许可证
 
 - 根 `LICENSE`：**BSD-3-Clause**；版权行已从模板占位
-  `Copyright (c) 2024, Hypothetical Plugin Developer` 改为 `Copyright (c) 2024-2026, freedeckCY contributors`，
+  `Copyright (c) 2024, Hypothetical Plugin Developer` 改为 `Copyright (c) 2024-2026, FreedeckCY contributors`，
   并保留 `Original Copyright (c) 2022-2024, Steam Deck Homebrew`（Store 要求保留原模板版权）。
 - `package.json.license` = `BSD-3-Clause`，与 LICENSE 一致；README「许可」已补第三方声明与上架文档链接（未改版本号行/CHANGELOG）。
 - 新增 **`THIRD_PARTY_NOTICES.md`**：运行时二进制、vendored 代码（Vue 3.5.28、python-qrcode 8.2、ValvePython/vdf 3.4、
@@ -245,7 +247,7 @@ lockfileVersion **9.0**。外部规则会变化，提交前请重新核对文末
   `dist/index.js` 1.03 MiB、`src/index.tsx` 0.88 MiB；没有超过 GitHub 100 MB 限制的跟踪文件。
 - **`defaults/runtime/` 不入 git**（本地 271 MB，其中 node 239 MB；x86_64 release 用到的 aria2c+7zz 约 17 MB）；
   **Release zip 不进 git**（`dist-artifacts/` 和 `*.zip` 已 ignore，发布在 GitHub Releases，附 `.sha256` 校验文件）。
-  最新 v0.58.25 的 x86_64 / arm64 zip 各约 11 MB（本地 `dist-artifacts/` 只作核对）。
+  最新 v0.58.27 的 x86_64 / arm64 zip 各约 11 MB（本地 `dist-artifacts/` 只作核对）。
 - Store 只按 §2 白名单打包，所以 `catalog-json/`、`docs/`、`tests/`、`submissions/`、`scripts/` 等大目录**不进 Store zip**；
   Store 构建需要 checkout 整个仓库（克隆成本）。`defaults/ludusavi` 与 `defaults/tianyi_catalog` 会进 Store zip（并铺平到根）。
 - 依赖锁：`pnpm-lock.yaml` **lockfileVersion 9.0**，Store CI 用 pnpm 9.4.0 安装；`@decky/ui` 5.x 与 `@decky/api` 1.2.x 已在锁文件里

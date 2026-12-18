@@ -1,4 +1,4 @@
-﻿# utils.py - freedeckCY 通用工具
+﻿# utils.py - FreedeckCY 通用工具
 
 import asyncio
 import os

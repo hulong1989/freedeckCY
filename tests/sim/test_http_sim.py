@@ -145,7 +145,7 @@ def test_healthz_and_index_are_loopback_only_without_cors():
         index = await client.get("/")
         assert index.status == 200
         payload = await index.json()
-        assert payload["name"] == "freedeckCY"
+        assert payload["name"] == "FreedeckCY"
 
     asyncio.run(_with_client(scenario))
 

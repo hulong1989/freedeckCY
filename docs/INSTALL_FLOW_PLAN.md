@@ -1,4 +1,4 @@
-# freedeckCY 安装域拆分执行计划（INSTALL_FLOW_PLAN，阶段 2A 执行规格）
+# FreedeckCY 安装域拆分执行计划（INSTALL_FLOW_PLAN，阶段 2A 执行规格）
 
 > 状态：**已完成（v0.41.0）**：`install_flow.py`（27 方法 / 1,085 行）+ `install_post_flow.py`（26 方法 / 1,132 行）已落地，主文件 13,226 → 11,103 行，全量 2,871 tests。以下保留原始执行计划作为历史参考。
 > 上位方案：[REFACTOR_PLAN.md §6.1](REFACTOR_PLAN.md)（原文：`install_flow.py` 27 方法 / ≈956 行 + `install_post_flow.py` 26 方法 / ≈1,070 行）；通用规则见 [REFACTOR_PLAN.md §3](REFACTOR_PLAN.md)；并行域计划见 [CLOUD_SAVE_FLOW_PLAN.md](CLOUD_SAVE_FLOW_PLAN.md) / [DIAGNOSTICS_FLOW_PLAN.md](DIAGNOSTICS_FLOW_PLAN.md) / [REMAINING_FLOW_PLAN.md](REMAINING_FLOW_PLAN.md)。

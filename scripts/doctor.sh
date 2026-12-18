@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# doctor.sh - freedeckCY 环境诊断（只读，不改任何文件）
+# doctor.sh - FreedeckCY 环境诊断（只读，不改任何文件）
 #
 # 用法：
 #   bash scripts/doctor.sh                 # 诊断当前仓库/插件目录

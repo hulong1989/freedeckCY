@@ -1351,7 +1351,7 @@ createApp({
       img.src = this.buildPlaceholderCover(item);
     },
     buildPlaceholderCover(item) {
-      const title = String((item && item.title) || "freedeckCY").trim();
+      const title = String((item && item.title) || "FreedeckCY").trim();
       const category = String((item && item.categories) || "游戏").trim();
       const initials = title
         .replace(/\s+/g, " ")

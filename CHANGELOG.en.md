@@ -1,3 +1,11 @@
+## v0.58.27
+
+- **User-visible brand unified as `FreedeckCY`**: QAM title / settings and library headings, all toast and panel titles, the web library and login bridge pages, diagnostics bundle title, `plugin.json` / `package.json` descriptions, and README / docs / CHANGELOG display text now use `FreedeckCY`. The `plugin.json` `name`, `manifest.name` in `src/index.tsx`, the `name` returned by `definePlugin`, and the self-update `utilities/install_plugin` name argument are now `FreedeckCY` (`author` / `tags` / `image` unchanged).
+- **Technical identifiers unchanged**: repo name/URL `hulong1989/freedeckCY`, `FREEDECKCY_*` / `FREEDECK_*` environment variables, Python modules/functions, data dirs such as `~/.local/share/freedeckCY`, cloud-save root `freedeckCYCloudSaves`, backup format `APP_NAME="freedeckCY"`, `freedeckCY` UA / protocol keys / launch token, `/freedeckcy/*` routes, `freedeckcy.*` localStorage key, zip top-level dir `freedeckCY/`, release asset names `freedeckCY-v*.zip`, plugin directory `freedeckCY`, and script/test filenames stay as-is.
+- **Decky Loader identity and one-time upgrade note**: Decky Loader keys plugins by `plugin.json` `name`; `plugin_directory` stays `freedeckCY`, so existing settings/data directories are untouched. **Upgrading from ≤v0.58.26**: the old in-plugin "Install update" still calls `utilities/install_plugin` with the old name `freedeckCY`; after extracting the new zip Decky cannot find a plugin with that name (the old plugin was uninstalled and the new files are already on disk). **Restart/reload Decky Loader**, or use "Developer → Install plugin from file" with the v0.58.27 zip and restart Decky Loader once afterwards. Starting with v0.58.27 the self-update passes the new name, so later updates are unaffected.
+- Added `tests/test_brand_display_name.py` (8 brand-consistency tests: identity consistency, plugin directory/zip top level still `freedeckCY`, data paths/env/UA/routes/localStorage preserved, no accidental uppercase technical IDs, CHANGELOG/README upgrade note); updated old-brand assertions and the Decky 4 compatibility harness.
+- Full pytest on Python 3.12.14 and 3.14.11: **4751 passed / 10 skipped**; `dist/index.js` rebuilt.
+
 ## v0.58.26
 
 - **Decky Loader 4.0 / new ESModule Steam client adaptation**: frontend dependencies upgraded to `@decky/ui 5.0.4` and `@decky/api 1.2.0`; loader API still connects with v2 (compatible with both Decky 3.3.1 and 4.0.0); 18 `DFL.*` exports/nested members statically audited; safe fallbacks for missing/empty `staticClasses` and `gamepadTabbedPageClasses` plus title fallback; `dist/index.js` rebuilt.
@@ -143,7 +151,7 @@
 
 ## Web account and per-game cloud saves
 
-- Added plugin sign-in/sign-out with the freedeckCY Web account.
+- Added plugin sign-in/sign-out with the FreedeckCY Web account.
 - Each game's Save Vault now uploads the latest snapshot to the cloud and restores cloud saves.
 - Cloud restore creates a `*.freedeckcy-bak-*` safety backup before overwriting.
 - Stable mapping from plugin game_id to the Web save-vault game_id (64-char safe ID).

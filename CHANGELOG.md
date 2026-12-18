@@ -1,3 +1,11 @@
+## v0.58.27
+
+- **用户可见品牌统一为 `FreedeckCY`**：QAM 标题/设置与游戏库页面标题、全部 toast 与面板标题、Web 游戏库与登录桥接页、诊断包标题、`plugin.json` / `package.json` 描述、README / docs / CHANGELOG 中的展示品牌统一写作 `FreedeckCY`；`plugin.json` 的 `name`、`src/index.tsx` 的 `manifest.name`、`definePlugin` 返回的 `name` 与自更新 `utilities/install_plugin` 的 name 参数同步改为 `FreedeckCY`（`author` / `tags` / `image` 未改）。
+- **技术标识保持不变**：仓库名/URL `hulong1989/freedeckCY`、`FREEDECKCY_*` / `FREEDECK_*` 环境变量、Python 模块与函数、`~/.local/share/freedeckCY` 等数据目录、`freedeckCYCloudSaves` 云存档根、备份格式 `APP_NAME="freedeckCY"`、`freedeckCY` UA / 协议键 / 启动 token、`/freedeckcy/*` 路由、`freedeckcy.*` localStorage key、zip 顶层目录 `freedeckCY/`、发布包名 `freedeckCY-v*.zip`、插件目录名 `freedeckCY`、脚本/测试文件名均未改。
+- **Decky Loader 身份与一次性升级注意**：Decky Loader 以 `plugin.json` 的 `name` 作为插件 key，`plugin_directory` 仍为 `freedeckCY`，既有设置/数据目录不变。**从 ≤v0.58.26 升级**：旧版内置「安装更新」仍以旧 name `freedeckCY` 调用 `utilities/install_plugin`，Decky 解压新包后会因找不到同名插件而中断（旧插件已卸载、新文件已落盘）；请**重启/重载 Decky Loader**，或直接用「开发者 → 从文件安装插件」安装 v0.58.27 zip 后重启一次。v0.58.27 起自更新已传入新 name，后续升级不受影响。
+- 新增 `tests/test_brand_display_name.py` 品牌一致性测试（8 条：identity 四处一致、插件目录/zip 顶层仍 `freedeckCY`、数据路径/环境变量/UA/路由/localStorage 保留、无技术标识误大写、CHANGELOG/README 升级说明）；同步更新旧品牌断言与 Decky 4 兼容 harness。
+- Python 3.12.14 与 3.14.11 全量 pytest 均为 **4751 passed / 10 skipped**；重编 `dist/index.js`。
+
 ## v0.58.26
 
 - **Decky Loader 4.0 / 新版 Steam ESModule 客户端适配**：前端依赖升级 `@decky/ui 5.0.4`、`@decky/api 1.2.0`；loader API 仍连接 v2（同时兼容 Decky 3.3.1 与 4.0.0）；18 个 `DFL.*` 导出/嵌套成员静态审计；补齐 `staticClasses` / `gamepadTabbedPageClasses` 缺失或空映射时安全降级与标题 fallback；重编 `dist/index.js`。
@@ -143,7 +151,7 @@
 
 ## Web 账号与游戏级云存档
 
-- 新增插件 Web 账号登录/退出（freedeckCY Web 账号）。
+- 新增插件 Web 账号登录/退出（FreedeckCY Web 账号）。
 - 每个游戏的「存档快照」新增「上传最新快照到云端」和云端「恢复此存档」。
 - 云端恢复前自动创建 `*.freedeckcy-bak-*` 安全备份；支持跨设备恢复（目标目录按本机解析）。
 - Web game_id 对插件本地 game_id 做稳定映射，符合服务端 64 字符/字符集限制。
@@ -1609,7 +1617,7 @@
 ### 修复
 
 - **不再给 Steam 原有游戏加“日期/游戏时长/总时长”**：
-  - Steam 库详情页的时长块只对 `freedeckCY` 安装记录（`managed=true`）渲染；
+  - Steam 库详情页的时长块只对 `FreedeckCY` 安装记录（`managed=true`）渲染；
   - 未匹配到插件记录时直接返回 `null`，不再显示“加载中/已玩时长/主线时长/总时长”；
   - 后端未匹配记录时不再查询 HowLongToBeat，也不返回时长字段；
   - 匹配顺序改为 **AppID 优先**，避免 Steam 原有游戏与插件游戏同名时误显示。
@@ -1674,7 +1682,7 @@
 - **「扫描已安装」移到设置**：QAM 设置 → 安装 → 扫描已安装游戏；原生游戏库「已安装」页不再放扫描按钮。
 - **扫描后自动补 Steam 库**：
   - 扫描目录匹配到游戏后，`list_all_shortcuts_sync()` 检查 Steam 里是否已有同名/同 exe 快捷方式；
-  - 没有则自动创建 freedeckCY 快捷方式（PC 自动找 `.exe`，优先 openpath；模拟器用已安装模拟器生成 wrapper，不自动下载）；
+  - 没有则自动创建 FreedeckCY 快捷方式（PC 自动找 `.exe`，优先 openpath；模拟器用已安装模拟器生成 wrapper，不自动下载）；
   - 对状态库已存在、但 `steam_app_id=0` 的旧记录也会补建；
   - 结果返回 `steam_added/steam_recovered_count`，设置页提示补建数量。
 - 扫描仍以设置里的 `install_dir` 为根，一层子目录、目录名匹配标题。
@@ -2118,6 +2126,6 @@
 
 首个独立版本：
 
-- 从上游 Freedeck 早期版本 fork，更名 freedeckCY，状态目录 `~/.local/share/freedeckCY`、日志 `/tmp/freedeckcy.log`、Launch token `freedeckcy:tianyi:`。
+- 从上游 Freedeck 早期版本 fork，更名 FreedeckCY，状态目录 `~/.local/share/freedeckCY`、日志 `/tmp/freedeckcy.log`、Launch token `freedeckcy:tianyi:`。
 - 继承并整合三轮工程补全：运行时获取与打包、P0 缺陷修复、分卷分组安装、aria2 运行时复用与直链原地换链、Steam 多库/SD 卡/Flatpak、Steam 配置写前备份与 `DevkitGameID` 去重。
 - 215 个 pytest 用例；GitHub Actions（pytest + pnpm build）。

@@ -527,7 +527,7 @@ def test_pc_apply_shortcut_missing_reports_not_applied(service, tmp_path, monkey
     _install_record(service, install, game_id="game-1")
 
     async def _fake_update(**kwargs):
-        return {"ok": False, "message": "未找到对应 freedeckCY 快捷方式，无法应用启动配置"}
+        return {"ok": False, "message": "未找到对应 FreedeckCY 快捷方式，无法应用启动配置"}
 
     monkeypatch.setattr(profiles_flow, "update_tianyi_shortcut_launch", _fake_update)
 
