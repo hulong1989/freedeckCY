@@ -246,6 +246,7 @@ const deleteWebSaveVault = callable("delete_web_save_vault");
 const exportTianyiBackup = callable("export_tianyi_backup");
 const inspectTianyiBackup = callable("inspect_tianyi_backup");
 const buildTianyiBackupRestorePlan = callable("build_tianyi_backup_restore_plan");
+const restoreTianyiBackup = callable("restore_tianyi_backup");
 const getTianyiDownloadQueue = callable("get_tianyi_download_queue");
 const getTianyiEmulatorHealth = callable("get_tianyi_emulator_health");
 const getTianyiEmulatorRepairPlan = callable("get_tianyi_emulator_repair_plan");
@@ -1684,6 +1685,105 @@ function snapshotReasonLabel(reason) {
 function formatVaultTimestamp(value) {
     return sharedProfileUpdatedText(value);
 }
+function backupRestorePlanBlockedReason(plan) {
+    if (!plan || typeof plan !== "object")
+        return "no_plan";
+    if (plan.ok === false || plan.supported === false)
+        return "unsafe";
+    if (Number(plan.rejected_files || 0) > 0)
+        return "unsafe";
+    if (Array.isArray(plan.actions) && plan.actions.some((action) => action && action.action === "reject"))
+        return "unsafe";
+    if (Array.isArray(plan.conflicts) && plan.conflicts.some((conflict) => conflict && (conflict.resolution === "reject" || conflict.action === "reject")))
+        return "unsafe";
+    const warnings = Array.isArray(plan.warnings) ? plan.warnings : [];
+    if (warnings.some((warning) => /(不安全|无法安全|恢复会被拒绝|符号链接|非目录占用|拒绝覆盖|路径穿越|越界|损坏|校验失败)/.test(String(warning || ""))))
+        return "unsafe";
+    return "";
+}
+function backupRestoreFirstNumber(value, fallback) {
+    if (value === undefined || value === null || value === "")
+        return fallback;
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? Math.max(0, numeric) : fallback;
+}
+function backupRestoreSummary(data) {
+    const raw = (data && typeof data === "object") ? data : {};
+    const actions = Array.isArray(raw.actions) ? raw.actions.filter((action) => action && typeof action === "object") : [];
+    const writtenActions = actions.filter((action) => action.action === "write");
+    const restored = backupRestoreFirstNumber(raw.restored_files ?? raw.written_files ?? raw.written, writtenActions.length);
+    const created = backupRestoreFirstNumber(raw.created_files ?? raw.created, writtenActions.filter((action) => action.status === "new").length);
+    const overwritten = backupRestoreFirstNumber(raw.overwritten_files ?? raw.overwritten, writtenActions.filter((action) => action.status === "overwrite").length);
+    const skipped = backupRestoreFirstNumber(raw.skipped_files ?? raw.skipped, actions.filter((action) => action.action === "skip").length);
+    const totalBytes = backupRestoreFirstNumber(raw.total_bytes ?? raw.totalBytes ?? raw.written_bytes ?? raw.would_write_bytes, 0);
+    const rebuildSource = Array.isArray(raw.rebuild_required) ? raw.rebuild_required : (Array.isArray(raw.rebuild) ? raw.rebuild : []);
+    const warnings = Array.isArray(raw.warnings) ? raw.warnings.map((warning) => String(warning || "").trim()).filter(Boolean) : [];
+    return {
+        restored: restored,
+        created: created,
+        overwritten: overwritten,
+        skipped: skipped,
+        totalBytes: totalBytes,
+        rebuild: rebuildSource,
+        warnings: warnings,
+        targetStateDir: String(raw.target_state_dir || "").trim(),
+        displayTargetDir: String(raw.display_target_dir || "").trim(),
+        message: String(raw.message || "").trim(),
+        stateReloaded: raw.state_reloaded !== false,
+    };
+}
+function backupRestoreRebuildText(item) {
+    if (item && typeof item === "object") {
+        const rel = String(item.rel_path || item.path || item.display_path || "").trim();
+        const reason = String(item.reason || "").trim();
+        if (rel && reason)
+            return rel + "（" + reason + "）";
+        return rel || reason;
+    }
+    return String(item ?? "").trim();
+}
+function backupRestoreConfirmDescription(plan, pathText) {
+    const raw = (plan && typeof plan === "object") ? plan : {};
+    const bundleText = String(raw.bundle_path || raw.display_bundle_path || pathText || "").trim() || "-";
+    const targetText = String(raw.target_state_dir || raw.display_target_dir || "").trim() || "-";
+    const conflicts = Array.isArray(raw.conflicts) ? raw.conflicts.filter((conflict) => conflict && typeof conflict === "object") : [];
+    const warnings = Array.isArray(raw.warnings) ? raw.warnings.map((warning) => String(warning || "").trim()).filter(Boolean) : [];
+    const skippedFiles = Math.max(0, Number(raw.skipped_files || 0));
+    const lines = [
+        translateString("即将执行备份恢复，请确认以下信息："),
+        translateString("备份包路径：") + bundleText,
+        translateString("目标状态目录：") + targetText,
+        translateString("将写入文件数：") + String(Math.max(0, Number(raw.new_files || 0))),
+        translateString("将覆盖文件数：") + String(Math.max(0, Number(raw.overwrite_files || 0))),
+        translateString("将跳过文件数：") + String(skippedFiles),
+        translateString("总大小：") + formatBytesText(Number(raw.total_bytes || 0)),
+        translateString("冲突数：") + String(conflicts.length),
+        translateString("警告数：") + String(warnings.length),
+    ];
+    if (conflicts.length > 0) {
+        lines.push(translateString("冲突详情："));
+        for (const conflict of conflicts.slice(0, 3)) {
+            const rel = String(conflict.rel_path || "").trim() || "-";
+            const reason = String(conflict.reason || "").trim();
+            lines.push("- " + rel + (reason ? "（" + reason + "）" : ""));
+        }
+        if (conflicts.length > 3)
+            lines.push(`…另有 ${conflicts.length - 3} 个`);
+    }
+    if (warnings.length > 0) {
+        lines.push(translateString("警告详情："));
+        for (const warning of warnings.slice(0, 3))
+            lines.push("- " + warning);
+        if (warnings.length > 3)
+            lines.push(`…另有 ${warnings.length - 3} 个`);
+    }
+    if (raw.overwrite !== true && skippedFiles > 0)
+        lines.push(translateString("不会覆盖现有文件，如需恢复旧配置请开启覆盖并重新生成计划"));
+    lines.push(translateString("恢复会修改当前插件状态目录，且不可撤销。"));
+    lines.push(translateString("恢复失败时，后端会自动回滚本次已写入的文件。"));
+    lines.push(translateString("建议先导出当前状态备份；备份包不会被自动删除。"));
+    return lines.join("\n");
+}
 function TianyiToolsTab() {
     const [rootsDraft, setRootsDraft] = SP_REACT.useState("");
     const [scanBusy, setScanBusy] = SP_REACT.useState(false);
@@ -1698,6 +1798,11 @@ function TianyiToolsTab() {
     const [backupError, setBackupError] = SP_REACT.useState("");
     const [backupInfo, setBackupInfo] = SP_REACT.useState(null);
     const [backupPlan, setBackupPlan] = SP_REACT.useState(null);
+    const [backupOverwrite, setBackupOverwrite] = SP_REACT.useState(false);
+    const [backupPlanNotice, setBackupPlanNotice] = SP_REACT.useState("");
+    const [backupRestoreResult, setBackupRestoreResult] = SP_REACT.useState(null);
+    const [backupRestoreError, setBackupRestoreError] = SP_REACT.useState("");
+    const restoreLockRef = SP_REACT.useRef(false);
     const [health, setHealth] = SP_REACT.useState(null);
     const [healthBusy, setHealthBusy] = SP_REACT.useState(false);
     const [healthError, setHealthError] = SP_REACT.useState("");
@@ -1710,6 +1815,7 @@ function TianyiToolsTab() {
     const [queue, setQueue] = SP_REACT.useState(null);
     const [queueBusy, setQueueBusy] = SP_REACT.useState(false);
     const [queueError, setQueueError] = SP_REACT.useState("");
+    const queueBusyRef = SP_REACT.useRef(false);
     const runScan = SP_REACT.useCallback(async () => {
         if (scanBusy || importBusy)
             return;
@@ -1794,6 +1900,8 @@ function TianyiToolsTab() {
         setBackupMessage("");
         setBackupInfo(null);
         setBackupPlan(null);
+        setBackupRestoreError("");
+        setBackupRestoreResult(null);
         try {
             const outputPath = String(backupDraft || "").trim();
             const outputPayload = outputPath ? { output_path: outputPath, zip_path: outputPath } : {};
@@ -1827,6 +1935,8 @@ function TianyiToolsTab() {
         setBackupBusy("inspect");
         setBackupError("");
         setBackupPlan(null);
+        setBackupRestoreError("");
+        setBackupRestoreResult(null);
         try {
             const result = await withTimeout(inspectTianyiBackup({ path: pathText, zip_path: pathText }), 60000, "检查备份包超时");
             if (!result || result.status !== "success")
@@ -1855,14 +1965,18 @@ function TianyiToolsTab() {
         setBackupBusy("plan");
         setBackupError("");
         setBackupInfo(null);
+        setBackupPlan(null);
+        setBackupPlanNotice("");
+        setBackupRestoreError("");
+        setBackupRestoreResult(null);
         try {
-            const result = await withTimeout(buildTianyiBackupRestorePlan({ path: pathText, zip_path: pathText }), 60000, "生成备份恢复计划超时");
+            const result = await withTimeout(buildTianyiBackupRestorePlan({ path: pathText, zip_path: pathText, overwrite: backupOverwrite }), 60000, "生成备份恢复计划超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "生成备份恢复计划失败");
             const raw = (result.data && typeof result.data === "object") ? result.data : {};
             const plan = (raw.plan && typeof raw.plan === "object") ? raw.plan : raw;
             setBackupPlan(plan);
-            toaster.toast({ title: "freedeckCY", body: "恢复计划已生成（只读）" });
+            toaster.toast({ title: "freedeckCY", body: "恢复计划已生成；确认后可执行恢复" });
         }
         catch (err) {
             setBackupError(errorText(err));
@@ -1871,7 +1985,90 @@ function TianyiToolsTab() {
         finally {
             setBackupBusy("");
         }
-    }, [backupBusy, backupDraft, exportBusy]);
+    }, [backupBusy, backupDraft, backupOverwrite, exportBusy]);
+    const runRestoreBackup = SP_REACT.useCallback(async (plan, pathText) => {
+        if (exportBusy || backupBusy || restoreLockRef.current)
+            return;
+        if (backupRestorePlanBlockedReason(plan))
+            return;
+        restoreLockRef.current = true;
+        setBackupBusy("restore");
+        setBackupError("");
+        setBackupMessage("");
+        setBackupRestoreError("");
+        setBackupRestoreResult(null);
+        try {
+            const result = await withTimeout(restoreTianyiBackup({
+                zip_path: pathText,
+                target_state_dir: String((plan && plan.target_state_dir) || ""),
+                plan: plan,
+                dry_run: false,
+            }), 120000, "恢复备份超时");
+            if (!result || result.status !== "success")
+                throw new Error((result && result.message) || "恢复备份失败");
+            const data = (result.data && typeof result.data === "object") ? result.data : {};
+            if (data.dry_run === true || data.executed === false)
+                throw new Error("后端未执行恢复（可能仍为 dry-run），未写入任何文件");
+            setBackupRestoreResult(data);
+            setBackupPlan(null);
+            setBackupInfo(null);
+            toaster.toast({ title: "freedeckCY", body: "备份已恢复" });
+        }
+        catch (err) {
+            setBackupRestoreError(errorText(err));
+            toastError(err);
+        }
+        finally {
+            restoreLockRef.current = false;
+            setBackupBusy("");
+        }
+    }, [backupBusy, exportBusy]);
+    const onRestoreClick = SP_REACT.useCallback(() => {
+        const plan = backupPlan;
+        if (exportBusy || backupBusy || restoreLockRef.current)
+            return;
+        if (backupRestorePlanBlockedReason(plan))
+            return;
+        const pathText = String(backupDraft || "").trim() || String((plan && (plan.bundle_path || plan.zip_path)) || "").trim();
+        if (!pathText)
+            return;
+        const targetText = String((plan && plan.target_state_dir) || (plan && plan.display_target_dir) || "").trim() || "-";
+        const firstDescription = backupRestoreConfirmDescription(plan, pathText);
+        showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
+            strTitle: translateString("确认执行备份恢复？"),
+            strDescription: firstDescription,
+            strOKButtonText: getLanguage() === "en" ? "Continue" : "继续",
+            strCancelButtonText: translateString("取消"),
+            onOK: () => {
+                showFdcModal(SP_JSX.jsx(FdcConfirmModal, {
+                    strTitle: translateString("确认恢复到当前插件状态？"),
+                    strDescription: translateString("现有配置可能被覆盖。此操作不可撤销。确定执行恢复吗？") + "\n" + translateString("目标状态目录：") + targetText,
+                    strOKButtonText: translateString("执行恢复"),
+                    strCancelButtonText: translateString("取消"),
+                    onOK: () => {
+                        void runRestoreBackup(plan, pathText);
+                    },
+                    onCancel: () => { },
+                }));
+            },
+            onCancel: () => { },
+        }));
+    }, [backupBusy, backupDraft, backupPlan, exportBusy, runRestoreBackup]);
+    const onToggleBackupOverwrite = SP_REACT.useCallback((value) => {
+        if (exportBusy || backupBusy)
+            return;
+        const next = Boolean(value);
+        if (next === backupOverwrite)
+            return;
+        setBackupOverwrite(next);
+        setBackupPlan(null);
+        setBackupInfo(null);
+        setBackupPlanNotice("已切换「覆盖现有文件」选项，请重新生成恢复计划。");
+        setBackupRestoreError("");
+        setBackupRestoreResult(null);
+        setBackupError("");
+        setBackupMessage("");
+    }, [backupBusy, backupOverwrite, exportBusy]);
     const runHealthCheck = SP_REACT.useCallback(async () => {
         if (healthBusy)
             return;
@@ -1961,8 +2158,9 @@ function TianyiToolsTab() {
         }
     }, []);
     const loadDownloadQueue = SP_REACT.useCallback(async () => {
-        if (queueBusy)
+        if (queueBusyRef.current)
             return;
+        queueBusyRef.current = true;
         setQueueBusy(true);
         setQueueError("");
         try {
@@ -1981,9 +2179,10 @@ function TianyiToolsTab() {
             setQueueError(errorText(err));
         }
         finally {
+            queueBusyRef.current = false;
             setQueueBusy(false);
         }
-    }, [queueBusy]);
+    }, []);
     SP_REACT.useEffect(() => {
         void loadPlaytimeStats("week");
     }, [loadPlaytimeStats]);
@@ -2032,14 +2231,28 @@ function TianyiToolsTab() {
                         localImportStat("错误", importResult.errors),
                     ] }) })) : null,
         ] }));
+    const backupRestorePath = String(backupDraft || "").trim() || String((backupPlan && (backupPlan.bundle_path || backupPlan.zip_path)) || "").trim();
+    const backupRestoreBlockedReason = backupRestorePlanBlockedReason(backupPlan) || (backupRestorePath ? "" : "no_path");
+    const backupRestoreBlockedText = backupRestoreBlockedReason === "unsafe"
+        ? "恢复计划包含不安全项或拒绝项，无法执行；请检查备份包后重新生成计划。"
+        : backupRestoreBlockedReason === "no_path"
+            ? "请先填写备份包路径，或先导出一次备份"
+            : "请先生成恢复计划；确认计划后才能执行恢复。";
+    const backupRestoreView = backupRestoreResult ? backupRestoreSummary(backupRestoreResult) : null;
+    const backupPlanSkipsExisting = Boolean(backupPlan) && backupPlan.overwrite !== true && Number(backupPlan.skipped_files || 0) > 0;
     const backupSection = (SP_JSX.jsxs(DFL.PanelSection, { title: "备份与迁移", children: [
-            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "把插件状态导出为可迁移的备份包；可检查备份包并生成只读恢复计划，不会自动恢复或写入任何文件。" }) }),
-            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "备份包路径（留空使用默认位置）", description: "导出后可在这里看到实际路径；检查/生成计划也使用该路径", placeholder: "/home/deck/Downloads/freedeckcy-backup.zip", value: backupDraft, disabled: exportBusy || Boolean(backupBusy), onChange: (event) => setBackupDraft(getTextFieldValue(event)) }) }),
+            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "把插件状态导出为可迁移的备份包；可检查备份包、生成恢复计划，并在两次确认后执行恢复；不会自动恢复或写入任何文件。" }) }),
+            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { className: "fdc-backup-path", label: "备份包路径（留空使用默认位置）", description: "导出后可在这里看到实际路径；检查/生成计划也使用该路径", placeholder: "/home/deck/Downloads/freedeckcy-backup.zip", value: backupDraft, disabled: exportBusy || Boolean(backupBusy), onChange: (event) => setBackupDraft(getTextFieldValue(event)) }) }),
+            SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { className: "fdc-backup-overwrite", label: "覆盖现有文件", description: "开启后恢复会覆盖目标目录已有的同名文件；关闭时只新增缺失文件并跳过已有文件。切换后需要重新生成恢复计划。", checked: backupOverwrite, onChange: onToggleBackupOverwrite, disabled: exportBusy || Boolean(backupBusy) }) }),
             SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" }, children: [
-                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void runExportBackup(), disabled: exportBusy || Boolean(backupBusy), style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: exportBusy ? "导出中..." : "导出备份" }),
-                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void runInspectBackup(), disabled: exportBusy || Boolean(backupBusy), style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: backupBusy === "inspect" ? "检查中..." : "检查备份包" }),
-                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void runBackupRestorePlan(), disabled: exportBusy || Boolean(backupBusy), style: { width: "auto", minWidth: "150px", flex: "0 0 auto" }, children: backupBusy === "plan" ? "生成中..." : "生成恢复计划（只读）" }),
+                        SP_JSX.jsx(DFL.DialogButton, { className: "fdc-backup-export", onClick: () => void runExportBackup(), disabled: exportBusy || Boolean(backupBusy), style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: exportBusy ? "导出中..." : "导出备份" }),
+                        SP_JSX.jsx(DFL.DialogButton, { className: "fdc-backup-inspect", onClick: () => void runInspectBackup(), disabled: exportBusy || Boolean(backupBusy), style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: backupBusy === "inspect" ? "检查中..." : "检查备份包" }),
+                        SP_JSX.jsx(DFL.DialogButton, { className: "fdc-backup-plan", onClick: () => void runBackupRestorePlan(), disabled: exportBusy || Boolean(backupBusy), style: { width: "auto", minWidth: "150px", flex: "0 0 auto" }, children: backupBusy === "plan" ? "生成中..." : "生成恢复计划（只读）" }),
+                        SP_JSX.jsx(DFL.DialogButton, { className: "fdc-backup-execute", onClick: onRestoreClick, disabled: exportBusy || Boolean(backupBusy) || Boolean(backupRestoreBlockedReason), style: { width: "auto", minWidth: "140px", flex: "0 0 auto" }, children: backupBusy === "restore" ? "恢复中..." : "执行恢复…" }),
                     ] }) }),
+            backupRestoreBlockedReason ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { className: "fdc-backup-restore-blocked", style: { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: backupRestoreBlockedText }) })) : null,
+            backupPlanNotice ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { className: "fdc-backup-plan-notice", style: { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: backupPlanNotice }) })) : null,
+            backupBusy === "restore" ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { className: "fdc-backup-restore-busy", style: { fontSize: "12px", lineHeight: 1.5, color: "#ffd479" }, children: "正在恢复备份，请勿关闭插件或退出页面…" }) })) : null,
             backupMessage ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, color: "#9fe6a8", wordBreak: "break-word" }, children: backupMessage }) })) : null,
             backupError ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: `备份操作失败：${backupError}` }) })) : null,
             backupInfo ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "3px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: [
@@ -2054,17 +2267,51 @@ function TianyiToolsTab() {
                             ] }),
                     ] }) })) : null,
             backupPlan ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "3px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: [
-                        SP_JSX.jsx("div", { style: { fontWeight: 700, color: "#ffd479" }, children: "恢复计划（只读，不会写入）" }),
+                        SP_JSX.jsx("div", { style: { fontWeight: 700, color: "#ffd479" }, children: "恢复计划（尚未执行）" }),
                         SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "12px" }, children: [
                                 SP_JSX.jsx("span", { children: `文件数 ${Number(backupPlan.file_count || 0)}` }),
                                 SP_JSX.jsx("span", { children: `新增 ${Number(backupPlan.new_files || 0)}` }),
-                                SP_JSX.jsx("span", { children: `覆盖 ${Number(backupPlan.overwrite_files || 0)}` }),
-                                SP_JSX.jsx("span", { children: `跳过 ${Number(backupPlan.skipped_files || 0)}` }),
+                                SP_JSX.jsx("span", { children: ["覆盖 ", Number(backupPlan.overwrite_files || 0), " / 跳过 ", Number(backupPlan.skipped_files || 0)] }),
                                 SP_JSX.jsx("span", { children: `冲突 ${Array.isArray(backupPlan.conflicts) ? backupPlan.conflicts.length : 0}` }),
                                 SP_JSX.jsx("span", { children: `总大小 ${formatBytesText(Number(backupPlan.total_bytes || 0))}` }),
                             ] }),
                         Array.isArray(backupPlan.warnings) && backupPlan.warnings.length > 0 ? (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { opacity: 0.8 }, children: backupPlan.warnings.slice(0, 4).join("\n") })) : null,
+                        backupPlanSkipsExisting ? (SP_JSX.jsx("div", { className: "fdc-backup-overwrite-warning", style: { color: "#ffd479", fontWeight: 600, wordBreak: "break-word" }, children: "不会覆盖现有文件，如需恢复旧配置请开启覆盖并重新生成计划" })) : null,
                         backupPlan.supported === false ? (SP_JSX.jsx("div", { style: { color: "#ffb4a8" }, children: "备份包存在不安全项，恢复会被拒绝。" })) : null,
+                    ] }) })) : null,
+            backupRestoreError ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", className: "fdc-backup-restore-error", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" }, children: [
+                        SP_JSX.jsxs("div", { style: { flex: "1 1 auto", minWidth: 0, display: "flex", flexDirection: "column", gap: "2px" }, children: [
+                                SP_JSX.jsxs("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: ["恢复失败：", SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: backupRestoreError })] }),
+                                SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.8 }, children: "恢复计划已保留，可重试；不会自动重试。" }),
+                            ] }),
+                        SP_JSX.jsx(DFL.DialogButton, { className: "fdc-backup-restore-retry", onClick: onRestoreClick, disabled: exportBusy || Boolean(backupBusy) || Boolean(backupRestoreBlockedReason), style: { width: "auto", minWidth: "90px", flex: "0 0 auto" }, children: "重试恢复" }),
+                    ] }) })) : null,
+            backupRestoreView ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { className: "fdc-backup-restore-result", style: { display: "flex", flexDirection: "column", gap: "4px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: [
+                        SP_JSX.jsx("div", { style: { fontWeight: 700, color: "#9fe6a8" }, children: "备份已恢复" }),
+                        SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "12px" }, children: [
+                                SP_JSX.jsxs("span", { children: ["已写入文件：", SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: String(backupRestoreView.restored) })] }),
+                                SP_JSX.jsxs("span", { children: ["其中新增：", SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: String(backupRestoreView.created) })] }),
+                                SP_JSX.jsxs("span", { children: ["其中覆盖：", SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: String(backupRestoreView.overwritten) })] }),
+                                SP_JSX.jsxs("span", { children: ["跳过文件：", SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: String(backupRestoreView.skipped) })] }),
+                                SP_JSX.jsxs("span", { children: ["总大小：", SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: formatBytesText(backupRestoreView.totalBytes) })] }),
+                            ] }),
+                        SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap", minWidth: 0 }, children: [
+                                SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "目标状态目录：" }),
+                                SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { flex: "1 1 auto", minWidth: 0, wordBreak: "break-all" }, children: backupRestoreView.targetStateDir || backupRestoreView.displayTargetDir || "-" }),
+                            ] }),
+                        backupRestoreView.rebuild.length > 0 ? (SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "2px" }, children: [
+                                SP_JSX.jsx("div", { style: { fontWeight: 600 }, children: "需要重建的文件：" }),
+                                ...backupRestoreView.rebuild.slice(0, 8).map((item, index) => (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { opacity: 0.86, wordBreak: "break-word" }, children: `• ${backupRestoreRebuildText(item)}` }, `backup_restore_rebuild_${index}`))),
+                                backupRestoreView.rebuild.length > 8 ? (SP_JSX.jsx("div", { style: { opacity: 0.7 }, children: `…另有 ${backupRestoreView.rebuild.length - 8} 个` })) : null,
+                            ] })) : null,
+                        backupRestoreView.warnings.length > 0 ? (SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "2px" }, children: [
+                                SP_JSX.jsx("div", { style: { fontWeight: 600 }, children: "警告：" }),
+                                ...backupRestoreView.warnings.slice(0, 6).map((warning, index) => (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { opacity: 0.86, wordBreak: "break-word" }, children: `• ${warning}` }, `backup_restore_warning_${index}`))),
+                                backupRestoreView.warnings.length > 6 ? (SP_JSX.jsx("div", { style: { opacity: 0.7 }, children: `…另有 ${backupRestoreView.warnings.length - 6} 个` })) : null,
+                            ] })) : null,
+                        backupRestoreView.message ? (SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { opacity: 0.82, wordBreak: "break-word" }, children: backupRestoreView.message })) : null,
+                        backupRestoreView.stateReloaded === false ? (SP_JSX.jsx("div", { style: { color: "#ffd479", wordBreak: "break-word" }, children: "恢复后重新加载状态失败，请手动重启插件/Decky。" })) : null,
+                        SP_JSX.jsx("div", { style: { color: "#9fe6a8", wordBreak: "break-word" }, children: "请重启插件/Decky 或重新加载页面，使恢复的状态生效。" }),
                     ] }) })) : null,
         ] }));
     const platformStatusOf = (entry) => {
