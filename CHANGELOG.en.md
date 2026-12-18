@@ -1,3 +1,10 @@
+## v0.58.25
+
+- **Link health integration**: download sources in game details now show health tags (OK / passcode unverified / possibly dead / untested / checking) with the last check time; admin error details are never shown.
+- **Prefer healthy sources**: after health data loads, if the default source may be dead and another is ok/alive_pwd_unverified, the first healthy source is selected automatically (never after the user manually picks one); picking a risky source shows a hint with a healthy alternative; untested sources do not switch, and manual installs remain allowed.
+- New `get_tianyi_catalog_link_health` callable and backend health client (public read-only `/api/catalog/link-health`, 5-min cache / 45s failure cache, LRU 200, up to 12 provider lookups).
+- 77 new tests (64 backend + 13 UI) and a 280-check Node harness; 4675 passed / 10 skipped.
+
 ## v0.58.24
 
 - **Backup restore 2.0**: after generating a read-only restore plan, users can now execute the restore with two confirmations (plan summary → final confirm), see restored/new/overwritten/skipped counts, bytes, warnings and rebuild-required items; failures are shown verbatim and can be retried.

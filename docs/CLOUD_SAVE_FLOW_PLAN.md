@@ -147,7 +147,7 @@ from service_common import _now_wall_ts, _safe_int
 | `_normalize_dir_path` | 4520–4529 | 10 | `realpath(expanduser)`，允许目录暂不存在 |
 | `_dedupe_paths` | 4531–4558 | 28 | 去重 + 父目录覆盖压缩 + `MAX_SOURCE_PATHS` 截断 |
 | `_extract_proton_relative_path` | 4560–4596 | 37 | 从 source/archive_rel 提取 Proton 用户目录相对路径 |
-| `_resolve_current_compat_user_dir` | 4598–4607 | 10 | 经 `resolve_tianyi_shortcut_sync` 解析 compat 用户目录 |
+| `_resolve_current_compat_user_dir` | 4675–4607 | 10 | 经 `resolve_tianyi_shortcut_sync` 解析 compat 用户目录 |
 | `_build_cloud_save_game_key` | 4609–4619 | 11 | 稳定 game-key（re 清洗；兜底 `game_<ts>`） |
 | `_parse_cloud_save_version_timestamp` | 4621–4635 | 15 | 版本名 → 秒级时间戳（`CLOUD_SAVE_DATE_FORMAT`） |
 | `_format_cloud_save_version_time` | 4637–4645 | 9 | 时间戳 → 可读时间（回退原名） |
