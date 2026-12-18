@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **关于本项目**：freedeckCY 是 [Freedeck](https://github.com/panyiwei-home/Freedeck) 的衍生分支（fork），
-> 版本号从 **0.1.0** 起步、当前 **0.58.23**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
+> 版本号从 **0.1.0** 起步、当前 **0.58.24**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
 > 与上游的差异（已对齐 / 我们更强 / 不采纳）见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §13。
 >
 > 交流群：见仓库 Issues / Discussions
@@ -26,7 +26,7 @@ freedeckCY 是面向 **Steam Deck 与 Windows** 的游戏库下载客户端：�
 - **维护能力**：目录签名校验、游戏更新检测、客户端/插件自动更新、诊断与备份。
 
 > Web 系统：https://your-freedeckcy-server.example（目录、提交审核、账号、云存档、社区、封面与更新分发）
-> 当前版本：插件 **0.58.23** / Windows **0.12.36** / Web **1.80.0**
+> 当前版本：插件 **0.58.24** / Windows **0.12.36** / Web **1.81.0**
 
 > ⚠️ **免责声明**
 > 本项目从互联网收集游戏资源分享链接，属于**盗版资源分发**，违反云盘服务条款，也涉及版权风险。仓库中的工程补全只做依赖、打包、缺陷修复、文档与测试，**不建议也不认可**在实际设备上部署使用。请支持正版。
@@ -44,13 +44,13 @@ freedeckCY 是面向 **Steam Deck 与 Windows** 的游戏库下载客户端：�
 
 | | 说明 |
 |---|---|
-| 当前版本 | **0.58.23**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
+| 当前版本 | **0.58.24**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
 | 代码基线 | 从上游 Freedeck 2026-02 的早期版本（0.2）fork；上游已停止维护 |
-| 测试 | **4588 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
+| 测试 | **4598 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
 | CI | Python 测试 / UI 构建 / 前端 hooks 作用域检查 / x86_64 与 aarch64 运行时冒烟 |
 | 数据目录 | `~/.local/share/freedeckCY/`（`state.json` 权限 0600，目录 0700） |
 | 游戏库数据 | **CSV 不再随仓库同步**；客户端/插件首次从 Web 目录拉取（线上约 1.2 万条，持续更新） |
-| Web 系统 | 独立项目，不在本仓库、不进入插件包；当前 **Web 1.80.0**（公开游戏目录、四网盘来源、账号与云存档、社区评论、封面代理、插件/Windows 更新分发）；插件只通过 `catalog_url` 拉取并验签服务器 CSV |
+| Web 系统 | 独立项目，不在本仓库、不进入插件包；当前 **Web 1.81.0**（公开游戏目录、四网盘来源、账号与云存档、社区评论、封面代理、插件/Windows 更新分发）；插件只通过 `catalog_url` 拉取并验签服务器 CSV |
 
 ### 文档索引
 
@@ -240,7 +240,7 @@ pnpm check:ui       # hooks 依赖作用域检查
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q          # 或 make test，当前 4588 个用例
+.venv/bin/pytest -q          # 或 make test，当前 4598 个用例
 make check-ui                # 前端 hooks 作用域检查
 make doctor                  # 环境诊断（只读）
 make package-droiddeck       # ARM64 包
@@ -337,7 +337,7 @@ submissions/                仓库游戏提交 JSON / schema
 backend/*.js                Node 回退脚本（分享解析兜底、云存档上传；默认走纯 Python）
 scripts/                    运行时获取/打包/诊断/目录校验/提交合并
 docs/                       架构/开发/路线图/DroidDeck
-tests/                      pytest 用例（4588 个）
+tests/                      pytest 用例（4598 个）
 CHANGELOG.md                版本变更
 Makefile                    runtime / package / package-droiddeck / test / check-ui / doctor / ...
 ```
@@ -363,7 +363,7 @@ Makefile                    runtime / package / package-droiddeck / test / check
 
 Web 1.4.0 起，提交表单支持分别填写天翼云盘链接和百度网盘链接；审核通过生成一条或两条目录记录（`server=t` / `server=b`）。
 
-Web 1.80.0 起，后台提供管理员操作审计日志（筛选 + CSV 导出）、数据备份（手动 zip、每日自动备份保留最近 7 份、升级备份保留最近 5 份）、备份只读校验与存储概览；公共页提供配置发现、评分与热门排序。
+Web 1.81.0 起，后台提供管理员操作审计日志（筛选 + CSV 导出）、数据备份（手动 zip、每日自动备份保留最近 7 份、升级备份保留最近 5 份）、备份只读校验与存储概览；公共页提供配置发现、评分与热门排序。
 
 ## 游戏提交（仓库）
 

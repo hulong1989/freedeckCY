@@ -1,3 +1,11 @@
+## v0.58.24
+
+- **Backup restore 2.0**: after generating a read-only restore plan, users can now execute the restore with two confirmations (plan summary → final confirm), see restored/new/overwritten/skipped counts, bytes, warnings and rebuild-required items; failures are shown verbatim and can be retried.
+- New **Overwrite existing files** toggle (off by default): when off, restore only adds missing files and skips existing ones with a clear warning; toggling clears the old plan and requires regenerating it; execution always follows `plan.overwrite`.
+- Confirmation shows target state directory, conflicts/warnings, irreversibility and automatic rollback on failure; all actions disabled while busy; backup archives are never deleted automatically.
+- Fixed the task page `loadDownloadQueue` effect dependency loop (`queueBusyRef` re-entry guard), loading once per mount.
+- 4598 passed / 10 skipped.
+
 ## v0.58.23
 
 - **Mod config editor**: discovers BepInEx/config, SMAPI Mods/*/config*.json, MelonLoader Preferences, SKSE Plugins, ReShade.ini and more; the Mod section now lists config files with view/edit/save/restore-latest-backup.
