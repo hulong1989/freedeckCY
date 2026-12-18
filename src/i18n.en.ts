@@ -547,7 +547,18 @@ const EN_BASE: Record<string, string> = {
   "覆盖现有文件": "Overwrite Existing Files",
   "开启后恢复会覆盖目标目录已有的同名文件；关闭时只新增缺失文件并跳过已有文件。切换后需要重新生成恢复计划。": "When enabled, the restore overwrites same-name files already in the target directory; when disabled, only missing files are added and existing files are skipped. Regenerate the restore plan after changing this option.",
   "已切换「覆盖现有文件」选项，请重新生成恢复计划。": "The “Overwrite existing files” option changed; regenerate the restore plan.",
-  "不会覆盖现有文件，如需恢复旧配置请开启覆盖并重新生成计划": "Existing files will not be overwritten; to restore the old configuration, enable overwrite and regenerate the restore plan"
+  "不会覆盖现有文件，如需恢复旧配置请开启覆盖并重新生成计划": "Existing files will not be overwritten; to restore the old configuration, enable overwrite and regenerate the restore plan",
+  "链接正常": "Link OK",
+  "提取码未验证": "Passcode unverified",
+  "可能失效": "May be invalid",
+  "未检测": "Not checked",
+  "检测中...": "Checking...",
+  "最近检测": "Last checked",
+  "已优先选择更健康的下载源": "A healthier download source was selected",
+  "当前来源可能失效，建议切换到：": "The current source may be invalid. Suggested switch: ",
+  "链接健康查询超时": "Link health query timed out",
+  "夸克": "Quark",
+  "迅雷": "Xunlei"
 };
 
 export const EN: Record<string, string> = { ...EN_BASE, ...EN_MISSING };

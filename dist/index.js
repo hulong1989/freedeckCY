@@ -11,16 +11,11 @@ const EN_MISSING = {
     "排序": "Sort",
     "搜索": "Search",
     "清空": "Clear",
-    "百度": "Baidu",
     "目录": "Folder",
     "移除": "Remove",
     "稍后": "Later",
     "筛选": "Filter",
-    "网盘": "Drive",
     "设置": "Settings",
-    "退出": "Close",
-    "下载源": "Download Source",
-    "已选择": "Selected",
     "总时长": "Total",
     "授权码": "Authorization Code",
     "游戏库": "Game Library",
@@ -31,9 +26,10 @@ const EN_MISSING = {
     "主线时长": "Main Story",
     "保存应用": "Save App",
     "分页数量": "Page Size",
+    "游戏列表每页显示条数（20–100）": "Games per page (20–100)",
+    "读取分页设置超时": "Reading page size setting timed out",
     "取消扫码": "Cancel QR Scan",
     "启动失败": "Launch failed",
-    "大小未知": "Unknown size",
     "安装到 ": "Install to ",
     "安装目录": "Install Folder",
     "安装行为": "Install Behavior",
@@ -49,7 +45,6 @@ const EN_MISSING = {
     "游戏详情": "Game Details",
     "确认移除": "Confirm Removal",
     "确认覆盖": "Confirm Overwrite",
-    "选择此源": "Select This Source",
     "选择游戏": "Select Game",
     "默认排序": "Default",
     "（剩余 ": " (Free ",
@@ -151,15 +146,12 @@ const EN_MISSING = {
     "模拟器：${plan.emulator_info.name}": "Emulator: ${plan.emulator_info.name}",
     "${downloadText}（TLS 证书校验失败，已降级）": "${downloadText} (TLS certificate validation failed; fallback used)",
     "已卸载：${item.title || item.game_id}": "Uninstalled: ${item.title || item.game_id}",
-    "已更新：${total} 条${addedCount > 0 ? ": "Updated: ${total} entries${addedCount > 0 ? ",
-    "新增 ${count} 个游戏${titles.length ? ": "Added ${count} games${titles.length ? ",
     "从服务器下载最新的游戏目录 CSV 到本地；下载成功后会立即重新加载。": "Downloads the latest game catalog CSV from the server; reloads immediately after a successful download.",
     "安装 ${plan.game_title || item.title}": "Install ${plan.game_title || item.title}",
     "未检测到可写 SD 卡/外置存储（请先在 SteamOS/系统中挂载）": "No writable SD card / external storage detected (mount it in SteamOS/system first)",
     "确定移除「${title}」吗？\n\n只移除任务记录，不删除已下载文件。": "Remove “${title}”?\n\nThis only removes the task record; downloaded files are kept.",
     "\n提示：${plan.emulator_info.setup_hint}": "\nTip: ${plan.emulator_info.setup_hint}",
     "当前已登录：${login.user_account || \"未知账号\"}": "Currently signed in: ${login.user_account || \"Unknown Account\"}",
-    "游戏列表已更新：${total} 条${addedCount > 0 ? ": "Game list updated: ${total} entries${addedCount > 0 ? ",
     "自动重启失败：${errorText(error)}；请手动重启 Steam": "Auto-restart failed: ${errorText(error)}; please restart Steam manually",
     "安装目录占用：${formatBytesText(installBytes)}": "Install folder usage: ${formatBytesText(installBytes)}",
     "选择界面语言 / Choose your interface language": "Choose your interface language",
@@ -178,7 +170,6 @@ const EN_MISSING = {
     "${catalog.total} 款游戏${hasActiveFilters ? \" · 已筛选\" : \"\"}": "${catalog.total} games${hasActiveFilters ? \" · Filtered\" : \"\"}",
     "${check.label || check.id || \"检查\"}：${check.detail || \"\"}": "${check.label || check.id || \"Check\"}: ${check.detail || \"\"}",
     "${field === \"download_dir\" ? \"下载\" : \"安装\"}目录已切换到：${value}": "${field === \"download_dir\" ? \"Download\" : \"Install\"} folder switched to: ${value}",
-    "安装：${installStatusText(installStatus)}${installMessage ? ": "Install: ${installStatusText(installStatus)}${installMessage ? ",
     "检测到 ${Number(plan.conflict_count || 0)} 个冲突文件，确认后会覆盖原有存档。": "Detected ${Number(plan.conflict_count || 0)} conflicting files; confirming will overwrite the existing saves.",
     "检查插件版本、状态/下载/安装目录、aria2/7zz/node、Steam 快捷方式、SD 卡、网络与百度扫码接口。": "Checks the plugin version, status/download/install folders, aria2/7zz/node, Steam shortcuts, SD card, network, and Baidu QR login API.",
     "Proton 前缀（compatdata）另占 ${formatBytesText(compatBytes)}，可选择一并删除。": "Proton prefix (compatdata) uses another ${formatBytesText(compatBytes)}; you can choose to delete it too.",
@@ -777,6 +768,7 @@ const EN_MISSING = {
     "缺少依赖": "Missing dependencies",
     "依赖版本不匹配": "Dependency version mismatch",
     "循环依赖": "Circular dependencies",
+    "循环依赖：": "Circular dependencies: ",
     "不会自动安装依赖，请手动下载后通过「添加 Mod」安装。": "Dependencies are not installed automatically; download them and add them via \"Add Mod\".",
     "需要": "requires",
     "已安装版本：": "Installed version: ",
@@ -1183,6 +1175,11 @@ const EN_MISSING = {
     "页码：": "Page: ",
     "Mod 区渲染失败": "Mod section failed to render",
     "Mod 区加载失败：": "Failed to load Mod section: ",
+    "区块渲染失败": "Section failed to render",
+    "区块加载失败：": "Failed to load section: ",
+    "玩家评价加载失败：": "Failed to load player reviews: ",
+    "存档快照加载失败：": "Failed to load save snapshots: ",
+    "启动配置加载失败：": "Failed to load launch profile: ",
     "恢复冲突处理": "Resolve Restore Conflicts",
     "覆盖本地": "Overwrite Local",
     "跳过已有文件": "Skip Existing Files",
@@ -1744,7 +1741,18 @@ const EN_BASE = {
     "覆盖现有文件": "Overwrite Existing Files",
     "开启后恢复会覆盖目标目录已有的同名文件；关闭时只新增缺失文件并跳过已有文件。切换后需要重新生成恢复计划。": "When enabled, the restore overwrites same-name files already in the target directory; when disabled, only missing files are added and existing files are skipped. Regenerate the restore plan after changing this option.",
     "已切换「覆盖现有文件」选项，请重新生成恢复计划。": "The “Overwrite existing files” option changed; regenerate the restore plan.",
-    "不会覆盖现有文件，如需恢复旧配置请开启覆盖并重新生成计划": "Existing files will not be overwritten; to restore the old configuration, enable overwrite and regenerate the restore plan"
+    "不会覆盖现有文件，如需恢复旧配置请开启覆盖并重新生成计划": "Existing files will not be overwritten; to restore the old configuration, enable overwrite and regenerate the restore plan",
+    "链接正常": "Link OK",
+    "提取码未验证": "Passcode unverified",
+    "可能失效": "May be invalid",
+    "未检测": "Not checked",
+    "检测中...": "Checking...",
+    "最近检测": "Last checked",
+    "已优先选择更健康的下载源": "A healthier download source was selected",
+    "当前来源可能失效，建议切换到：": "The current source may be invalid. Suggested switch: ",
+    "链接健康查询超时": "Link health query timed out",
+    "夸克": "Quark",
+    "迅雷": "Xunlei"
 };
 const EN = { ...EN_BASE, ...EN_MISSING };
 
@@ -1753,6 +1761,8 @@ const EN = { ...EN_BASE, ...EN_MISSING };
 const LANGUAGE_KEY = "freedeckcy.language";
 const ATTRIBUTES = ["placeholder", "title", "aria-label", "aria-description"];
 const CJK = /[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]/;
+const CJK_ALL = new RegExp(CJK.source, "g");
+const FULLWIDTH = /[\u3000-\u303f\uff00-\uffef]/;
 const listeners = new Set();
 const originalText = new WeakMap();
 const originalAttributes = new WeakMap();
@@ -1795,6 +1805,32 @@ function useLanguage() {
 function translatePatterns(value) {
     let output = value;
     const rules = [
+        // 全角标点动态模板：在标点归一化前先匹配整句，避免被通用规则/量词规则拆成半翻译（v0.58.22）。
+        [/使用手机\s*(.*?)\s*扫描二维码登录[；;]\s*扫码失败时仍可手动填写下方登录凭据[。.]?/g, "Scan the QR code with the $1 to sign in; if scanning fails, you can still enter the credentials below manually."],
+        [/检测到\s*(.*?)\s*有新版本[。.]?/g, "Detected a new version of $1."],
+        [/更新会重新下载最新版本并覆盖安装[（(]等同于重新安装[）)][：:]\s*安装目录里的旧游戏文件会被替换[。.]?/g, "The update will re-download the latest version and overwrite the existing installation (equivalent to reinstalling): old game files in the install folder will be replaced."],
+        [/将依次重新下载并覆盖安装\s*(\d+)\s*个有更新的游戏[（(]等同于重新安装[）)][：:]\s*安装目录里的旧游戏文件会被替换[。.]?/g, "Re-download and overwrite-install $1 games with updates in sequence (equivalent to reinstalling): old game files in the install folder will be replaced."],
+        [/本地存档与云存档不会被删除[；;]\s*更新期间请先退出游戏[。.]?/g, "Local and cloud saves will not be deleted; please exit the game before updating."],
+        [/是否开始更新[？?]/g, "Start the update?"],
+        [/发现\s*(\d+)\s*个游戏可更新[，,]\s*可在「已安装」页更新/g, "Found $1 games can be updated; open the Installed tab."],
+        [/发现\s*(\d+)\s*个可更新的游戏/g, "Found $1 games with updates"],
+        [/已从香蕉网安装 Mod[：:]\s*/g, "Mod installed from GameBanana: "],
+        [/已从 N 网安装 Mod[：:]\s*/g, "Mod installed from Nexus Mods: "],
+        [/备份已导出[：:]\s*/g, "Backup exported: "],
+        [/已恢复\s*(\d+)\s*个存档文件/g, "Restored $1 save files"],
+        [/已开始更新[：:]\s*/g, "Started update: "],
+        [/已开始更新\s*(\d+)\s*个游戏[，,]\s*失败\s*(\d+)\s*个/g, "Started updating $1 games, $2 failed"],
+        [/已开始更新\s*(\d+)\s*个游戏/g, "Started updating $1 games"],
+        [/工坊条目\s*(\d+)/g, "Workshop item $1"],
+        [/检查结果[：:]\s*/g, "Check result: "],
+        [/有效期至\s*/g, "Valid until "],
+        [/登录有效[：:]\s*/g, "Signed in: "],
+        [/登录有效/g, "Signed in"],
+        [/登录无效[：:]\s*/g, "Sign-in invalid: "],
+        [/\s*·\s*容量\s*/g, " · Capacity "],
+        [/目录已切换到[：:]/g, " folder switched to: "],
+        [/[（(]\s*TLS 证书校验失败[，,]\s*已降级[）)]/g, " (TLS certificate verification failed; downgraded)"],
+        [/第\s*(\d+)\s*页/g, "Page $1"],
         // 云存档恢复冲突：弹窗说明、冲突列表标题与恢复结果汇总（动态数字模板）。
         [/检测到\s*(\d+)\s*个本地文件与云端版本冲突[，,]\s*请选择处理方式[：:]?/g, "$1 local files conflict with the cloud version. Choose how to handle them:"],
         [/冲突文件[（(]\s*显示前\s*(\d+)\s*个[，,]\s*共\s*(\d+)\s*个[）)]/g, "Conflicting files (showing first $1 of $2)"],
@@ -1809,6 +1845,7 @@ function translatePatterns(value) {
         [/共\s*(\d+)\s*个 Mod 检查失败[，,]\s*可稍后重试/g, "$1 mod checks failed, please retry later"],
         [/共\s*(\d+)\s*个 Mod 检查失败/g, "$1 mod checks failed"],
         [/正在更新第\s*(\d+)\s*\/\s*(\d+)\s*个[:：]\s*/g, "Updating $1 / $2: "],
+        [/第\s*(\d+)\s*\/\s*(\d+)\s*个[:：]\s*/g, "Item $1 / $2: "],
         [/全部更新完成[:：]\s*成功\s*(\d+)\s*个[，,]\s*失败\s*(\d+)\s*个/g, "Update all finished: $1 succeeded, $2 failed"],
         [/更新\s*Mod\s*失败[:：]\s*/g, "Mod update failed: "],
         [/已更新\s*Mod[:：]\s*/g, "Updated mod: "],
@@ -1858,6 +1895,26 @@ function translatePatterns(value) {
     }
     return output;
 }
+function countCjk(value) {
+    return (value.match(CJK_ALL) || []).length;
+}
+function buildPhraseKeys(predicate) {
+    return Object.keys(EN)
+        .filter((key) => key.length > 1 && predicate(key))
+        .sort((a, b) => (b.length - a.length) || (countCjk(b) - countCjk(a)));
+}
+// 含全角标点的短语必须先在原文上匹配（标点归一化后 key 就失效了）。
+const RAW_PHRASE_KEYS = buildPhraseKeys((key) => FULLWIDTH.test(key));
+// 归一化后的短语兜底：长词优先，等长时 CJK 字符多者优先，避免短词截胡长短语。
+const PHRASE_KEYS = buildPhraseKeys((key) => CJK.test(key));
+function replacePhrases(value, keys) {
+    let output = value;
+    for (const key of keys) {
+        if (output.includes(key))
+            output = output.split(key).join(EN[key]);
+    }
+    return output;
+}
 function translateString(value) {
     if (!value || !CJK.test(value))
         return value;
@@ -1867,15 +1924,19 @@ function translateString(value) {
     const punctuation = { "（": "(", "）": ")", "：": ":", "，": ", ", "。": ". ", "／": "/", "【": "[", "】": "]" };
     if (value.length === 1 && punctuation[value] !== undefined)
         return punctuation[value];
-    let output = translatePatterns(value);
+    // 1) 原文阶段：先匹配带全角标点的短语 key（保留全角形态），
+    //    否则「确定卸载「」「」吗？」「 个游戏可更新，可在「已安装」页更新」等在归一化后永远不命中。
+    let output = replacePhrases(value, RAW_PHRASE_KEYS);
+    // 2) 动态正则规则（全角/半角标点均兼容，内含标点归一化与数字/时间模板）。
+    output = translatePatterns(output);
     if (output !== value && !CJK.test(output))
         return output;
-    // 对拼接文案做短语级兜底：长词优先，避免“安装失败”被“安装”拆开。
-    const keys = Object.keys(EN).filter((key) => key.length > 1 && CJK.test(key)).sort((a, b) => b.length - a.length);
-    for (const key of keys) {
-        if (output.includes(key))
-            output = output.split(key).join(EN[key]);
-    }
+    // 3) 标点归一化后的完整词条再查一次精确表。
+    const normalizedExact = EN[output];
+    if (normalizedExact !== undefined)
+        return normalizedExact;
+    // 4) 对拼接文案做短语级兜底：长词优先，避免“安装失败”被“安装”拆开。
+    output = replacePhrases(output, PHRASE_KEYS);
     return output;
 }
 function inScope(element) {
@@ -2254,6 +2315,7 @@ const getTianyiCloudSaveRestoreStatus = callable("get_tianyi_cloud_save_restore_
 const recordTianyiGameAction = callable("record_tianyi_game_action");
 const getTianyiLibraryGameTimeStats = callable("get_tianyi_library_game_time_stats");
 const getTianyiCatalogUpdate = callable("get_tianyi_catalog_update");
+const getTianyiCatalogLinkHealth = callable("get_tianyi_catalog_link_health");
 const getTianyiCoverProxyBase = callable("get_tianyi_cover_proxy_base");
 const getTianyiTaskCenter = callable("get_tianyi_task_center");
 const pauseAllTianyiTasks = callable("pause_all_tianyi_tasks");
@@ -14405,12 +14467,146 @@ function GameModSection({ item, installed }) {
                 _local_SP_JSX.jsxs(DFL.PanelSection, { title: "Mod 配置文件", children: modConfigRows }),
             ] }) }));
 }
+// ------------------- 详情页下载源：链接健康与优先选源 -------------------
+// 状态集合与 py_modules/catalog_health_client.py 的 HEALTH_STATUSES 对齐；
+// 只读展示，不展示服务端 error/url 等额外字段。
+const DETAIL_HEALTH_MAX_PROVIDERS = 12;
+const SOURCE_HEALTH_HEALTHY_STATUSES = ["ok", "alive_pwd_unverified"];
+const SOURCE_HEALTH_BAD_STATUSES = ["dead", "error", "empty", "pwd_invalid", "blocked"];
+const SOURCE_HEALTH_RISK_STATUSES = SOURCE_HEALTH_BAD_STATUSES.concat(["unknown", "unsupported"]);
+const SOURCE_HEALTH_TIMEOUT_MS = 12000;
+function sourceHealthProviderKind(value) {
+    const raw = String(value === undefined || value === null ? "" : value).trim().toLowerCase();
+    if (!raw)
+        return "";
+    if (raw === "t" || raw === "b" || raw === "q" || raw === "x")
+        return raw;
+    if (raw.includes("tianyi") || raw.includes("天翼") || raw.includes("189"))
+        return "t";
+    if (raw.includes("baidu") || raw.includes("百度"))
+        return "b";
+    if (raw.includes("quark") || raw.includes("夸克"))
+        return "q";
+    if (raw.includes("xunlei") || raw.includes("迅雷"))
+        return "x";
+    return "";
+}
+function sourceHealthProviderKindForOption(option) {
+    if (!option || typeof option !== "object")
+        return "";
+    for (const value of [option.server, option.provider, option.provider_label]) {
+        const kind = sourceHealthProviderKind(value);
+        if (kind)
+            return kind;
+    }
+    return "";
+}
+function sourceHealthStatusMeta(status) {
+    const key = String(status === undefined || status === null ? "" : status).trim().toLowerCase();
+    if (SOURCE_HEALTH_HEALTHY_STATUSES.includes(key)) {
+        if (key === "ok")
+            return { status: "ok", label: "链接正常", tone: "ok", healthy: true, risk: false };
+        return { status: key, label: "提取码未验证", tone: "warn", healthy: true, risk: false };
+    }
+    if (SOURCE_HEALTH_RISK_STATUSES.includes(key))
+        return { status: key, label: "可能失效", tone: SOURCE_HEALTH_BAD_STATUSES.includes(key) ? "bad" : "warn", healthy: false, risk: true };
+    return { status: "unchecked", label: "未检测", tone: "unchecked", healthy: false, risk: false };
+}
+function sourceHealthForOption(option, entries) {
+    const list = Array.isArray(entries) ? entries : [];
+    const kind = sourceHealthProviderKindForOption(option);
+    const optionId = String(option && option.game_id !== undefined && option.game_id !== null ? option.game_id : "").trim();
+    const ordered = [];
+    for (const entry of list) {
+        if (entry && String(entry.gameId || "") === optionId)
+            ordered.push(entry);
+    }
+    for (const entry of list) {
+        if (entry && String(entry.gameId || "") !== optionId)
+            ordered.push(entry);
+    }
+    for (const entry of ordered) {
+        const items = entry && Array.isArray(entry.items) ? entry.items : [];
+        if (!items.length)
+            continue;
+        if (kind) {
+            for (const item of items) {
+                if (sourceHealthProviderKind(item && item.server) === kind)
+                    return item;
+            }
+        }
+        else if (optionId && String(entry.gameId || "") === optionId) {
+            const first = items.find((item) => item && item.status);
+            if (first)
+                return first;
+        }
+    }
+    return null;
+}
+function sourceHealthAutoPick(providerOptions, entries) {
+    const options = Array.isArray(providerOptions) ? providerOptions : [];
+    if (options.length < 2)
+        return null;
+    const first = sourceHealthForOption(options[0], entries);
+    if (!sourceHealthStatusMeta(first && first.status).risk)
+        return null;
+    for (let index = 1; index < options.length; index += 1) {
+        const item = sourceHealthForOption(options[index], entries);
+        if (sourceHealthStatusMeta(item && item.status).healthy)
+            return options[index];
+    }
+    return null;
+}
+function sourceHealthRequestGameIds(providerOptions, detailGameId) {
+    const ids = [];
+    for (const option of Array.isArray(providerOptions) ? providerOptions : []) {
+        const gameId = String(option && option.game_id !== undefined && option.game_id !== null ? option.game_id : "").trim();
+        if (gameId && !ids.includes(gameId))
+            ids.push(gameId);
+        if (ids.length >= DETAIL_HEALTH_MAX_PROVIDERS)
+            break;
+    }
+    const fallbackId = String(detailGameId === undefined || detailGameId === null ? "" : detailGameId).trim();
+    if (!ids.length && fallbackId)
+        ids.push(fallbackId);
+    return ids;
+}
+function formatSourceHealthCheckedAt(value) {
+    const text = String(value === undefined || value === null ? "" : value).trim();
+    if (!text)
+        return "";
+    const date = new Date(text);
+    if (!date || Number.isNaN(date.getTime()))
+        return "";
+    const pad = (part) => String(part).padStart(2, "0");
+    return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+function sourceHealthResponseData(response) {
+    if (!response || typeof response !== "object")
+        return null;
+    if (response.data && typeof response.data === "object")
+        return response.data;
+    if (response.available === true || Array.isArray(response.items))
+        return response;
+    return null;
+}
+function sourceHealthEntriesFromResponse(response, requestedGameId) {
+    const data = sourceHealthResponseData(response);
+    if (!data || data.available !== true || !Array.isArray(data.items))
+        return { gameId: String(requestedGameId || ""), items: [] };
+    const items = data.items.filter((item) => item && typeof item === "object" && item.server && item.status);
+    return { gameId: String(requestedGameId || ""), items };
+}
 function GameDetailModal(props) {
     const [imageFailed, setImageFailed] = SP_REACT.useState(false);
     const [selectedProviderId, setSelectedProviderId] = SP_REACT.useState("");
     const [favorite, setFavorite] = SP_REACT.useState(Boolean(props.favorite));
     const [hidden, setHidden] = SP_REACT.useState(Boolean(props.hidden));
     const [prefBusy, setPrefBusy] = SP_REACT.useState("");
+    const [sourceHealthState, setSourceHealthState] = SP_REACT.useState({ loading: false, loaded: false, gameId: "", entries: [] });
+    const [healthAutoPicked, setHealthAutoPicked] = SP_REACT.useState(false);
+    const providerTouchedRef = SP_REACT.useRef(false);
+    const healthRequestSeqRef = SP_REACT.useRef(0);
     const detailScrollRef = SP_REACT.useRef(null);
     const detailRootRef = SP_REACT.useRef(null);
     useI18nRoot(detailRootRef);
@@ -14488,7 +14684,111 @@ function GameDetailModal(props) {
                 size_text: props.item.size_text || "",
             }];
     const activeProvider = providerOptions.find((option) => String(option.game_id || "") === String(selectedProviderId || "")) || providerOptions[0];
-    return (_local_SP_JSX.jsxs(DFL.Focusable, { ref: detailRootRef, "data-fdc-i18n": "1", noFocusRing: true, onCancel: props.onClose, onButtonDown: handleDetailButton, onGamepadDirection: handleDetailDirection, onCancelActionDescription: "返回", onOKActionDescription: "选择", className: "fdc-detail", "flow-children": "column", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-backdrop", style: coverUrl ? { backgroundImage: `url("${coverUrl.replace(/"/g, "%22")}")` } : {} }), _local_SP_JSX.jsxs("div", { ref: detailScrollRef, className: "fdc-detail-scroll", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-top", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-poster", children: [coverUrl ? (_local_SP_JSX.jsx("img", { src: coverUrl, alt: title, onError: () => setImageFailed(true), decoding: "async" })) : (_local_SP_JSX.jsx("div", { className: "fdc-poster-fallback", children: primaryTitle.slice(0, 2) })), props.installed ? (_local_SP_JSX.jsx("div", { className: "fdc-badge fdc-installed fdc-detail-installed", children: "已安装" })) : null] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-info", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-eyebrow", children: "freedeckCY 游戏库" }), _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-title", children: primaryTitle }), secondaryTitle ? (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-subtitle", children: secondaryTitle })) : null, _local_SP_JSX.jsxs("div", { className: "fdc-detail-tags", children: [_local_SP_JSX.jsx("span", { children: String(props.item.platform || "pc").toUpperCase() }), _local_SP_JSX.jsx("span", { children: props.item.size_text || "大小未知" }), categoryTags.map((tag) => (_local_SP_JSX.jsx("span", { children: tag }, tag)))] }), _local_SP_JSX.jsx("div", { className: "fdc-detail-description", children: "下载完成后会自动解压并写入 Steam 快捷方式。双网盘资源可以选择更合适的下载源。" })] })] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-section", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-section-title", children: "下载源" }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-source-row", "flow-children": "row", children: [providerOptions.map((option) => (_local_SP_JSX.jsxs(DFL.DialogButton, { className: "fdc-source" + (String(activeProvider?.game_id || "") === String(option.game_id || "") ? " fdc-source-active" : ""), onClick: () => setSelectedProviderId(option.game_id), style: { width: "auto", flex: "1 1 180px", minWidth: "160px", padding: "12px 14px", textAlign: "left" }, children: [_local_SP_JSX.jsx("div", { className: "fdc-source-name", children: option.provider_label || "网盘" }), _local_SP_JSX.jsx("div", { className: "fdc-source-meta", children: option.size_text || props.item.size_text || "大小未知" }), _local_SP_JSX.jsx("div", { className: "fdc-source-check", children: String(activeProvider?.game_id || "") === String(option.game_id || "") ? "已选择" : "选择此源" })] }, option.game_id)))] })] }),
+    const detailGameId = String(props.item.game_id === undefined || props.item.game_id === null ? "" : props.item.game_id).trim();
+    const providerGameIds = sourceHealthRequestGameIds(providerOptions, detailGameId);
+    const providerGameIdsKey = providerGameIds.join("\u0001");
+    const sourceHealthStateCurrent = !sourceHealthState.gameId || String(sourceHealthState.gameId || "") === detailGameId;
+    const sourceHealthEntries = sourceHealthStateCurrent ? (sourceHealthState.entries || []) : [];
+    const sourceHealthViews = providerOptions.map((option) => {
+        const healthItem = sourceHealthForOption(option, sourceHealthEntries);
+        const meta = sourceHealthStatusMeta(healthItem ? healthItem.status : "");
+        return {
+            option: option,
+            item: healthItem,
+            status: meta.status,
+            label: meta.label,
+            tone: meta.tone,
+            healthy: meta.healthy,
+            risk: meta.risk,
+            checkedText: healthItem ? formatSourceHealthCheckedAt(healthItem.checked_at) : "",
+        };
+    });
+    const sourceHealthPending = Boolean(sourceHealthStateCurrent && sourceHealthState.loading);
+    const activeSourceHealthView = sourceHealthViews.find((view) => String(view.option.game_id || "") === String(activeProvider?.game_id || "")) || sourceHealthViews[0] || null;
+    const healthySourceAlternatives = sourceHealthViews.filter((view) => view.healthy && view !== activeSourceHealthView);
+    const showSourceHealthAutoHint = Boolean(sourceHealthStateCurrent && sourceHealthState.loaded && healthAutoPicked && activeSourceHealthView && activeSourceHealthView.healthy);
+    const showSourceHealthSwitchHint = Boolean(sourceHealthStateCurrent && sourceHealthState.loaded && activeSourceHealthView && activeSourceHealthView.risk && healthySourceAlternatives.length);
+    const sourceHealthHintKind = showSourceHealthAutoHint ? "auto" : (showSourceHealthSwitchHint ? "switch" : "");
+    const sourceHealthHintTarget = String(showSourceHealthAutoHint
+        ? (activeProvider?.provider_label || "网盘")
+        : ((healthySourceAlternatives[0] && healthySourceAlternatives[0].option.provider_label) || "网盘"));
+    SP_REACT.useEffect(() => {
+        const targetGameId = detailGameId;
+        const requestedIds = providerGameIdsKey ? providerGameIdsKey.split("\u0001") : [];
+        const seq = ++healthRequestSeqRef.current;
+        providerTouchedRef.current = false;
+        setHealthAutoPicked(false);
+        setSelectedProviderId("");
+        if (!targetGameId || !requestedIds.length) {
+            setSourceHealthState({ loading: false, loaded: false, gameId: targetGameId, entries: [] });
+            return undefined;
+        }
+        let cancelled = false;
+        setSourceHealthState({ loading: true, loaded: false, gameId: targetGameId, entries: [] });
+        void (async () => {
+            const results = await Promise.all(requestedIds.map(async (gameId) => {
+                try {
+                    const response = await withTimeout(getTianyiCatalogLinkHealth({ game_id: gameId }), SOURCE_HEALTH_TIMEOUT_MS, "链接健康查询超时");
+                    return sourceHealthEntriesFromResponse(response, gameId);
+                }
+                catch (error) {
+                    return { gameId: gameId, items: [] };
+                }
+            }));
+            if (cancelled || seq !== healthRequestSeqRef.current)
+                return;
+            const entries = results.filter((entry) => entry && Array.isArray(entry.items));
+            if (!providerTouchedRef.current) {
+                const autoPick = sourceHealthAutoPick(providerOptions, entries);
+                if (autoPick) {
+                    const pickId = String(autoPick.game_id === undefined || autoPick.game_id === null ? "" : autoPick.game_id);
+                    if (pickId) {
+                        setSelectedProviderId(pickId);
+                        setHealthAutoPicked(true);
+                    }
+                }
+            }
+            setSourceHealthState({ loading: false, loaded: true, gameId: targetGameId, entries: entries });
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, [detailGameId, providerGameIdsKey]);
+    const handleSelectProvider = (option) => {
+        providerTouchedRef.current = true;
+        setHealthAutoPicked(false);
+        setSelectedProviderId(option && option.game_id !== undefined && option.game_id !== null ? option.game_id : "");
+    };
+    return (_local_SP_JSX.jsxs(DFL.Focusable, { ref: detailRootRef, "data-fdc-i18n": "1", noFocusRing: true, onCancel: props.onClose, onButtonDown: handleDetailButton, onGamepadDirection: handleDetailDirection, onCancelActionDescription: "返回", onOKActionDescription: "选择", className: "fdc-detail", "flow-children": "column", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-backdrop", style: coverUrl ? { backgroundImage: `url("${coverUrl.replace(/"/g, "%22")}")` } : {} }), _local_SP_JSX.jsxs("div", { ref: detailScrollRef, className: "fdc-detail-scroll", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-top", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-poster", children: [coverUrl ? (_local_SP_JSX.jsx("img", { src: coverUrl, alt: title, onError: () => setImageFailed(true), decoding: "async" })) : (_local_SP_JSX.jsx("div", { className: "fdc-poster-fallback", children: primaryTitle.slice(0, 2) })), props.installed ? (_local_SP_JSX.jsx("div", { className: "fdc-badge fdc-installed fdc-detail-installed", children: "已安装" })) : null] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-info", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-eyebrow", children: "freedeckCY 游戏库" }), _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-title", children: primaryTitle }), secondaryTitle ? (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-subtitle", children: secondaryTitle })) : null, _local_SP_JSX.jsxs("div", { className: "fdc-detail-tags", children: [_local_SP_JSX.jsx("span", { children: String(props.item.platform || "pc").toUpperCase() }), _local_SP_JSX.jsx("span", { children: props.item.size_text || "大小未知" }), categoryTags.map((tag) => (_local_SP_JSX.jsx("span", { children: tag }, tag)))] }), _local_SP_JSX.jsx("div", { className: "fdc-detail-description", children: "下载完成后会自动解压并写入 Steam 快捷方式。双网盘资源可以选择更合适的下载源。" })] })] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-section fdc-source-section", children: [
+                            _local_SP_JSX.jsx("div", { className: "fdc-detail-section-title", children: "下载源" }),
+                            _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-source-row", "flow-children": "row", children: [
+                                    providerOptions.map((option, optionIndex) => {
+                                        const sourceView = sourceHealthViews[optionIndex] || sourceHealthStatusMeta("");
+                                        const sourceSelected = String(activeProvider?.game_id || "") === String(option.game_id || "");
+                                        const sourceTone = sourceHealthPending ? "checking" : sourceView.tone;
+                                        const sourceLabel = sourceHealthPending ? "检测中..." : sourceView.label;
+                                        const sourceStatusKey = sourceHealthPending ? "checking" : sourceView.status;
+                                        const sourceCheckedText = sourceView.checkedText || "";
+                                        return _local_SP_JSX.jsxs(DFL.DialogButton, { className: "fdc-source" + (sourceSelected ? " fdc-source-active" : ""), "data-source-health": sourceStatusKey, onClick: () => handleSelectProvider(option), style: { width: "auto", flex: "1 1 180px", minWidth: "160px", padding: "12px 14px", textAlign: "left" }, children: [
+                                                _local_SP_JSX.jsx("div", { className: "fdc-source-name", children: option.provider_label || "网盘" }),
+                                                _local_SP_JSX.jsx("div", { className: "fdc-source-meta", children: option.size_text || props.item.size_text || "大小未知" }),
+                                                _local_SP_JSX.jsxs("div", { className: "fdc-source-health-row", children: [
+                                                        _local_SP_JSX.jsx("span", { className: "fdc-source-health fdc-source-health-" + sourceTone, title: sourceCheckedText || undefined, children: sourceLabel }),
+                                                        !sourceHealthPending && sourceCheckedText ? _local_SP_JSX.jsxs("span", { className: "fdc-source-health-time", children: [
+                                                                _local_SP_JSX.jsx("span", { children: "最近检测" }),
+                                                                " ",
+                                                                _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: sourceCheckedText }),
+                                                            ] }) : null,
+                                                    ] }),
+                                                _local_SP_JSX.jsx("div", { className: "fdc-source-check", children: sourceSelected ? "已选择" : "选择此源" }),
+                                            ] }, option.game_id);
+                                    }),
+                                ] }),
+                            sourceHealthHintKind ? _local_SP_JSX.jsxs("div", { className: "fdc-source-health-hint " + (sourceHealthHintKind === "auto" ? "fdc-source-health-hint-auto" : "fdc-source-health-hint-switch"), "data-source-health-hint": sourceHealthHintKind, children: [
+                                    _local_SP_JSX.jsx("span", { children: sourceHealthHintKind === "auto" ? "已优先选择更健康的下载源" : "当前来源可能失效，建议切换到：" }),
+                                    _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: sourceHealthHintKind === "auto" ? "（" + sourceHealthHintTarget + "）" : sourceHealthHintTarget }),
+                                ] }) : null,
+                        ] }),
                     _local_SP_JSX.jsx(DetailSectionErrorBoundary, { title: "玩家评价", errorLabel: "玩家评价加载失败：", outerClassName: "fdc-detail-section fdc-community", panel: false, children: _local_SP_JSX.jsx(GameCommunitySection, { gameId: props.item.game_id }) }), _local_SP_JSX.jsx(DetailSectionErrorBoundary, { title: "存档快照", errorLabel: "存档快照加载失败：", outerClassName: "fdc-detail-section fdc-save-vault", children: _local_SP_JSX.jsx(GameSaveVaultSection, { item: props.item }) }), _local_SP_JSX.jsx(DetailSectionErrorBoundary, { title: "启动配置", errorLabel: "启动配置加载失败：", outerClassName: "fdc-detail-section fdc-launch-profile", children: _local_SP_JSX.jsx(GameLaunchProfileSection, { item: props.item, installed: Boolean(props.installed) }) }), _local_SP_JSX.jsx(GameModSectionErrorBoundary, { children: _local_SP_JSX.jsx(GameModSection, { item: props.item, installed: Boolean(props.installed) }) })] }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-detail-actions", "flow-children": "row", children: [_local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-install-button", onClick: () => props.onInstall(activeProvider), disabled: props.busy || props.installed, children: props.installed ? "已安装" : props.busy ? "处理中..." : providerOptions.length > 1 ? `安装（${activeProvider?.provider_label || "网盘"}）` : "安装" }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("favorite"), disabled: Boolean(prefBusy), children: favorite ? "已收藏" : "收藏" }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-pref-button", onClick: () => void togglePreference("hidden"), disabled: Boolean(prefBusy), children: hidden ? "取消隐藏" : "隐藏" }), _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-secondary-button", onClick: props.onClose, children: "退出" })] })] }));
 }
 const LIBRARY_CSS = `
@@ -14581,6 +14881,18 @@ const LIBRARY_CSS = `
 .fdc-source-meta { font-size: 11px; color: #9eacbb; margin-top: 3px; }
 .fdc-source-check { font-size: 10px; color: #9eacbb; margin-top: 6px; }
 .fdc-source-active .fdc-source-check { color: var(--fdc-accent); }
+.fdc-source-health-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; min-height: 18px; }
+.fdc-source-health { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px; font-size: 10px; line-height: 1.4; font-weight: 700; border: 1px solid transparent; white-space: nowrap; }
+.fdc-source-health::before { content: ""; width: 5px; height: 5px; border-radius: 999px; background: currentColor; opacity: .9; }
+.fdc-source-health-ok { color: #8ef0c4; background: rgba(67,181,129,0.16); border-color: rgba(101,214,192,0.38); }
+.fdc-source-health-warn { color: #ffd479; background: rgba(120,84,16,0.28); border-color: rgba(255,196,100,0.36); }
+.fdc-source-health-bad { color: #ffb4a8; background: rgba(120,40,25,0.34); border-color: rgba(255,140,120,0.42); }
+.fdc-source-health-unchecked { color: #9eacbb; background: rgba(255,255,255,0.04); border-color: rgba(255,255,255,0.10); font-weight: 600; }
+.fdc-source-health-checking { color: #9eacbb; background: rgba(255,255,255,0.04); border-color: rgba(255,255,255,0.10); font-weight: 600; }
+.fdc-source-health-time { font-size: 10px; color: #9eacbb; line-height: 1.4; white-space: nowrap; }
+.fdc-source-health-hint { margin-top: 8px; padding: 7px 10px; border-radius: 8px; font-size: 11px; line-height: 1.45; font-weight: 700; border: 1px solid transparent; word-break: break-word; }
+.fdc-source-health-hint-auto { color: #c9fbe8; background: rgba(67,181,129,0.14); border-color: rgba(101,214,192,0.36); }
+.fdc-source-health-hint-switch { color: #ffd9a8; background: rgba(120,84,16,0.24); border-color: rgba(255,196,100,0.34); }
 .fdc-community { padding-top: 2px; }
 .fdc-community-note { margin: -2px 0 8px; font-size: 10px; line-height: 1.45; color: var(--fdc-muted); }
 .fdc-community-reactions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -14623,7 +14935,7 @@ const LIBRARY_CSS = `
 .fdc-detail-actions { position: relative; z-index: 5; flex: 0 0 auto; display: flex; gap: 10px; margin: 0; padding: 10px 20px 14px; border-top: 1px solid rgba(255,255,255,0.10); background: #0c1218; }
 .fdc-install-button { flex: 1; min-height: 44px; border-radius: 10px; border: 1px solid rgba(120,255,190,0.42); background: rgba(67,181,129,0.28); color: #eafff3; font-weight: 800; }
 .fdc-secondary-button { width: auto; min-width: 90px; min-height: 44px; border-radius: 10px; }
-@media (max-height: 600px) { .fdc-detail-scroll { padding: 14px 16px 8px; } .fdc-detail-top { grid-template-columns: 112px minmax(0, 1fr); gap: 12px; } .fdc-detail-poster { width: 112px; } .fdc-detail-title { font-size: 22px; } .fdc-detail-section { margin-top: 8px; } .fdc-detail-section-title { margin-bottom: 5px; } .fdc-detail-description { display: none; } .fdc-source { padding: 8px 11px !important; min-height: 0 !important; } .fdc-source-check { margin-top: 3px; } }
+@media (max-height: 600px) { .fdc-detail-scroll { padding: 14px 16px 8px; } .fdc-detail-top { grid-template-columns: 112px minmax(0, 1fr); gap: 12px; } .fdc-detail-poster { width: 112px; } .fdc-detail-title { font-size: 22px; } .fdc-detail-section { margin-top: 8px; } .fdc-detail-section-title { margin-bottom: 5px; } .fdc-detail-description { display: none; } .fdc-source { padding: 8px 11px !important; min-height: 0 !important; } .fdc-source-check { margin-top: 3px; } .fdc-source-health-row { margin-top: 3px; } }
 @media (max-width: 760px) { .fdc-topbar { flex-wrap: wrap; } .fdc-heading { order: 2; width: 100%; flex: 1 1 100%; } .fdc-tabs { order: 3; } .fdc-detail-top { grid-template-columns: 128px minmax(0, 1fr); } .fdc-detail-poster { width: 128px; } .fdc-grid { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 13px; } }
 .fdc-shared-section { margin-top: 2px; }
 .fdc-share-modal, .fdc-shared-preview { display: flex; flex-direction: column; gap: 8px; width: min(560px, 88vw); padding: 4px 2px 8px; color: #eaf2fa; font-size: 12px; }

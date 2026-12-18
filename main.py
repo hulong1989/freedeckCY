@@ -10,6 +10,7 @@ from typing import Any, Dict, List
 
 import decky
 
+import catalog_health_client
 import config
 import server_manager
 from runtime_user import resolve_runtime_user
@@ -858,6 +859,61 @@ class Plugin:
             return {"status": "success", "data": data}
         except Exception as exc:
             return {"status": "error", "message": str(exc), "data": {}}
+
+    async def get_tianyi_catalog_link_health(
+        self,
+        payload=None,
+        game_id: str = "",
+        fresh: bool = False,
+    ) -> dict:
+        """查询目录下载源的链接健康（Web 公共端点，只读；失败静默降级）。
+
+        payload 支持 dict（``{game_id, fresh}``）或直接传 game_id 字符串。
+        网络/404/解析失败由 service 转成 ``data.available=false``，不向 UI 抛错；
+        空/非法 game_id 返回可读错误（仍带失败形状的 data）。
+        """
+        try:
+            if isinstance(payload, dict):
+                if "game_id" in payload:
+                    game_id = payload.get("game_id", game_id)
+                if "fresh" in payload:
+                    fresh = self._feature_bool(payload.get("fresh"), bool(fresh))
+            elif isinstance(payload, str) and payload and not game_id:
+                game_id = payload
+            text = "" if game_id is None else str(game_id).strip()
+            normalized = catalog_health_client.normalize_game_id(text)
+            if not normalized:
+                message = "缺少游戏 ID" if not text else "游戏 ID 无效"
+                return {
+                    "status": "error",
+                    "message": message,
+                    "data": {
+                        "game_id": text[: catalog_health_client.MAX_GAME_ID_LENGTH],
+                        "items": [],
+                        "available": False,
+                        "fetched_at": catalog_health_client.now_epoch(),
+                        "message": message,
+                    },
+                }
+            data = await self._get_tianyi_service().get_catalog_link_health(
+                normalized,
+                fresh=bool(fresh),
+            )
+            message = "" if data.get("available") else str(data.get("message") or "")
+            return {"status": "success", "message": message, "data": data}
+        except Exception as exc:
+            message = str(exc) or "查询链接健康失败"
+            return {
+                "status": "error",
+                "message": message,
+                "data": {
+                    "game_id": "" if game_id is None else str(game_id).strip()[: catalog_health_client.MAX_GAME_ID_LENGTH],
+                    "items": [],
+                    "available": False,
+                    "fetched_at": catalog_health_client.now_epoch(),
+                    "message": message,
+                },
+            }
 
     async def get_tianyi_cover_proxy_base(self) -> dict:
         """返回本地封面缓存代理前缀；服务未运行则 base 为空。"""

@@ -60,6 +60,7 @@ from cloud_save_restore_flow import CloudSaveRestoreFlowMixin
 from login_capture_flow import LoginCaptureFlowMixin
 from login_flow import LoginFlowMixin
 from catalog_flow import CatalogFlowMixin
+from catalog_health_flow import CatalogHealthFlowMixin
 from cover_flow import CoverFlowMixin
 from panel_flow import PANEL_POLL_MODE_IDLE, PanelFlowMixin
 from tasks_flow import TasksFlowMixin
@@ -234,7 +235,7 @@ def _parse_version(value: str) -> Tuple[int, ...]:
 
 
 
-class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, ModConfigFlowMixin, ThunderstoreFlowMixin, GameBananaFlowMixin, NexusFlowMixin, ModUpdateFlowMixin, SteamWorkshopFlowMixin, CommunityFlowMixin, DiagnosticsFlowMixin, InstallFlowMixin, InstallPostFlowMixin, CloudSaveFlowMixin, CloudSaveRestoreFlowMixin, CloudPathFlowMixin, LoginCaptureFlowMixin, LoginFlowMixin, CatalogFlowMixin, CoverFlowMixin, PanelFlowMixin, TasksFlowMixin, InstalledFlowMixin, PlaytimeFlowMixin, LibraryFlowMixin, LocalImportFlowMixin, ProfilesFlowMixin, SaveVaultFlowMixin, WebAccountFlowMixin):
+class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProfileFlowMixin, ModConfigFlowMixin, ThunderstoreFlowMixin, GameBananaFlowMixin, NexusFlowMixin, ModUpdateFlowMixin, SteamWorkshopFlowMixin, CommunityFlowMixin, DiagnosticsFlowMixin, InstallFlowMixin, InstallPostFlowMixin, CloudSaveFlowMixin, CloudSaveRestoreFlowMixin, CloudPathFlowMixin, LoginCaptureFlowMixin, LoginFlowMixin, CatalogFlowMixin, CatalogHealthFlowMixin, CoverFlowMixin, PanelFlowMixin, TasksFlowMixin, InstalledFlowMixin, PlaytimeFlowMixin, LibraryFlowMixin, LocalImportFlowMixin, ProfilesFlowMixin, SaveVaultFlowMixin, WebAccountFlowMixin):
     """天翼下载业务入口。"""
 
     def __init__(self, plugin: Any):
