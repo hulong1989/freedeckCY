@@ -34,6 +34,7 @@ const EXPORT_NAMES = [
     'GameModSection',
     'ModConfigEditorModal',
     'FdcConfirmModal',
+    'SteamWorkshopModal',
     'gameModUrlKindText',
     'gameModIsNexusUrl',
     'gameModUrlIsArchivePath',
@@ -521,6 +522,7 @@ function createApp(overrides) {
         toaster: { toast: (options) => app.toasts.push(options || {}) },
     };
     app.api = api;
+    app.windowListeners = new Map();
 
     function makeWindowMock() {
         return {
@@ -530,8 +532,13 @@ function createApp(overrides) {
             clearInterval: (id) => clearInterval(id),
             requestAnimationFrame: (fn) => setTimeout(() => fn(Date.now()), 0),
             cancelAnimationFrame: (id) => clearTimeout(id),
-            addEventListener() {},
-            removeEventListener() {},
+            addEventListener(type, listener) {
+                if (!app.windowListeners.has(type)) app.windowListeners.set(type, new Set());
+                app.windowListeners.get(type).add(listener);
+            },
+            removeEventListener(type, listener) {
+                if (app.windowListeners.has(type)) app.windowListeners.get(type).delete(listener);
+            },
             location: { href: '' },
             open() {},
             SteamClient: {},
@@ -1287,6 +1294,63 @@ async function scenarioNotInstalledShowsFriendlyHintOnly() {
     runtime.unmount();
 }
 
+
+// ---------------------------------------------------------------------------
+// 9. Steam 工坊弹窗关闭可达性（v0.58.29）：onCancel / 顶部关闭 / Escape 兜底
+// ---------------------------------------------------------------------------
+
+async function scenarioWorkshopModalDismiss() {
+    let closed = 0;
+    const app = createApp({
+        get_steam_workshop_status: () => ok({ configured: false, valid: false }),
+        list_steam_workshop: () => ok({ results: [], total: 0, page: 1 }),
+    });
+    const runtime = mountComponent(app, app.mod.SteamWorkshopModal, {
+        gameId: 'g1',
+        gameTitle: 'Harness Game g1',
+        appid: '',
+        onClose: () => { closed += 1; },
+    });
+    await settle([runtime]);
+
+    const root = findByClass(runtime.tree, 'fdc-steam-workshop')[0];
+    assert(root, 'workshop modal root rendered');
+    assertEqual(typeof root.props.onCancel, 'function', 'workshop root Focusable exposes onCancel');
+    assertEqual(root.props.onCancelActionDescription, '关闭', 'workshop root cancel description is 关闭');
+    root.props.onCancel();
+    assertEqual(closed, 1, 'root onCancel closes the workshop modal');
+
+    const topClose = findByClass(runtime.tree, 'fdc-steam-workshop-close')[0];
+    assert(topClose, 'top close button exists without scrolling');
+    clickElement(app, topClose);
+    assertEqual(closed, 2, 'top close button closes the workshop modal');
+
+    const listeners = app.windowListeners.get('keydown');
+    assert(listeners && listeners.size >= 1, 'window keydown Escape listener registered');
+    const fireKey = (event) => { for (const fn of Array.from(listeners)) fn(event); };
+    let prevented = 0;
+    fireKey({ key: 'Escape', target: { tagName: 'DIV' }, preventDefault() { prevented += 1; }, stopPropagation() {} });
+    assertEqual(closed, 3, 'Escape on window closes the workshop modal');
+    assertEqual(prevented, 1, 'Escape handler calls preventDefault');
+    fireKey({ key: 'Enter', target: { tagName: 'DIV' }, preventDefault() { prevented += 1; }, stopPropagation() {} });
+    assertEqual(closed, 3, 'non-Escape key does not close the workshop modal');
+    fireKey({ key: 'Escape', target: { tagName: 'INPUT' }, preventDefault() { prevented += 1; }, stopPropagation() {} });
+    assertEqual(closed, 3, 'Escape inside TextField input is not intercepted');
+    assertEqual(prevented, 1, 'input Escape is left for the text field/IME');
+
+    // 旧路径：底部「关闭」按钮仍可用。
+    const closeButtons = findAllElements(runtime.tree, (node) => isElement(node) && textOf(node) === '关闭');
+    assert(closeButtons.length >= 2, 'top and bottom close buttons both rendered');
+    const bottomClose = closeButtons.filter((node) => !hasClass(node, 'fdc-steam-workshop-close')).pop();
+    assert(bottomClose, 'bottom close button kept');
+    clickElement(app, bottomClose);
+    assertEqual(closed, 4, 'bottom close button still closes');
+
+    runtime.unmount();
+    const after = app.windowListeners.get('keydown');
+    assert(!after || after.size === 0, 'window keydown listener cleaned up on unmount');
+}
+
 // ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
@@ -1300,6 +1364,7 @@ const SCENARIOS = [
     ['config editor: save / JSON error / restore backup', scenarioConfigEditorSaveAndRestore],
     ['config editor: load error + retry', scenarioConfigEditorLoadRetry],
     ['not installed: friendly hint only, no requests, reload after install', scenarioNotInstalledShowsFriendlyHintOnly],
+    ['workshop modal dismiss: onCancel / top close / Escape / cleanup', scenarioWorkshopModalDismiss],
 ];
 
 (async () => {

@@ -1,4 +1,4 @@
-# Decky Plugin Store 上架适配清单（v0.58.28）
+# Decky Plugin Store 上架适配清单（v0.58.29）
 
 > 核对日期：**2026-12-18**（Asia/Shanghai）。适用仓库：<https://github.com/hulong1989/freedeckCY>。
 > v0.58.27（2026-12-19）品牌更新：用户可见名与 `plugin.json` `name` 改为 `FreedeckCY`；插件目录仍 `freedeckCY/`。
@@ -107,6 +107,7 @@ lockfileVersion **9.0**。外部规则会变化，提交前请重新核对文末
     内联 `connect` 使用 API v2（兼容 Loader 3.3.1 与 4.0.0；不用 v3 tabsHook）；**不把 React/@decky/ui/api 打进 bundle**。
   - 2026-12-19 全量 pytest（v0.58.27）：**4751 passed / 10 skipped**（Python 3.12.14 与 3.14.11 均通过；含品牌一致性测试 8 条；此前 v0.58.26 为 4743 passed / 10 skipped）。
   - 2026-12-19 全量 pytest（v0.58.28）：**4754 passed / 10 skipped**（Python 3.12.14 与 3.14.11 均通过；新增 i18n 语言门控 harness 与未安装 Mod 区修复测试）。
+  - 2026-12-19 全量 pytest（v0.58.29）：**4767 passed / 10 skipped**（Python 3.12.14 与 3.14.11 均通过；新增弹窗关闭可达性静态契约 13 条 + Steam 工坊 harness 场景 24 checks）。
   - `@decky/ui`/`@decky/api` 是 LGPL-2.1，由 Loader 提供，插件不打包、不修改。
 - `pnpm-lock.yaml` 必须留在 git 中（Store 的 `pnpm install` 依赖它可复现，review 要求 lockfileVersion 9.0）。
 - 没有 custom backend：根级 `main.py` + `py_modules/` 是 Decky Python 后端；`backend/` 不再存在（原因见 §3.3）。
@@ -248,7 +249,7 @@ lockfileVersion **9.0**。外部规则会变化，提交前请重新核对文末
   `dist/index.js` 1.03 MiB、`src/index.tsx` 0.88 MiB；没有超过 GitHub 100 MB 限制的跟踪文件。
 - **`defaults/runtime/` 不入 git**（本地 271 MB，其中 node 239 MB；x86_64 release 用到的 aria2c+7zz 约 17 MB）；
   **Release zip 不进 git**（`dist-artifacts/` 和 `*.zip` 已 ignore，发布在 GitHub Releases，附 `.sha256` 校验文件）。
-  最新 v0.58.28 的 x86_64 / arm64 zip 各约 11 MB（本地 `dist-artifacts/` 只作核对）。
+  最新 v0.58.29 的 x86_64 / arm64 zip 各约 11 MB（本地 `dist-artifacts/` 只作核对）。
 - Store 只按 §2 白名单打包，所以 `catalog-json/`、`docs/`、`tests/`、`submissions/`、`scripts/` 等大目录**不进 Store zip**；
   Store 构建需要 checkout 整个仓库（克隆成本）。`defaults/ludusavi` 与 `defaults/tianyi_catalog` 会进 Store zip（并铺平到根）。
 - 依赖锁：`pnpm-lock.yaml` **lockfileVersion 9.0**，Store CI 用 pnpm 9.4.0 安装；`@decky/ui` 5.x 与 `@decky/api` 1.2.x 已在锁文件里

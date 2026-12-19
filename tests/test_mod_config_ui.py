@@ -581,4 +581,4 @@ def test_mod_config_behaviour_harness() -> None:
         )
     assert "MOD_CONFIG_UI_HARNESS_OK" in result.stdout, result.stdout
     # 要求至少覆盖声明的场景数（防止 harness 被意外清空）。
-    assert result.stdout.count("PASS ") >= 8
+    assert result.stdout.count("PASS ") >= 9

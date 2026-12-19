@@ -1,3 +1,11 @@
+## v0.58.29
+
+- **FreedeckCY Steam Workshop modal can now be closed**: the `SteamWorkshopModal` root Focusable now has `onCancel: onClose` + `onCancelActionDescription: "关闭"` (B/Back closes); an always-visible "关闭" button was added at the end of the header row (`marginLeft:auto`; the bottom close is kept); the root reserves 44px top padding so the Steam 40px top bar no longer covers the header/top close; a window `keydown` Escape fallback was added (useEffect cleanup; ignored inside INPUT / TEXTAREA / SELECT / contentEditable so TextField/IME input is unaffected).
+- **Other standalone market / config modals get `onCancel`**: Thunderstore install confirm, Thunderstore / GameBanana / Nexus markets, the Mod config editor, shared-profile share/preview, SaveVault restore-plan and cloud-save conflict modal roots now forward `onCancel` (busy states keep the original disabled semantics; the Mod config editor reuses `closeModal`'s busy guard), so B/Back can dismiss them.
+- Added `tests/test_modal_dismiss_ui.py` (13 static contract tests) and a Steam Workshop dismiss scenario in `tests/ui/mod_config_harness.cjs` (+24 checks, 336 total) covering the top close / Escape fallback / cleanup / other market modals.
+- Verified on a Steam Deck: on 0.58.29 the Steam Workshop top close is visible on the first screen and closes the modal; Escape / onCancel also close it; the 0.58.28 fixes (eyebrow casing, Chinese confirm dialog, uninstalled Mod area) show no regression.
+- Full pytest on Python 3.12.14 and 3.14.11: **4767 passed / 10 skipped**; rebuilt `dist/index.js` and repackaged the x86_64 / arm64 zips.
+
 ## v0.58.28
 
 - **Detail eyebrow brand casing fix**: `.fdc-detail-eyebrow`'s `text-transform: uppercase` displayed "FreedeckCY 游戏库" as "FREEDECKCY 游戏库"; removed uppercase and changed letter-spacing 1.4px → 0.6px.

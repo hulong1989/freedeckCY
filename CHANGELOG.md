@@ -1,3 +1,11 @@
+## v0.58.29
+
+- **FreedeckCY Steam 工坊弹窗无法关闭修复**：`SteamWorkshopModal` 根 Focusable 补 `onCancel: onClose` / `onCancelActionDescription: "关闭"`，B / 返回可关；header 行末尾新增始终首屏可见的「关闭」按钮（`marginLeft:auto`，保留底部关闭）；根容器顶部留 44px 避开 Steam 40px 顶栏，确保 header 与顶部关闭按钮首屏可见；新增 window `keydown` Escape 兜底（useEffect cleanup，INPUT / TEXTAREA / SELECT / contentEditable 内不拦截，避免影响 TextField 输入）。
+- **其它独立市场 / 配置弹窗补 `onCancel`**：Thunderstore 安装确认、Thunderstore / GameBanana / Nexus 市场、Mod 配置编辑器、共享配置分享 / 预览、SaveVault 恢复计划、云存档冲突选择弹窗的根 Focusable 均补 `onCancel`（忙碌时沿用原按钮禁用语义；Mod 配置编辑器复用 `closeModal` 的 busy 保护），B / 返回可关。
+- 新增 `tests/test_modal_dismiss_ui.py`（13 条静态契约）与 `tests/ui/mod_config_harness.cjs` 的 Steam 工坊关闭场景（+24 checks，共 336）；覆盖顶部关闭 / Escape 兜底 / cleanup / 其它市场 onCancel。
+- Steam Deck 真机验证：0.58.29 上「Steam 工坊」打开后首屏可见顶部关闭并关闭、Escape / onCancel 可关；0.58.28 的 eyebrow、中文确认弹窗与未安装 Mod 区修复复测无回归。
+- Python 3.12.14 与 3.14.11 全量 pytest 均为 **4767 passed / 10 skipped**；重编 `dist/index.js`，重打 x86_64 / arm64 发布包。
+
 ## v0.58.28
 
 - **详情页 eyebrow 品牌大小写修复**：`.fdc-detail-eyebrow` 的 `text-transform: uppercase` 会把「FreedeckCY 游戏库」显示为「FREEDECKCY 游戏库」；移除 uppercase 并将字距 1.4px 调为 0.6px，恢复品牌大小写。
