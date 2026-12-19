@@ -297,19 +297,27 @@ def test_no_technical_identifier_was_brand_cased() -> None:
 
 
 def test_changelog_and_readme_document_brand_and_upgrade_note() -> None:
-    """v0.58.27 的 CHANGELOG / README 必须写明品牌变更与 ≤0.58.26 升级注意。"""
+    """v0.58.27 品牌条目仍须保留品牌变更与 ≤0.58.26 升级注意（0.58.28 起按小节查）。
+
+    0.58.28 起 CHANGELOG 顶部是当次修复条目；品牌说明保留在 v0.58.27 小节，
+    因此按小节取正文，而不是只看文件开头。
+    """
     package = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
     version = package["version"]
-    assert version == "0.58.27"
+    assert version == "0.58.28"
 
     for rel in ("CHANGELOG.md", "CHANGELOG.en.md"):
         text = _text(rel)
         assert text.startswith(f"## v{version}\n"), f"{rel} 顶部应新增 v{version} 条目"
+        marker = "\n## v0.58.27\n"
+        assert marker in text, f"{rel} 应保留 v0.58.27 品牌条目"
+        brand_section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+        assert "FreedeckCY" in brand_section
+        assert "0.58.26" in brand_section, f"{rel} v0.58.27 品牌条目应说明 ≤0.58.26 的一次性升级注意"
+        assert "Decky Loader" in brand_section
+        assert "freedeckCY" in brand_section, f"{rel} v0.58.27 品牌条目应说明技术标识仍保持 freedeckCY"
         head = text.split("\n## ", 1)[0]
-        assert "FreedeckCY" in head
-        assert "0.58.26" in head, f"{rel} 顶部条目应说明 ≤0.58.26 的一次性升级注意"
-        assert "Decky Loader" in head
-        assert "freedeckCY" in head, f"{rel} 顶部条目应说明技术标识仍保持 freedeckCY"
+        assert "FreedeckCY" in head, f"{rel} 顶部 {version} 条目也应提到 FreedeckCY"
 
     for rel in ("README.md", "README.en.md"):
         text = _text(rel)

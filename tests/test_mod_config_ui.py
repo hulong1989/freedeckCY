@@ -220,6 +220,61 @@ def test_game_switch_resets_auto_check_state(game_mod: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# 2.5) v0.58.28 真机修复：未安装游戏时 Mod 列表 / Mod 配置不请求、只显示友好提示
+# ---------------------------------------------------------------------------
+
+
+def test_mod_section_skips_requests_when_game_not_installed(game_mod: str) -> None:
+    """未安装时不能把后端的「游戏未安装」当错误展示（不显示红色读取失败 + 重试）。
+
+    - loading 初始态带 installed，未安装不闪「读取 Mod 列表中...」；
+    - load() / loadModConfigs() / toggleModConfigs / refreshModConfigs 全部安装门控；
+    - 未安装时「Mod 配置文件」区只显示黄色友好提示（隐藏展开按钮），安装后才恢复；
+    - 未安装时不显示「还没有 Mod」空态（profile 区的「还没有 Mod 配置」不属于此列）。
+    """
+    assert "const [loading, setLoading] = SP_REACT.useState(Boolean(gameId) && Boolean(installed));" in game_mod
+    assert (
+        'if (!gameId || !installed) {\n'
+        '            setLoading(false);\n'
+        '            setError("");\n'
+        '            setData(null);\n'
+        '            return;\n'
+        '        }'
+    ) in game_mod, "Mod 列表 load() 未安装时必须在请求前 early return"
+    assert (
+        'if (!gameId || !installed) {\n'
+        '            setModConfigsLoading(false);\n'
+        '            setModConfigsError("");\n'
+        '            setModConfigsData(null);\n'
+        '            modConfigsDataRef.current = null;\n'
+        '            return;\n'
+        '        }'
+    ) in game_mod, "Mod 配置 loadModConfigs() 未安装时必须在请求前 early return"
+    assert (
+        'const toggleModConfigs = SP_REACT.useCallback(() => {\n'
+        '        if (!gameId || !installed)\n'
+        '            return;'
+    ) in game_mod, "未安装时展开 Mod 配置必须 no-op"
+    assert (
+        'const refreshModConfigs = SP_REACT.useCallback(() => {\n'
+        '        if (!gameId || !installed)\n'
+        '            return;'
+    ) in game_mod, "未安装时刷新 Mod 配置必须 no-op"
+    assert "}, [gameId, installed]);" in game_mod, "load / loadModConfigs 依赖需带 installed（安装后重查）"
+    assert 'children: "游戏未安装，安装后才能查看或编辑 Mod 配置文件。"' in game_mod
+    assert '"game_mod_config_not_installed"' in game_mod
+    assert "modConfigRows.push" in game_mod and game_mod.index("if (!installed) {") < game_mod.index("game_mod_config_not_installed")
+    assert "if (!loading && !error && gameId && installed && mods.length === 0)" in game_mod, (
+        "未安装游戏不应显示「还没有 Mod」空态"
+    )
+    # 已安装时的错误 / 重试 / 展开路径保持不变。
+    assert "读取 Mod 配置文件列表失败：" in game_mod
+    assert "onClick: () => void loadModConfigs()" in game_mod
+    assert 'children: "正在读取 Mod 配置文件列表..."' in game_mod
+    assert "onClick: toggleModConfigs" in game_mod
+
+
+# ---------------------------------------------------------------------------
 # 3) 既有 TDZ 回归：canManage 必须在依赖数组求值之前声明
 # ---------------------------------------------------------------------------
 
@@ -526,4 +581,4 @@ def test_mod_config_behaviour_harness() -> None:
         )
     assert "MOD_CONFIG_UI_HARNESS_OK" in result.stdout, result.stdout
     # 要求至少覆盖声明的场景数（防止 harness 被意外清空）。
-    assert result.stdout.count("PASS ") >= 7
+    assert result.stdout.count("PASS ") >= 8

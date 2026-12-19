@@ -1243,6 +1243,51 @@ function detectLoadError(tree) {
 }
 
 // ---------------------------------------------------------------------------
+// 8. 未安装游戏：不请求 Mod 列表 / Mod 配置；只显示友好提示；安装后才请求
+// ---------------------------------------------------------------------------
+
+async function scenarioNotInstalledShowsFriendlyHintOnly() {
+    const app = createApp();
+    const runtime = mountComponent(app, app.mod.GameModSection, {
+        item: { game_id: 'g1', title: 'Harness Game g1' },
+        installed: false,
+    });
+    await settle([runtime]);
+
+    assertEqual(callCount(app, 'list_tianyi_game_mods'), 0, 'uninstalled: Mod 列表不发起请求');
+    assertEqual(callCount(app, 'list_tianyi_game_mod_configs'), 0, 'uninstalled: Mod 配置列表不发起请求');
+    assertEqual(callCount(app, 'get_tianyi_game_mod_loader'), 0, 'uninstalled: 不请求加载器状态');
+    assertEqual(callCount(app, 'get_tianyi_game_mod_dependencies'), 0, 'uninstalled: 不请求依赖分析');
+    assertEqual(callCount(app, 'check_tianyi_game_mod_game_updates'), 0, 'uninstalled: 不检查游戏更新');
+    assertEqual(callCount(app, 'check_mod_updates'), 0, 'uninstalled: 不自动检查 Mod 更新');
+
+    assert(hasText(runtime.tree, '游戏未安装，安装后才能添加 Mod。'), 'uninstalled: 保留友好 Mod 提示');
+    assert(hasText(runtime.tree, '游戏未安装，安装后才能查看或编辑 Mod 配置文件。'), 'uninstalled: 显示友好 Mod 配置提示');
+    assert(!hasText(runtime.tree, '读取 Mod 列表失败'), 'uninstalled: 不显示红色 Mod 列表错误');
+    assert(!hasText(runtime.tree, '读取 Mod 配置文件列表失败'), 'uninstalled: 不显示红色 Mod 配置错误');
+    assert(!hasText(runtime.tree, '读取 Mod 加载器失败'), 'uninstalled: 不显示加载器错误');
+    const bareEmptyMods = findAllElements(runtime.tree, (node) => isElement(node) && node.props && node.props.children === '还没有 Mod');
+    assertEqual(bareEmptyMods.length, 0, 'uninstalled: 不显示“还没有 Mod”空态');
+    assertEqual(findByClass(runtime.tree, 'fdc-mod-config-toggle').length, 0, 'uninstalled: 隐藏展开 Mod 配置文件按钮');
+    assertEqual(app.toasts.length, 0, 'uninstalled: 不弹错误 toast');
+
+    // 安装完成后（installed 由 false -> true）：自动重新请求 Mod 列表；配置仍等用户展开才请求。
+    runtime.setProps({ item: { game_id: 'g1', title: 'Harness Game g1' }, installed: true });
+    await settle([runtime]);
+    assert(callCount(app, 'list_tianyi_game_mods') >= 1, 'installed: 依赖变化后重新请求 Mod 列表');
+    assertEqual(callCount(app, 'list_tianyi_game_mod_configs'), 0, 'installed: 未展开前仍不请求 Mod 配置');
+    assert(hasText(runtime.tree, '展开 Mod 配置文件'), 'installed: 出现展开 Mod 配置文件按钮');
+    assert(!hasText(runtime.tree, '游戏未安装，安装后才能添加 Mod。'), 'installed: 友好未安装提示消失');
+
+    const toggle = findByClass(runtime.tree, 'fdc-mod-config-toggle')[0];
+    assert(toggle, 'installed: 有展开按钮');
+    clickElement(app, toggle);
+    await settle([runtime]);
+    assertEqual(callCount(app, 'list_tianyi_game_mod_configs'), 1, 'installed: 展开后请求 Mod 配置列表');
+    runtime.unmount();
+}
+
+// ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
 
@@ -1254,6 +1299,7 @@ const SCENARIOS = [
     ['config list: expand / warning / empty / refresh / error / retry', scenarioConfigListEmptyAndError],
     ['config editor: save / JSON error / restore backup', scenarioConfigEditorSaveAndRestore],
     ['config editor: load error + retry', scenarioConfigEditorLoadRetry],
+    ['not installed: friendly hint only, no requests, reload after install', scenarioNotInstalledShowsFriendlyHintOnly],
 ];
 
 (async () => {

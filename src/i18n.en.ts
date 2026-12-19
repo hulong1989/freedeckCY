@@ -489,6 +489,7 @@ const EN_BASE: Record<string, string> = {
   "最新备份：": "Latest backup: ",
   "未保存的修改": "Unsaved changes",
   "未发现可编辑配置（BepInEx/config、SMAPI Mods/*/config.json、MelonLoader Preferences 等）。": "No editable config files found (BepInEx/config, SMAPI Mods/*/config.json, MelonLoader Preferences, etc.).",
+  "游戏未安装，安装后才能查看或编辑 Mod 配置文件。": "The game is not installed; install it before viewing or editing Mod config files.",
   "正在读取 Mod 配置文件列表...": "Loading Mod config files...",
   "正在读取配置内容...": "Loading config content...",
   "点击文本框后可编辑；保存前会再次确认。": "Click the text box to edit; you will be asked to confirm before saving.",

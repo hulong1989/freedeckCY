@@ -1683,6 +1683,7 @@ const EN_BASE = {
     "最新备份：": "Latest backup: ",
     "未保存的修改": "Unsaved changes",
     "未发现可编辑配置（BepInEx/config、SMAPI Mods/*/config.json、MelonLoader Preferences 等）。": "No editable config files found (BepInEx/config, SMAPI Mods/*/config.json, MelonLoader Preferences, etc.).",
+    "游戏未安装，安装后才能查看或编辑 Mod 配置文件。": "The game is not installed; install it before viewing or editing Mod config files.",
     "正在读取 Mod 配置文件列表...": "Loading Mod config files...",
     "正在读取配置内容...": "Loading config content...",
     "点击文本框后可编辑；保存前会再次确认。": "Click the text box to edit; you will be asked to confirm before saving.",
@@ -1916,6 +1917,11 @@ function replacePhrases(value, keys) {
     return output;
 }
 function translateString(value) {
+    // 词典方向是「中文 → 英文」。中文模式下必须原样返回：弹窗/toast/面板标题等许多
+    // 调用点直接调用 translateString(中文)，若不看语言就会把中文界面翻成英文（或中英混排）。
+    // 英文模式仍按下方词典/动态模板翻译。
+    if (getLanguage() !== "en")
+        return value;
     if (!value || !CJK.test(value))
         return value;
     const exact = EN[value];
@@ -12239,7 +12245,7 @@ function GameModSection({ item, installed }) {
             toastError(err);
         }
     }, [gameId, item, modSteamAppId]);
-    const [loading, setLoading] = SP_REACT.useState(Boolean(gameId));
+    const [loading, setLoading] = SP_REACT.useState(Boolean(gameId) && Boolean(installed));
     const [error, setError] = SP_REACT.useState("");
     const [data, setData] = SP_REACT.useState(null);
     const [busyKey, setBusyKey] = SP_REACT.useState("");
@@ -12324,9 +12330,12 @@ function GameModSection({ item, installed }) {
     // 若仍留在后面会出现 "Cannot access 'canManage' before initialization"（游戏详情 Mod 区整块崩溃）。
     const canManage = Boolean(gameId) && Boolean(installed);
     const load = SP_REACT.useCallback(async () => {
-        if (!gameId) {
+        // 未安装时不请求 Mod 列表：否则后端返回「游戏未安装」会被当成错误，
+        // 和上方友好提示「游戏未安装，安装后才能添加 Mod。」同时出现。安装后依赖变化会重新加载。
+        if (!gameId || !installed) {
             setLoading(false);
             setError("");
+            setData(null);
             return;
         }
         setLoading(true);
@@ -12364,9 +12373,9 @@ function GameModSection({ item, installed }) {
         finally {
             setLoading(false);
         }
-    }, [gameId]);
+    }, [gameId, installed]);
     const loadModConfigs = SP_REACT.useCallback(async () => {
-        if (!gameId) {
+        if (!gameId || !installed) {
             setModConfigsLoading(false);
             setModConfigsError("");
             setModConfigsData(null);
@@ -12397,8 +12406,10 @@ function GameModSection({ item, installed }) {
             if (modConfigsMountedRef.current && modConfigsSeqRef.current === requestSeq && modConfigsGameRef.current === requestGameId)
                 setModConfigsLoading(false);
         }
-    }, [gameId]);
+    }, [gameId, installed]);
     const toggleModConfigs = SP_REACT.useCallback(() => {
+        if (!gameId || !installed)
+            return;
         if (modConfigsOpen) {
             setModConfigsOpen(false);
             return;
@@ -12407,14 +12418,14 @@ function GameModSection({ item, installed }) {
         // 首次展开才读取列表；之后由「刷新」按钮或保存 / 恢复后的 onSaved 触发。
         if (!modConfigsDataRef.current && !modConfigsLoading)
             void loadModConfigs();
-    }, [loadModConfigs, modConfigsLoading, modConfigsOpen]);
+    }, [gameId, installed, loadModConfigs, modConfigsLoading, modConfigsOpen]);
     const refreshModConfigs = SP_REACT.useCallback(() => {
-        if (!gameId)
+        if (!gameId || !installed)
             return;
         if (!modConfigsOpen)
             setModConfigsOpen(true);
         void loadModConfigs();
-    }, [gameId, loadModConfigs, modConfigsOpen]);
+    }, [gameId, installed, loadModConfigs, modConfigsOpen]);
     const openModConfigEditor = SP_REACT.useCallback((config) => {
         if (!gameId || !config || !config.id || config.editable === false)
             return;
@@ -13767,7 +13778,7 @@ function GameModSection({ item, installed }) {
                     _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "游戏目录：" }),
                     _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { flex: "1 1 auto", minWidth: 0, wordBreak: "break-all" }, children: gameRoot }),
                 ] }) }, "game_mod_root"));
-    if (!loading && !error && gameId && mods.length === 0)
+    if (!loading && !error && gameId && installed && mods.length === 0)
         statusRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75 }, children: "还没有 Mod" }) }, "game_mod_empty"));
     const installResultRows = [];
     if (!loading && !error && installResult) {
@@ -14070,58 +14081,63 @@ function GameModSection({ item, installed }) {
     }
     // ===== Mod 配置文件（BepInEx/config、SMAPI Mods/*/config.json、MelonLoader Preferences 等）=====
     const modConfigRows = [];
-    const modConfigItems = modConfigsData ? modConfigsData.items : [];
-    const modConfigWarnings = modConfigsData ? modConfigsData.warnings : [];
-    modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "直接编辑游戏的 Mod 配置文件（如 BepInEx/config、SMAPI Mods/*/config.json、MelonLoader Preferences 等）；保存会写入游戏目录并先自动备份，不会自动应用或重启游戏。" }) }, "game_mod_config_hint"));
-    modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-config-toolbar", "flow-children": "row", style: rowStyle, children: [
-                _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-config-toggle", onClick: toggleModConfigs, disabled: !gameId, style: buttonStyle, children: modConfigsOpen ? "收起 Mod 配置文件" : "展开 Mod 配置文件" }),
-                _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-config-refresh", onClick: refreshModConfigs, disabled: !gameId || modConfigsLoading, style: buttonStyle, children: modConfigsLoading ? "刷新中..." : "刷新" }),
-            ] }) }, "game_mod_config_toolbar"));
-    if (modConfigsOpen) {
-        if (modConfigsLoading && !modConfigsData)
-            modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.8 }, children: "正在读取 Mod 配置文件列表..." }) }, "game_mod_config_loading"));
-        if (modConfigsError) {
-            modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
-                        _local_SP_JSX.jsxs("span", { style: errorTextStyle, children: ["读取 Mod 配置文件列表失败：", _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: modConfigsError })] }),
-                        _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadModConfigs(), disabled: modConfigsLoading, style: buttonStyle, children: "重试" }),
-                    ] }) }, "game_mod_config_error"));
-        }
-        if (modConfigsData) {
-            if (modConfigWarnings.length > 0) {
-                modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { ...warnTextStyle, whiteSpace: "pre-wrap" }, children: modConfigWarnings.join("\n") }) }, "game_mod_config_warnings"));
+    if (!installed) {
+        modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffd479" }, children: "游戏未安装，安装后才能查看或编辑 Mod 配置文件。" }) }, "game_mod_config_not_installed"));
+    }
+    else {
+        const modConfigItems = modConfigsData ? modConfigsData.items : [];
+        const modConfigWarnings = modConfigsData ? modConfigsData.warnings : [];
+        modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "直接编辑游戏的 Mod 配置文件（如 BepInEx/config、SMAPI Mods/*/config.json、MelonLoader Preferences 等）；保存会写入游戏目录并先自动备份，不会自动应用或重启游戏。" }) }, "game_mod_config_hint"));
+        modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-mod-config-toolbar", "flow-children": "row", style: rowStyle, children: [
+                    _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-config-toggle", onClick: toggleModConfigs, disabled: !gameId, style: buttonStyle, children: modConfigsOpen ? "收起 Mod 配置文件" : "展开 Mod 配置文件" }),
+                    _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-config-refresh", onClick: refreshModConfigs, disabled: !gameId || modConfigsLoading, style: buttonStyle, children: modConfigsLoading ? "刷新中..." : "刷新" }),
+                ] }) }, "game_mod_config_toolbar"));
+        if (modConfigsOpen) {
+            if (modConfigsLoading && !modConfigsData)
+                modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.8 }, children: "正在读取 Mod 配置文件列表..." }) }, "game_mod_config_loading"));
+            if (modConfigsError) {
+                modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
+                            _local_SP_JSX.jsxs("span", { style: errorTextStyle, children: ["读取 Mod 配置文件列表失败：", _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: modConfigsError })] }),
+                            _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void loadModConfigs(), disabled: modConfigsLoading, style: buttonStyle, children: "重试" }),
+                        ] }) }, "game_mod_config_error"));
             }
-            if (modConfigItems.length === 0 && !modConfigsError && !modConfigsLoading) {
-                modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75 }, children: "未发现可编辑配置（BepInEx/config、SMAPI Mods/*/config.json、MelonLoader Preferences 等）。" }) }, "game_mod_config_empty"));
-            }
-            for (const config of modConfigItems) {
-                const configFormat = gameModConfigFormatLabel(config.format);
-                const configSize = formatBytesText(config.size_bytes);
-                const configScopeName = config.scope === "mod" ? String(config.mod_name || config.mod_id || "").trim() : "";
-                const configMtime = config.mtime !== "" && config.mtime !== undefined && config.mtime !== null ? formatBackupTimeText(config.mtime) : "";
-                modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { className: "fdc-mod-config-item", style: { ...cardStyle, gap: "6px" }, children: [
-                            _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", minWidth: 0 }, children: [
-                                    _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "13px", fontWeight: 700, minWidth: 0, wordBreak: "break-word" }, children: config.name }),
-                                    config.editable ? null : (_local_SP_JSX.jsx("span", { style: baseBadgeStyle, children: "只读" })),
-                                ] }),
-                            _local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.45 }, children: [
-                                    _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "相对路径：" }),
-                                    _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-all", opacity: 0.86 }, children: config.path || "-" }),
-                                ] }),
-                            _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", fontSize: "11px", lineHeight: 1.45 }, children: [
-                                    _local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "格式：" }),
-                                    _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: chipTextStyle, children: configFormat }),
-                                    _local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "大小：" }),
-                                    _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { opacity: 0.86 }, children: configSize }),
-                                    _local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "作用域：" }),
-                                    configScopeName
-                                        ? (_local_SP_JSX.jsxs("span", { style: chipTextStyle, children: [_local_SP_JSX.jsx("span", { children: "Mod" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: configScopeName })] }))
-                                        : (_local_SP_JSX.jsx("span", { style: chipTextStyle, children: "全局" })),
-                                    _local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "备份数：" }),
-                                    _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { opacity: 0.86 }, children: String(config.backup_count) }),
-                                    configMtime ? (_local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [_local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "修改时间：" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { opacity: 0.86 }, children: configMtime })] })) : null,
-                                ] }),
-                            _local_SP_JSX.jsx(DFL.Focusable, { className: "fdc-mod-config-actions", "flow-children": "row", style: { display: "flex", flexWrap: "wrap", gap: "8px" }, children: config.editable ? (_local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-config-edit", onClick: () => openModConfigEditor(config), disabled: modConfigsLoading, style: buttonStyle, children: "编辑" })) : null }),
-                        ] }) }, `game_mod_config_${config.id}`));
+            if (modConfigsData) {
+                if (modConfigWarnings.length > 0) {
+                    modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { ...warnTextStyle, whiteSpace: "pre-wrap" }, children: modConfigWarnings.join("\n") }) }, "game_mod_config_warnings"));
+                }
+                if (modConfigItems.length === 0 && !modConfigsError && !modConfigsLoading) {
+                    modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.75 }, children: "未发现可编辑配置（BepInEx/config、SMAPI Mods/*/config.json、MelonLoader Preferences 等）。" }) }, "game_mod_config_empty"));
+                }
+                for (const config of modConfigItems) {
+                    const configFormat = gameModConfigFormatLabel(config.format);
+                    const configSize = formatBytesText(config.size_bytes);
+                    const configScopeName = config.scope === "mod" ? String(config.mod_name || config.mod_id || "").trim() : "";
+                    const configMtime = config.mtime !== "" && config.mtime !== undefined && config.mtime !== null ? formatBackupTimeText(config.mtime) : "";
+                    modConfigRows.push(_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { className: "fdc-mod-config-item", style: { ...cardStyle, gap: "6px" }, children: [
+                                _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", minWidth: 0 }, children: [
+                                        _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "13px", fontWeight: 700, minWidth: 0, wordBreak: "break-word" }, children: config.name }),
+                                        config.editable ? null : (_local_SP_JSX.jsx("span", { style: baseBadgeStyle, children: "只读" })),
+                                    ] }),
+                                _local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.45 }, children: [
+                                        _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "相对路径：" }),
+                                        _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { minWidth: 0, wordBreak: "break-all", opacity: 0.86 }, children: config.path || "-" }),
+                                    ] }),
+                                _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", fontSize: "11px", lineHeight: 1.45 }, children: [
+                                        _local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "格式：" }),
+                                        _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: chipTextStyle, children: configFormat }),
+                                        _local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "大小：" }),
+                                        _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { opacity: 0.86 }, children: configSize }),
+                                        _local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "作用域：" }),
+                                        configScopeName
+                                            ? (_local_SP_JSX.jsxs("span", { style: chipTextStyle, children: [_local_SP_JSX.jsx("span", { children: "Mod" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: configScopeName })] }))
+                                            : (_local_SP_JSX.jsx("span", { style: chipTextStyle, children: "全局" })),
+                                        _local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "备份数：" }),
+                                        _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { opacity: 0.86 }, children: String(config.backup_count) }),
+                                        configMtime ? (_local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [_local_SP_JSX.jsx("span", { style: { opacity: 0.72 }, children: "修改时间：" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { opacity: 0.86 }, children: configMtime })] })) : null,
+                                    ] }),
+                                _local_SP_JSX.jsx(DFL.Focusable, { className: "fdc-mod-config-actions", "flow-children": "row", style: { display: "flex", flexWrap: "wrap", gap: "8px" }, children: config.editable ? (_local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-config-edit", onClick: () => openModConfigEditor(config), disabled: modConfigsLoading, style: buttonStyle, children: "编辑" })) : null }),
+                            ] }) }, `game_mod_config_${config.id}`));
+                }
             }
         }
     }
@@ -14884,7 +14900,7 @@ const LIBRARY_CSS = `
 .fdc-poster-fallback { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 900; color: rgba(242,246,251,.8); }
 .fdc-detail-installed { top: 8px; right: 8px; }
 .fdc-detail-info { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-.fdc-detail-eyebrow { font-size: 10px; font-weight: 800; letter-spacing: 1.4px; color: var(--fdc-accent); text-transform: uppercase; }
+.fdc-detail-eyebrow { font-size: 10px; font-weight: 800; letter-spacing: 0.6px; color: var(--fdc-accent); }
 .fdc-detail-title { font-size: clamp(22px, 3.4vw, 34px); line-height: 1.08; font-weight: 900; word-break: break-word; }
 .fdc-detail-subtitle { font-size: 13px; color: #b7c4d0; word-break: break-word; }
 .fdc-detail-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }

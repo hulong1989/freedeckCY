@@ -1,3 +1,12 @@
+## v0.58.28
+
+- **Detail eyebrow brand casing fix**: `.fdc-detail-eyebrow`'s `text-transform: uppercase` displayed "FreedeckCY 游戏库" as "FREEDECKCY 游戏库"; removed uppercase and changed letter-spacing 1.4px → 0.6px.
+- **Chinese-mode confirmation modal i18n fix**: `translateString()` now checks the current language first (dictionary lookup only in `en` mode; pass-through otherwise), fixing ConfirmModal / showModal titles, descriptions and buttons that were translated to English or mixed Chinese/English in Chinese mode (e.g. the backup restore "确认执行备份恢复？" dialog: English title/description/Cancel, Chinese 继续). English mode is unchanged.
+- **Uninstalled-game Mod area fix**: when the game is not installed, the Mod list / Mod config files are no longer requested (no red "Failed to load Mod list: game not installed" + retry and no "No mods yet" empty state); only friendly hints are shown and the "Show Mod config files" button is hidden. Requests resume after installation. Installed-state list / editor / error-retry behavior is unchanged.
+- Added `tests/ui/i18n_language_harness.cjs` (31 checks), an uninstalled Mod-section harness scenario (25 checks) and static contract tests.
+- Docs synced to Web **1.84.0** (bundled link-health checker / server-side link-health scheduling); full pytest on Python 3.12.14 and 3.14.11: **4754 passed / 10 skipped** (+3 vs. 0.58.27); rebuilt `dist/index.js` and repackaged the x86_64 / arm64 zips.
+- **Steam Deck device regression (0.58.27 → 0.58.28)**: re-verified library, search, detail page, link-health tags, all 8 settings tabs, backup & migration and Mod area hints on SteamOS 3.9.8 / Decky Loader 4.0.0; 0.58.28 confirmed on-device with the corrected eyebrow casing and complete Chinese modal text.
+
 ## v0.58.27
 
 - **User-visible brand unified as `FreedeckCY`**: QAM title / settings and library headings, all toast and panel titles, the web library and login bridge pages, diagnostics bundle title, `plugin.json` / `package.json` descriptions, and README / docs / CHANGELOG display text now use `FreedeckCY`. The `plugin.json` `name`, `manifest.name` in `src/index.tsx`, the `name` returned by `definePlugin`, and the self-update `utilities/install_plugin` name argument are now `FreedeckCY` (`author` / `tags` / `image` unchanged).

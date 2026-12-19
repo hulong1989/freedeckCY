@@ -172,6 +172,11 @@ function replacePhrases(value: string, keys: string[]): string {
 }
 
 export function translateString(value: string): string {
+    // 词典方向是「中文 → 英文」。中文模式下必须原样返回：弹窗/toast/面板标题等许多
+    // 调用点直接调用 translateString(中文)，若不看语言就会把中文界面翻成英文（或中英混排）。
+    // 英文模式仍按下方词典/动态模板翻译。
+    if (getLanguage() !== "en")
+        return value;
     if (!value || !CJK.test(value))
         return value;
     const exact = EN[value];

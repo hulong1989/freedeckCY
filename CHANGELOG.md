@@ -1,3 +1,12 @@
+## v0.58.28
+
+- **详情页 eyebrow 品牌大小写修复**：`.fdc-detail-eyebrow` 的 `text-transform: uppercase` 会把「FreedeckCY 游戏库」显示为「FREEDECKCY 游戏库」；移除 uppercase 并将字距 1.4px 调为 0.6px，恢复品牌大小写。
+- **中文模式确认弹窗 i18n 修复**：`translateString()` 增加语言门控（仅 `en` 模式查词典，其余语言原样返回），修复中文模式下 ConfirmModal / showModal 的标题、说明、按钮被翻成英文或中英混排（如备份恢复「确认执行备份恢复？」弹窗：标题/说明/取消是英文、继续是中文）；英文模式行为不变。
+- **未安装游戏 Mod 区提示修复**：未安装时不再请求 Mod 列表 / Mod 配置文件（不再显示红色「读取 Mod 列表失败：游戏未安装…」+ 重试，也不显示「还没有 Mod」空态），只显示友好提示并隐藏「展开 Mod 配置文件」；安装后自动重新请求。保留已安装状态的列表/编辑/错误重试逻辑。
+- 新增 `tests/ui/i18n_language_harness.cjs`（31 checks）与未安装 Mod 区 harness 场景（25 checks）及静态契约测试。
+- 文档同步 Web **1.84.0**（内置链接健康 checker / 服务端链接健康定时检查）；Python 3.12.14 与 3.14.11 全量 pytest 均为 **4754 passed / 10 skipped**（较 0.58.27 +3 条）；重编 `dist/index.js`，重打 x86_64 / arm64 发布包。
+- **Steam Deck 真机回归（0.58.27 → 0.58.28）**：SteamOS 3.9.8 / Decky Loader 4.0.0 上复核游戏库、搜索、详情页、链接健康标签、设置 8 个 tab、备份与迁移与 Mod 区提示；0.58.28 实机确认 eyebrow 正常大小写、确认弹窗中文完整。
+
 ## v0.58.27
 
 - **用户可见品牌统一为 `FreedeckCY`**：QAM 标题/设置与游戏库页面标题、全部 toast 与面板标题、Web 游戏库与登录桥接页、诊断包标题、`plugin.json` / `package.json` 描述、README / docs / CHANGELOG 中的展示品牌统一写作 `FreedeckCY`；`plugin.json` 的 `name`、`src/index.tsx` 的 `manifest.name`、`definePlugin` 返回的 `name` 与自更新 `utilities/install_plugin` 的 name 参数同步改为 `FreedeckCY`（`author` / `tags` / `image` 未改）。

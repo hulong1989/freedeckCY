@@ -33,7 +33,10 @@ translateString() 兜底后仍残留中文的界面字面量）。这些缺口�
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import shutil
+import subprocess
 import warnings
 from dataclasses import dataclass
 from functools import lru_cache
@@ -1498,6 +1501,94 @@ def test_index_tsx_language_chooser_and_useLanguage_wiring() -> None:
     assert source.count("translateString(") >= 40, "translateString() 显式调用过少，检查 i18n 接线是否被移除"
     _require(source, r"next\.title\s*=\s*translateString\(", "toaster.title 翻译")
     _require(source, r"next\.body\s*=\s*translateString\(", "toaster.body 翻译")
+
+
+# ---------------------------------------------------------------------------
+# 3.5) translateString 语言门控（v0.58.28：中文模式弹窗/ toast 不再中英混排）
+# ---------------------------------------------------------------------------
+
+I18N_LANGUAGE_HARNESS = REPO_ROOT / "tests" / "ui" / "i18n_language_harness.cjs"
+
+
+def _find_node() -> str | None:
+    candidates = []
+    which = shutil.which("node")
+    if which:
+        candidates.append(which)
+    candidates.extend(["/usr/local/bin/node", "/opt/homebrew/bin/node"])
+    try:
+        candidates.extend(str(p) for p in Path.home().glob(".dsh/dsh-runtimes/*/dependencies/node/bin/node"))
+    except OSError:
+        pass
+    for candidate in candidates:
+        path = Path(candidate)
+        if path.is_file() and os.access(str(path), os.X_OK):
+            return str(path)
+    return None
+
+
+def _typescript_available() -> bool:
+    candidates = [REPO_ROOT / "node_modules" / "typescript"]
+    pnpm_dir = REPO_ROOT / "node_modules" / ".pnpm"
+    if pnpm_dir.is_dir():
+        candidates.extend(p / "node_modules" / "typescript" for p in pnpm_dir.iterdir() if p.name.startswith("typescript@"))
+    candidates.extend([Path("/tmp/fdc-build/node_modules/typescript"), Path("/private/tmp/fdc-build/node_modules/typescript")])
+    return any((candidate / "lib" / "typescript.js").is_file() or (candidate / "package.json").is_file() for candidate in candidates)
+
+
+NODE = _find_node()
+
+
+def test_translate_string_is_language_gated_for_chinese_mode() -> None:
+    """translateString() 入口必须先看语言：非英文模式原样返回，英文模式才查词典。
+
+    0.58.27 真机：中文模式下「确认执行备份恢复？」弹窗标题/说明全英文、按钮 继续 + Cancel
+    中英混排；根因是 ConfirmModal/showModal 调用点普遍直接调用 translateString(中文)
+    （例如 strTitle: translateString("确认执行备份恢复？")），而旧 translateString
+    不看 getLanguage() 就查 EN 词典。门控加在 translateString() 入口即可覆盖全部调用点。
+    """
+    source = _read_text(I18N_TS)
+    start = source.find("export function translateString(")
+    assert start != -1, "缺少 translateString()"
+    end = source.find("\n}\n", start)
+    assert end != -1, "translateString() 未正常结束"
+    function_body = source[start:end]
+    gate = 'if (getLanguage() !== "en")'
+    assert gate in function_body, "translateString() 缺少 getLanguage() !== \"en\" 语言门控"
+    assert function_body.index(gate) < function_body.index("const exact = EN[value]"), (
+        "语言门控必须在查词典（const exact = EN[value]）之前"
+    )
+    assert re.search(r'if \(getLanguage\(\) !== "en"\)\s*\n\s*return value;', function_body), (
+        "中文模式必须原样 return value"
+    )
+    # 既有英文词典/动态模板兜底不能丢（英文模式行为不变）。
+    for marker in ("translatePatterns", "RAW_PHRASE_KEYS", "PHRASE_KEYS"):
+        assert marker in function_body, f"translateString() 丢失英文翻译兜底 {marker}"
+    # 修改发生在 i18n.ts，而不是逐个调用点加语言判断（调用点仍保持统一写法）。
+    index_source = _read_text(INDEX_TSX)
+    assert 'strTitle: translateString("确认执行备份恢复？")' in index_source
+    assert 'strCancelButtonText: translateString("取消")' in index_source
+
+
+@pytest.mark.skipif(NODE is None, reason="node executable not available")
+@pytest.mark.skipif(not I18N_LANGUAGE_HARNESS.is_file(), reason="tests/ui/i18n_language_harness.cjs missing")
+def test_i18n_language_harness() -> None:
+    """行为 harness：真实执行 i18n.ts，验证中文保留原样 / 英文照常翻译 / 切回中文恢复。"""
+    if not _typescript_available():
+        pytest.skip("typescript package not installed (harness transpiles src/i18n.ts)")
+    result = subprocess.run(
+        [NODE, str(I18N_LANGUAGE_HARNESS)],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if result.returncode != 0:
+        raise AssertionError(
+            "i18n language harness failed\n"
+            f"--- stdout ---\n{result.stdout}\n--- stderr ---\n{result.stderr}"
+        )
+    assert "I18N_LANGUAGE_HARNESS_OK" in result.stdout, result.stdout
 
 
 # ---------------------------------------------------------------------------
