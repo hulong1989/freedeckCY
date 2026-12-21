@@ -173,6 +173,23 @@ def test_unknown_or_malformed_statuses_are_dropped(status: Any) -> None:
     assert catalog_health_client.normalize_health_item(_item("t", status)) is None
 
 
+def test_missing_pwd_status_is_kept_and_not_dropped() -> None:
+    """Web 1.85.2 起 checker 会输出 missing_pwd；客户端必须保留该合法状态，不能当未知状态丢弃。"""
+    assert "missing_pwd" in catalog_health_client.HEALTH_STATUSES
+    raw = _item("b", "missing_pwd", error="链接可打开，但目录缺少提取码", url="https://secret.example/x")
+    item = catalog_health_client.normalize_health_item(raw)
+    assert item == {
+        "server": "b",
+        "status": "missing_pwd",
+        "checked_at": "2026-12-17T10:00:00Z",
+        "imported_at": 1797000000,
+    }
+    assert "error" not in item and "url" not in item
+    assert catalog_health_client.normalize_status(" MIssing_PWD ") == "missing_pwd"
+    items = catalog_health_client.normalize_health_items([_item("b", "missing_pwd"), _item("t", "ok")])
+    assert [entry["status"] for entry in items] == ["missing_pwd", "ok"]
+
+
 def test_normalize_health_item_only_keeps_four_contract_fields() -> None:
     raw = _item(
         "t",

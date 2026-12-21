@@ -5,7 +5,8 @@
 2. 打开详情按 providerOptions 的不同 game_id 去重、最多 12 个并发查询，带 12s 超时；
    切游戏/卸载用请求序号 + cancelled 防串台；失败静默（catch 返回空 items）；
 3. server / provider / provider_label → 天翼/百度/夸克/迅雷 的健壮映射；
-   9 种状态 → 链接正常 / 提取码未验证 / 可能失效（按严重度） / 未检测 的文案与色系；
+   10 种状态（含 Web 1.85.2 的 missing_pwd）→ 链接正常 / 提取码未验证 / 缺少提取码 /
+   可能失效（按严重度） / 未检测 的文案与色系；
 4. 仅当用户未手动点选、默认源为「可能失效」且存在 ok/alive_pwd_unverified 时自动
    改选第一个健康源；手动点选（handleSelectProvider）后不再自动覆盖；
 5. 安装按钮仍用 activeProvider.game_id 且不被健康状态禁用；文案/时间/提示 key 都已
@@ -40,6 +41,7 @@ CJK_RE = re.compile(r"[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]")
 NEW_I18N_KEYS = {
     "链接正常": "Link OK",
     "提取码未验证": "Passcode unverified",
+    "缺少提取码": "Missing passcode",
     "可能失效": "May be invalid",
     "未检测": "Not checked",
     "检测中...": "Checking...",
@@ -50,7 +52,7 @@ NEW_I18N_KEYS = {
 }
 
 HEALTHY_STATUSES = {"ok", "alive_pwd_unverified"}
-BAD_STATUSES = {"dead", "error", "empty", "pwd_invalid", "blocked"}
+BAD_STATUSES = {"dead", "error", "empty", "pwd_invalid", "missing_pwd", "blocked"}
 WARN_RISK_STATUSES = {"unknown", "unsupported"}
 
 
@@ -237,6 +239,7 @@ def test_status_labels_tones_and_hints(source: str) -> None:
     fn = _top_level_block(source, "sourceHealthStatusMeta")
     assert 'label: "链接正常"' in fn and 'tone: "ok"' in fn
     assert 'label: "提取码未验证"' in fn and 'tone: "warn"' in fn
+    assert 'label: "缺少提取码"' in fn and 'status: "missing_pwd"' in fn
     assert 'label: "可能失效"' in fn
     assert 'tone: SOURCE_HEALTH_BAD_STATUSES.includes(key) ? "bad" : "warn"' in fn
     assert 'label: "未检测"' in fn and 'tone: "unchecked"' in fn
@@ -247,6 +250,22 @@ def test_status_labels_tones_and_hints(source: str) -> None:
     assert '当前来源可能失效，建议切换到：' in source
     assert '"data-source-health-hint"' in source
     assert 'showSourceHealthAutoHint ? "auto" : (showSourceHealthSwitchHint ? "switch" : "")' in source
+
+
+def test_missing_pwd_status_is_known_risk_source(source: str) -> None:
+    """Web 1.85.2 新增 missing_pwd：合法且为风险源，不能落进「未检测」未知兜底。"""
+    assert "missing_pwd" in catalog_health_client.HEALTH_STATUSES, "后端状态白名单缺 missing_pwd"
+    fn = _top_level_block(source, "sourceHealthStatusMeta")
+    assert 'if (key === "missing_pwd")' in fn, "missing_pwd 必须有显式映射分支"
+    assert (
+        'return { status: "missing_pwd", label: "缺少提取码", tone: "bad", healthy: false, risk: true };'
+        in fn
+    ), "missing_pwd 应映射为「缺少提取码」红色风险源（非健康、可触发自动选源）"
+    bad = re.search(r"const SOURCE_HEALTH_BAD_STATUSES = \[([^\]]*)\];", source)
+    assert bad, "缺少 SOURCE_HEALTH_BAD_STATUSES"
+    assert '"missing_pwd"' in bad.group(1), "missing_pwd 必须进入 BAD_STATUSES（tone=bad）"
+    # 未知状态仍走「未检测」兜底，而不是被误当成 missing_pwd。
+    assert 'return { status: "unchecked", label: "未检测", tone: "unchecked", healthy: false, risk: false };' in fn
 
 
 def test_auto_pick_only_when_default_risky_and_no_manual_selection(source: str, detail_source: str) -> None:

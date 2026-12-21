@@ -145,7 +145,7 @@ def test_config_editor_payloads_match_backend_contract(editor_modal: str) -> Non
 def test_auto_update_check_constants_and_session_state(source: str, game_mod: str) -> None:
     assert "const MOD_UPDATE_AUTO_CHECK_INTERVAL_MS = 5 * 60 * 1000;" in source
     assert 'const modUpdateAutoCheckSession = { gameId: "", checkedAt: 0 };' in source
-    for token in ("modUpdateAutoCheckRef", "modUpdateSeqRef", "modUpdateGameRef", "modUpdateMountedRef"):
+    for token in ("modUpdateAutoCheckRef", "modUpdateSeqRef", "modSectionMountedRef", "modSectionGameRef", "modSectionInstalledRef"):
         assert token in game_mod, f"缺少自动检查守卫 {token}"
     assert "modUpdateAutoCheckSession.gameId = requestGameId;" in game_mod
     assert "modUpdateAutoCheckSession.checkedAt = Date.now();" in game_mod
@@ -176,7 +176,9 @@ def test_auto_update_check_effect_is_guarded_and_silent(game_mod: str) -> None:
     refresh_end = game_mod.find("\n    const doUpdateOneMod = SP_REACT.useCallback", refresh_start)
     assert refresh_end != -1, "找不到 refreshModUpdates 结束位置"
     refresh = game_mod[refresh_start:refresh_end]
-    assert "if (!modUpdateMountedRef.current || modUpdateSeqRef.current !== requestSeq || modUpdateGameRef.current !== requestGameId)" in refresh
+    assert "if (!isCurrentModSectionRequest(modUpdateSeqRef, requestSeq, requestGameId))" in refresh, (
+        "refreshModUpdates 必须用统一守卫（挂载 + 游戏 + 安装态 + 序号）丢弃旧响应"
+    )
     assert "modUpdateSeqRef.current = requestSeq;" in refresh
     assert "if (manual) {" in refresh
     assert "toastError(err);" in refresh
@@ -212,11 +214,67 @@ def test_manual_update_check_remains_available(source: str, game_mod: str) -> No
 
 
 def test_game_switch_resets_auto_check_state(game_mod: str) -> None:
+    """R4：游戏切换 / 安装态变化先作废旧请求并重置状态，且声明在自动加载 effect 之前。"""
     assert "modUpdateAutoCheckRef.current = false;" in game_mod
     assert "modUpdateSeqRef.current += 1;" in game_mod
-    assert "modUpdateGameRef.current = gameId;" in game_mod
-    assert "modUpdateMountedRef.current = false;" in game_mod
+    assert "modSectionGameRef.current = gameId;" in game_mod
+    assert "modSectionInstalledRef.current = Boolean(installed);" in game_mod
+    assert "modSectionMountedRef.current = false;" in game_mod
     assert "setModAutoCheckState(\"\");" in game_mod
+    reset_at = game_mod.index("// 游戏切换 / 安装态变化（v0.58.31）")
+    load_effect_at = game_mod.index("SP_REACT.useEffect(() => {\n        void load();\n    }, [load]);")
+    assert reset_at < load_effect_at, "重置 / 失效 effect 必须先于自动加载 effect 声明（先作废旧请求，再发新请求）"
+    assert "}, [gameId, installed]);" in game_mod[reset_at:load_effect_at]
+
+
+def test_game_mod_loaders_use_unified_request_guard(game_mod: str) -> None:
+    """R4：所有 Mod 区 loader 都按「序号 + 挂载 + 游戏 + 安装态」丢弃迟到旧响应。"""
+    for token in (
+        "const modSectionMountedRef = SP_REACT.useRef(true);",
+        "const modSectionGameRef = SP_REACT.useRef(gameId);",
+        "const modSectionInstalledRef = SP_REACT.useRef(Boolean(installed));",
+        "const isCurrentModSectionRequest = (seqRef, requestSeq, requestGameId) => modSectionMountedRef.current",
+    ):
+        assert token in game_mod, f"缺少统一请求守卫 {token}"
+    assert "&& modSectionInstalledRef.current" in game_mod
+    assert "&& modSectionGameRef.current === requestGameId" in game_mod
+    assert "&& seqRef.current === requestSeq;" in game_mod
+    for ref in (
+        "modListSeqRef",
+        "modLoaderSeqRef",
+        "modDepsSeqRef",
+        "modGameUpdateSeqRef",
+        "modBackupsSeqRef",
+        "modNativeSeqRef",
+        "modConfigsSeqRef",
+        "modUpdateSeqRef",
+    ):
+        assert f"const {ref} = SP_REACT.useRef(0);" in game_mod, f"缺少请求序号 {ref}"
+        assert f"isCurrentModSectionRequest({ref}, requestSeq, requestGameId)" in game_mod, (
+            f"{ref} 未使用统一守卫校验旧响应"
+        )
+    # 每个 loader 都捕获请求快照（requestSeq + requestGameId），且 success / catch / finally 都校验。
+    for marker in (
+        "const load = SP_REACT.useCallback",
+        "const loadModConfigs = SP_REACT.useCallback",
+        "const loadLoader = SP_REACT.useCallback",
+        "const loadDependencies = SP_REACT.useCallback",
+        "const refreshGameModUpdate = SP_REACT.useCallback",
+        "const loadBackups = SP_REACT.useCallback",
+        "const loadNativeMods = SP_REACT.useCallback",
+    ):
+        start = game_mod.index(marker)
+        next_callback = game_mod.find("SP_REACT.useCallback", start + len(marker))
+        body = game_mod[start : next_callback if next_callback != -1 else len(game_mod)]
+        assert "isCurrentModSectionRequest(" in body, f"{marker} 缺少旧响应守卫"
+        assert "const requestSeq = " in body and "const requestGameId = gameId;" in body, (
+            f"{marker} 未捕获请求快照"
+        )
+        assert body.count("isCurrentModSectionRequest(") >= 3, f"{marker} success / catch / finally 都需校验"
+    # 未安装 / 切游戏 / 卸载：失效在飞请求、卸载后不再 setState。
+    assert "modListSeqRef.current += 1;" in game_mod
+    assert "modConfigsSeqRef.current += 1;" in game_mod
+    assert "modSectionMountedRef.current = false;" in game_mod
 
 
 # ---------------------------------------------------------------------------
@@ -235,21 +293,23 @@ def test_mod_section_skips_requests_when_game_not_installed(game_mod: str) -> No
     assert "const [loading, setLoading] = SP_REACT.useState(Boolean(gameId) && Boolean(installed));" in game_mod
     assert (
         'if (!gameId || !installed) {\n'
+        '            modListSeqRef.current += 1;\n'
         '            setLoading(false);\n'
         '            setError("");\n'
         '            setData(null);\n'
         '            return;\n'
         '        }'
-    ) in game_mod, "Mod 列表 load() 未安装时必须在请求前 early return"
+    ) in game_mod, "Mod 列表 load() 未安装时必须在请求前 early return，并作废在飞旧请求"
     assert (
         'if (!gameId || !installed) {\n'
+        '            modConfigsSeqRef.current += 1;\n'
         '            setModConfigsLoading(false);\n'
         '            setModConfigsError("");\n'
         '            setModConfigsData(null);\n'
         '            modConfigsDataRef.current = null;\n'
         '            return;\n'
         '        }'
-    ) in game_mod, "Mod 配置 loadModConfigs() 未安装时必须在请求前 early return"
+    ) in game_mod, "Mod 配置 loadModConfigs() 未安装时必须在请求前 early return，并作废在飞旧请求"
     assert (
         'const toggleModConfigs = SP_REACT.useCallback(() => {\n'
         '        if (!gameId || !installed)\n'

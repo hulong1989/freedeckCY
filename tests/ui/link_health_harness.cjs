@@ -972,6 +972,12 @@ function scenarioPureHelpers() {
     assertEqual(alive.label, '提取码未验证', 'alive label');
     assertEqual(alive.tone, 'warn', 'alive tone');
     assertEqual(alive.healthy, true, 'alive counts as healthy alternative');
+    const missingPwd = mod.sourceHealthStatusMeta('missing_pwd');
+    assertEqual(missingPwd.status, 'missing_pwd', 'missing_pwd keeps its own status key');
+    assertEqual(missingPwd.label, '缺少提取码', 'missing_pwd label');
+    assertEqual(missingPwd.tone, 'bad', 'missing_pwd tone is bad (not unchecked/warn)');
+    assertEqual(missingPwd.healthy, false, 'missing_pwd is not healthy');
+    assertEqual(missingPwd.risk, true, 'missing_pwd counts as risk');
     for (const status of ['dead', 'error', 'empty', 'pwd_invalid', 'blocked']) {
         const meta = mod.sourceHealthStatusMeta(status);
         assertEqual(meta.label, '可能失效', `${status} label is 可能失效`);
@@ -1024,6 +1030,8 @@ function scenarioPureHelpers() {
         { gameId: 'g3', items: [healthItem('q', 'alive_pwd_unverified')] },
     ];
     assert(mod.sourceHealthAutoPick([opt1, opt2, opt3], healthOkFirst) === opt2, 'auto-pick prefers first healthy (ok before alive) by option order');
+    assert(mod.sourceHealthAutoPick([opt1, opt2], [{ gameId: 'g1', items: [healthItem('t', 'missing_pwd')] }, { gameId: 'g2', items: [healthItem('b', 'ok')] }]) === opt2, 'missing_pwd default is risky and auto-switches to a healthy source');
+    assertEqual(mod.sourceHealthAutoPick([opt1, opt2], [{ gameId: 'g1', items: [healthItem('t', 'dead')] }, { gameId: 'g2', items: [healthItem('b', 'missing_pwd')] }]), null, 'missing_pwd alternative is not a healthy source');
     assertEqual(mod.sourceHealthAutoPick([opt1, opt2], [{ gameId: 'g1', items: [healthItem('t', 'ok')] }, { gameId: 'g2', items: [healthItem('b', 'dead')] }]), null, 'healthy default → no auto-pick');
     assertEqual(mod.sourceHealthAutoPick([opt1, opt2], [{ gameId: 'g1', items: [] }, { gameId: 'g2', items: [healthItem('b', 'ok')] }]), null, 'untracked default → no auto-pick');
     assertEqual(mod.sourceHealthAutoPick([opt1, opt2], [{ gameId: 'g1', items: [healthItem('t', 'dead')] }, { gameId: 'g2', items: [healthItem('b', 'dead')] }]), null, 'no healthy alternative → no auto-pick');
@@ -1113,6 +1121,49 @@ async function scenarioHealthTimeoutIsSilent() {
 }
 
 // ---------------------------------------------------------------------------
+// 8. Web 1.85.2 新增 missing_pwd：保留标签「缺少提取码」并作为风险源参与自动选源
+// ---------------------------------------------------------------------------
+
+async function scenarioMissingPwdStatus() {
+    const app = createApp({
+        get_tianyi_catalog_link_health: (payload) => {
+            if (payload.game_id === 't-123') return healthOk('t-123', [healthItem('t', 'missing_pwd')]);
+            if (payload.game_id === 'b-123') return healthOk('b-123', [healthItem('b', 'missing_pwd')]);
+            return healthOk('q-123', [healthItem('q', 'ok')]);
+        },
+    });
+    const item = makeItem({
+        providers: [
+            providerOpt('t-123', 't', 'tianyi', '天翼云盘'),
+            providerOpt('b-123', 'b', 'baidu', '百度网盘'),
+            providerOpt('q-123', 'q', 'quark', '夸克网盘'),
+        ],
+    });
+    const runtime = mountDetail(app, makeProps(app, item));
+    await settle([runtime]);
+    const tButton = sourceButtonByLabel(runtime, '天翼云盘');
+    const bButton = sourceButtonByLabel(runtime, '百度网盘');
+    const qButton = sourceButtonByLabel(runtime, '夸克网盘');
+    assert(tButton && bButton && qButton, 'three provider buttons rendered');
+    assertEqual(tButton.props['data-source-health'], 'missing_pwd', 't missing_pwd attribute mapped (not dropped)');
+    assertEqual(bButton.props['data-source-health'], 'missing_pwd', 'b missing_pwd attribute mapped');
+    assertEqual(sourceHealthLabel(tButton), '缺少提取码', 'missing_pwd shows 缺少提取码');
+    assertEqual(sourceHealthLabel(bButton), '缺少提取码', 'second missing_pwd shows 缺少提取码');
+    assertEqual(sourceHealthLabel(qButton), '链接正常', 'q ok shows 链接正常');
+    assert(findByClass(tButton, 'fdc-source-health-bad').length === 1, 'missing_pwd uses bad tone class');
+    assert(findByClass(tButton, 'fdc-source-health-unchecked').length === 0, 'missing_pwd is not treated as unchecked');
+    // 默认源 missing_pwd（风险）+ 百度 missing_pwd（非健康）→ 自动切到第三个健康源夸克。
+    const activeAfterHealth = activeSource(runtime);
+    assert(activeAfterHealth && textOf(activeAfterHealth).includes('夸克网盘'), 'auto-pick skips missing_pwd alternatives and picks the healthy source');
+    assertEqual(activeAfterHealth.props['data-source-health'], 'ok', 'auto-picked source is healthy');
+    assert(hasText(runtime.tree, '已优先选择更健康的下载源'), 'auto-pick hint shown for a missing_pwd default source');
+    assertEqual(healthHint(runtime).props['data-source-health-hint'], 'auto', 'hint kind is auto');
+    assertEqual(installLabel(runtime), '安装（夸克网盘）', 'install label follows auto-picked healthy provider');
+    assert(textOf(tButton).includes('选择此源'), 'missing_pwd source is not marked selected');
+    runtime.unmount();
+}
+
+// ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
 
@@ -1124,6 +1175,7 @@ const SCENARIOS = [
     ['pure helpers: mapping / status / auto-pick / ids / time / envelope', scenarioPureHelpers],
     ['single-provider fallback request + install', scenarioSingleProviderFallback],
     ['health timeout degrades silently', scenarioHealthTimeoutIsSilent],
+    ['missing_pwd: 缺少提取码 label + risk + auto-pick skips it', scenarioMissingPwdStatus],
 ];
 
 (async () => {

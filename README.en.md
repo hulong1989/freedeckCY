@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **About this project**: FreedeckCY is a derivative fork of [Freedeck](https://github.com/panyiwei-home/Freedeck);
-> its version numbers start at **0.1.0** and are currently at **0.58.30**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
+> its version numbers start at **0.1.0** and are currently at **0.58.31**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
 > Differences from upstream (already aligned / stronger here / not adopted) are documented in [docs/ARCHITECTURE.en.md](docs/ARCHITECTURE.en.md) §13.
 >
 > Community: see Issues / Discussions
@@ -18,14 +18,15 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 
 > **Brand note (v0.58.27)**: the user-visible name is now **FreedeckCY**; technical identifiers (repo name/URL, env vars, data dirs, cloud-save root, UA, routes, zip top-level dir and release asset names) remain `freedeckCY`. The plugin directory stays `freedeckCY/`, while `plugin.json` `name` is `FreedeckCY`; see [CHANGELOG.en.md](CHANGELOG.en.md) v0.58.27 for the ≤v0.58.26 upgrade note.
 
-## Latest Platform Compatibility (v0.58.30)
+## Latest Platform Compatibility (v0.58.31)
 
+- **v0.58.31 audit backlog fixes**: changing the "backup path" now immediately invalidates the old restore plan / inspect result / errors and disables execution until a new plan is generated; every Mod-area loader (list / loader / dependencies / game update / backups / native mods / configs) shares a sequence + mounted + game + installed guard so stale responses never overwrite after switching games, uninstalling, reinstalling or unmounting; the Mod config editor gets an always-visible top Close button and Escape fallback, and the other market / config modals share `useFdcModalEscape` (ownerDocument + input guard + stacking + cleanup + busy protection); Steam Workshop local timeout / fallback / status text is translated in English while backend dynamic Chinese errors stay verbatim; synced the new `missing_pwd` health status from Web 1.85.2 (pending deployment) ("Missing passcode", red risk source skipped by auto-pick).
 - **v0.58.30 audit fixes**: English backup-restore confirmation no longer mixes Chinese fragments; Steam Workshop result rows show Mod titles; stale list/detail request races fixed; footer action descriptions (Esc Close, etc.) are translated correctly in English.
 - **Steam Workshop modal dismiss fix (v0.58.30)**: the `SteamWorkshopModal` root Focusable now has `onCancel` (B/Back closes); an always-visible Close button was added at the end of the header row; a window `keydown` Escape fallback is included (ignored inside inputs); other standalone market / config modal roots also get `onCancel`.
 - **Device-verified fixes (v0.58.28)**: the detail eyebrow is no longer forced to uppercase (brand casing restored); `translateString()` is now language-gated so Chinese-mode confirmation modals stay Chinese (English mode unchanged); uninstalled games no longer request Mod list/config data or show red load errors — friendly hints only.
 - **Display brand (v0.58.27)**: user-visible text now uses `FreedeckCY`; `plugin.json` `name`, the frontend `manifest.name`, the `name` returned by `definePlugin`, and the self-update `utilities/install_plugin` argument are `FreedeckCY`; `plugin_directory` and the settings/data directories remain `freedeckCY` (unaffected). **Upgrading from ≤v0.58.26**: the old built-in updater still calls the Decky installer with the old name; if the update stops, restart Decky Loader or reinstall the v0.58.27 zip via "Developer → Install plugin from file" and restart Decky Loader once. From v0.58.27 on, self-update uses the new name.
 - **SteamOS 3.9.8 + Decky Loader 4.0.0**: frontend dependencies upgraded to `@decky/ui 5.0.4` / `@decky/api 1.2.0` for the new ESModule Steam client; the loader API still connects with v2 and remains compatible with Decky 3.3.1 and 4.0.0. 18 `DFL.*` exports/nested members were statically audited, with safe fallbacks when `staticClasses` / `gamepadTabbedPageClasses` are missing or empty; not yet verified on a physical Deck.
-- **Python 3.14**: Decky 4.0.0 bundles Python 3.14.8; this repo passes **4768 passed / 10 skipped** on both Python 3.14.11 and 3.12.14; CI now runs a 3.12 + 3.14 matrix.
+- **Python 3.14**: Decky 4.0.0 bundles Python 3.14.8; this round passes **4789 passed / 10 skipped** on Python 3.12.14 (v0.58.30 previously passed 4768 passed / 10 skipped on both 3.14.11 and 3.12.14; Python 3.14 is not installed in this environment, so it was not re-run); CI runs a 3.12 + 3.14 matrix.
 - **Decky Plugin Store**: metadata, license, layout and checker adaptations are in place, but the plugin is **not submitted and not approved**; content-policy, AI/LLM and store-build runtime blockers remain. See [docs/STORE_SUBMISSION.md](docs/STORE_SUBMISSION.md) before submitting a PR.
 
 ## Overview
@@ -40,7 +41,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 - **Maintenance**: signed catalogs, game update detection, auto-update, diagnostics and backups.
 
 > Web: https://your-freedeckcy-server.example (catalog, submissions, accounts, cloud saves, community, covers and update delivery)
-> Current versions: plugin **0.58.30** / Windows **0.12.36** / Web **1.84.0**
+> Current versions: plugin **0.58.31** / Windows **0.12.36** / Web **1.85.1**
 
 > ⚠️ **Disclaimer**
 > This project collects game resource share links from the Internet; it constitutes **distribution of pirated resources**, violates cloud-drive terms of service, and involves copyright risk. The engineering work in this repository only covers dependencies, packaging, bug fixes, documentation and tests, and does **not recommend or endorse** deploying or using it on actual devices. Please support genuine copies.
@@ -58,13 +59,13 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 
 | | Description |
 |---|---|
-| Current version | **0.58.30** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
+| Current version | **0.58.31** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
 | Code baseline | Forked from upstream Freedeck's early version (0.2) dated 2026-02; upstream is no longer maintained |
-| Tests | **4768 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
+| Tests | **4789 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
 | CI | Python tests / UI build / frontend hooks scope check / x86_64 and aarch64 runtime smoke tests |
 | Data directory | `~/.local/share/freedeckCY/` (`state.json` permissions 0600, directory 0700) |
 | Game catalog data | **CSV is no longer synced to this repository**; clients/plugin fetch the Web catalog on first run (about 12k live entries, continuously updated) |
-| Web system | A separate project, not in this repository and not included in the plugin package; currently **Web 1.84.0** (game catalog, four cloud providers, accounts and cloud saves, community comments, cover proxy, plugin/Windows update delivery); the plugin only pulls and verifies the server CSV via `catalog_url` |
+| Web system | A separate project, not in this repository and not included in the plugin package; currently **Web 1.85.1** (game catalog, four cloud providers, accounts and cloud saves, community comments, cover proxy, plugin/Windows update delivery); the plugin only pulls and verifies the server CSV via `catalog_url` |
 
 ### Documentation Index
 
@@ -252,7 +253,7 @@ pnpm check:ui       # hooks dependency scope check
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q          # or make test; currently 4768 cases
+.venv/bin/pytest -q          # or make test; currently 4789 cases
 make check-ui                # frontend hooks scope check
 make doctor                  # environment diagnostics (read-only)
 make package-droiddeck       # ARM64 package
@@ -349,7 +350,7 @@ submissions/                Repository game submission JSON / schema
 py_modules/node_fallback/*.js                Node fallback scripts (share resolver, cloud-save upload; Python is the default)
 scripts/                    Runtime fetching/packaging/diagnostics/catalog validation/submission merging
 docs/                       Architecture/development/roadmap/DroidDeck
-tests/                      pytest cases (4768)
+tests/                      pytest cases (4789)
 CHANGELOG.md                Version changes
 Makefile                    runtime / package / package-droiddeck / test / check-ui / doctor / ...
 ```

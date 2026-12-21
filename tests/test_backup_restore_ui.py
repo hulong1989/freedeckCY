@@ -355,6 +355,42 @@ def test_overwrite_toggle_contract(source: str, tab_source: str) -> None:
     assert "plan: plan" in restore_fn
 
 
+def test_backup_path_edit_invalidates_plan_contract(source: str, tab_source: str, en_source: str) -> None:
+    """R1：改「备份包路径」必须清空旧计划 / 检查结果 / 错误并禁用执行，直到按新路径重新生成。"""
+    path_field = re.search(r'className: "fdc-backup-path"[^\n]*', tab_source)
+    assert path_field, "缺少备份包路径 TextField"
+    field_line = path_field.group(0)
+    assert "onChange: onBackupPathChange" in field_line, (
+        "路径输入 onChange 必须走失效旧计划的回调，不能只 setBackupDraft"
+    )
+    assert "setBackupDraft(getTextFieldValue(event))" not in field_line
+
+    path_fn = _callback_source(tab_source, "onBackupPathChange")
+    for needle in (
+        "if (exportBusy || backupBusy)",
+        "const next = getTextFieldValue(event);",
+        "if (next === backupDraft)",
+        "setBackupDraft(next);",
+        "const hadPlan = Boolean(backupPlan);",
+        "setBackupPlan(null);",
+        "setBackupInfo(null);",
+        "if (hadPlan)",
+        'setBackupPlanNotice("已修改备份包路径，请重新生成恢复计划。")',
+        'setBackupRestoreError("");',
+        "setBackupRestoreResult(null);",
+        'setBackupError("");',
+        'setBackupMessage("");',
+    ):
+        assert needle in path_fn, f"onBackupPathChange 缺少 {needle}"
+    assert "[backupBusy, backupDraft, backupPlan, exportBusy]" in path_fn
+
+    # 清空 plan 后执行按钮由 backupRestoreBlockedReason("no_plan") 禁用，不自动重生成。
+    assert 'const backupRestoreBlockedReason = backupRestorePlanBlockedReason(backupPlan) || (backupRestorePath ? "" : "no_path");' in tab_source
+    assert "修改路径后需重新生成恢复计划。" in tab_source
+    assert _has_en_key(en_source, "已修改备份包路径，请重新生成恢复计划。")
+    assert _has_en_key(en_source, "导出后可在这里看到实际路径；检查/生成计划也使用该路径。修改路径后需重新生成恢复计划。")
+
+
 def test_download_queue_effect_is_stable(tab_source: str) -> None:
     """顺手修复：loadDownloadQueue 依赖 queueBusy 导致 effect 解析后无限重拉；改为 ref 防重入 + 稳定依赖。"""
     assert "const queueBusyRef = SP_REACT.useRef(false);" in tab_source

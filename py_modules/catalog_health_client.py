@@ -49,7 +49,8 @@ MAX_MESSAGE_LENGTH = 200
 MAX_EPOCH_SECONDS = 4102444800  # 2100-01-01T00:00:00Z，防止异常大数进入 UI
 
 # 与 Web 公共契约及前端 GameDetailModal 状态映射保持一致。unknown/unsupported
-# 也属于“非健康、可能失效”的状态（具体颜色/文案由前端按严重度处理）。
+# 也属于“非健康、可能失效”的状态；missing_pwd（链接可打开但目录缺少提取码，
+# Web 1.85.2 起 checker 会输出）同样是合法状态，不能丢弃（具体颜色/文案由前端按严重度处理）。
 HEALTH_STATUSES = frozenset(
     {
         "ok",
@@ -57,6 +58,7 @@ HEALTH_STATUSES = frozenset(
         "empty",
         "error",
         "pwd_invalid",
+        "missing_pwd",
         "dead",
         "blocked",
         "unknown",

@@ -13,6 +13,12 @@ v0.58.29 修复（最小改动）：
    contentEditable 内不拦截，避免影响输入法/文本框）；
 4. 其它独立市场 / 配置 / 预览弹窗根 Focusable 同样补 onCancel（市场规模弹窗在忙碌时
    复用按钮的禁用语义；ModConfigEditor 复用 closeModal 的忙碌保护）。
+
+v0.58.31 统一补齐（R5）：
+5. 抽出 `useFdcModalEscape(rootRef, onClose)`：ownerDocument 优先 / window 兜底、输入框
+   守卫、onClose 变化重挂与卸载 cleanup；Steam 工坊与其它 9 个市场/配置/预览模态都复用。
+6. ModConfigEditor 增加首屏可见顶部「关闭」按钮（标题行末尾 + marginLeft:auto，根容器
+   padding 顶部 44px 避开 Steam 顶栏），并复用 closeModal 的 busyRef 忙碌保护。
 """
 
 from __future__ import annotations
@@ -86,25 +92,84 @@ def test_steam_workshop_has_always_visible_top_close(source: str) -> None:
     assert header_start < top_at, "顶部关闭按钮应位于 header 行内"
 
 
-def test_steam_workshop_escape_fallback_effect(source: str) -> None:
-    body = _slice_top_level(source, "function SteamWorkshopModal(")
+def test_shared_escape_helper_has_owner_document_input_guard_and_cleanup(source: str) -> None:
+    """统一 Escape 兜底 helper：真实 DOM 优先 ownerDocument、离线退回 window、输入框守卫、叠加栈、cleanup。"""
+    body = _slice_top_level(source, "function useFdcModalEscape(")
+    # 忙碌禁用取消时传 undefined → entry.onClose = null（不关闭但仍占住最上层）。
+    assert 'entryRef.current.onClose = typeof onClose === "function" ? onClose : null;' in body
     assert 'if (!event || (event.key !== "Escape" && event.key !== "Esc"))' in body
     # 插件代码在 SharedJSContext 的 window，而真实键盘事件在 Steam 大屏 document 上：
     # 必须优先挂 rootRef.current.ownerDocument，同时保留 window 兜底（离线 harness 无 DOM）。
     assert 'rootRef.current && rootRef.current.ownerDocument' in body
-    assert 'ownerDocument.addEventListener("keydown", onWorkshopKeyDown);' in body
-    assert 'ownerDocument.removeEventListener("keydown", onWorkshopKeyDown);' in body
-    assert 'window.addEventListener("keydown", onWorkshopKeyDown);' in body
-    assert 'window.removeEventListener("keydown", onWorkshopKeyDown);' in body
+    assert 'ownerDocument.addEventListener("keydown", onFdcModalKeyDown);' in body
+    assert 'ownerDocument.removeEventListener("keydown", onFdcModalKeyDown);' in body
+    assert 'window.addEventListener("keydown", onFdcModalKeyDown);' in body
+    assert 'window.removeEventListener("keydown", onFdcModalKeyDown);' in body
     # 输入类元素内不拦截，避免影响输入法/TextField 编辑。
     assert 'if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (target && target.isContentEditable))' in body
     assert 'event.preventDefault?.();' in body
     assert 'event.stopPropagation?.();' in body
-    assert '}, [onClose]);' in body, "Escape effect 需依赖 onClose 并在关闭回调变化时重挂"
-    # 注册在渲染前，且早于根 Focusable return。
-    assert body.index('window.addEventListener("keydown", onWorkshopKeyDown)') < body.index(
-        'return (SP_JSX.jsx(DFL.Focusable'
-    )
+    # 叠加弹窗：只有最上层（后挂载）的模态响应 Escape；同一事件只处理一次；卸载时出栈 + 注销监听。
+    assert "fdcModalEscapeStack.push(entry);" in body
+    assert "fdcModalEscapeStack[fdcModalEscapeStack.length - 1] !== entry" in body
+    assert "event.__fdcEscapeHandled = true;" in body
+    assert "if (index >= 0)\n                fdcModalEscapeStack.splice(index, 1);" in body
+    assert "}, []);" in body, "Escape 注册 / 注销只在挂载 / 卸载发生，保证叠加顺序稳定"
+    assert "const entryRef = SP_REACT.useRef(null);" in body
+    assert "const fdcModalEscapeStack = [];" in source
+
+
+def test_confirm_modal_blocks_underlying_escape(source: str) -> None:
+    """宿主 ConfirmModal 挂载时占住最上层：底层编辑器 / 市场不会被 Escape 连关（避免丢编辑）。"""
+    confirm = _slice_top_level(source, "function FdcConfirmModal(")
+    assert "useFdcModalEscapeBlocker();" in confirm, "FdcConfirmModal 必须压入 Escape 阻挡项"
+    blocker = _slice_top_level(source, "function useFdcModalEscapeBlocker(")
+    assert "const blocker = { onClose: null };" in blocker
+    assert "fdcModalEscapeStack.push(blocker);" in blocker
+    assert "fdcModalEscapeStack.splice(index, 1);" in blocker
+
+
+ESCAPE_HELPER_CALLS = {
+    "SteamWorkshopModal": "useFdcModalEscape(rootRef, onClose);",
+    "ThunderstoreInstallConfirmModal": "useFdcModalEscape(rootRef, installBusy ? undefined : onClose);",
+    "ThunderstoreMarketModal": "useFdcModalEscape(rootRef, onClose);",
+    "GamebananaMarketModal": "useFdcModalEscape(rootRef, onClose);",
+    "NexusMarketModal": "useFdcModalEscape(rootRef, onClose);",
+    "ModConfigEditorModal": "useFdcModalEscape(rootRef, closeModal);",
+    "ShareGameProfileModal": "useFdcModalEscape(rootRef, submitting ? undefined : onClose);",
+    "SharedProfilePreviewModal": "useFdcModalEscape(rootRef, submitting ? undefined : onClose);",
+    "SaveVaultRestorePlanModal": "useFdcModalEscape(rootRef, onClose);",
+    "CloudSaveRestoreConflictModal": "useFdcModalEscape(rootRef, onCancel);",
+}
+
+
+@pytest.mark.parametrize("component", sorted(ESCAPE_HELPER_CALLS))
+def test_other_modals_escape_fallback_uses_shared_helper(source: str, component: str) -> None:
+    """所有独立市场 / 配置 / 预览 modal 都注册 Escape 兜底（开启 / 关闭时用对应回调）。"""
+    body = _slice_top_level(source, f"function {component}(")
+    call = ESCAPE_HELPER_CALLS[component]
+    assert call in body, f"{component} 缺少 {call}"
+    # 注册发生在渲染根 Focusable 之前（hook 顺序稳定）。
+    assert body.index(call) < body.index("return (SP_JSX.jsx(DFL.Focusable"), f"{component} 的 Escape effect 应在 return 之前"
+
+
+def test_mod_config_editor_has_top_close_and_safe_area(source: str) -> None:
+    """ModConfigEditor 首屏可见顶部关闭（标题行末尾）+ 顶部安全区；保留底部关闭。"""
+    body = _slice_top_level(source, "function ModConfigEditorModal(")
+    close_marker = 'className: "fdc-mod-config-editor-close"'
+    assert close_marker in body, "缺少 ModConfigEditor 顶部关闭按钮"
+    assert (
+        'SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-config-editor-close", '
+        'onClick: closeModal, disabled: Boolean(busy), style: { ...buttonStyle, marginLeft: "auto" }, children: "关闭" })'
+    ) in body, "顶部关闭需复用 closeModal 的 busyRef 保护，并靠右常驻标题行"
+    top_at = body.index(close_marker)
+    # 顶部关闭位于标题行内、内容输入区与底部操作之前（首屏即可见）。
+    assert top_at < body.index('className: "fdc-mod-config-editor-field"'), "顶部关闭必须在内容输入区之前"
+    assert top_at < body.index('className: "fdc-mod-config-editor-actions"'), "顶部关闭必须在底部 actions 之前"
+    assert top_at < body.index('className: "fdc-mod-config-editor-load-error"'), "加载错误态也必须能首屏关闭"
+    assert 'padding: "44px 2px 10px"' in body, "根容器需顶部 44px 安全间距，避免 40px 顶栏盖住顶部关闭"
+    # 保留底部关闭（旧路径不回归）。
+    assert 'SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-config-close", onClick: closeModal, disabled: Boolean(busy), style: buttonStyle, children: "关闭" })' in body
 
 
 # ---------------------------------------------------------------------------

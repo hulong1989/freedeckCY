@@ -1742,9 +1742,12 @@ const EN_BASE = {
     "覆盖现有文件": "Overwrite Existing Files",
     "开启后恢复会覆盖目标目录已有的同名文件；关闭时只新增缺失文件并跳过已有文件。切换后需要重新生成恢复计划。": "When enabled, the restore overwrites same-name files already in the target directory; when disabled, only missing files are added and existing files are skipped. Regenerate the restore plan after changing this option.",
     "已切换「覆盖现有文件」选项，请重新生成恢复计划。": "The “Overwrite existing files” option changed; regenerate the restore plan.",
+    "已修改备份包路径，请重新生成恢复计划。": "The backup path changed; regenerate the restore plan.",
+    "导出后可在这里看到实际路径；检查/生成计划也使用该路径。修改路径后需重新生成恢复计划。": "The actual path appears here after export; inspect/plan also use this path. Regenerate the restore plan after changing the path.",
     "不会覆盖现有文件，如需恢复旧配置请开启覆盖并重新生成计划": "Existing files will not be overwritten; to restore the old configuration, enable overwrite and regenerate the restore plan",
     "链接正常": "Link OK",
     "提取码未验证": "Passcode unverified",
+    "缺少提取码": "Missing passcode",
     "可能失效": "May be invalid",
     "未检测": "Not checked",
     "检测中...": "Checking...",
@@ -2158,8 +2161,67 @@ function translateModalStrings(target) {
 function fdcUiText(value) {
     return getLanguage() === "en" ? translateString(value) : value;
 }
+// 模态弹窗键盘兜底（v0.58.31）：Escape 关闭；输入类元素内不拦截（避免打断输入法 / TextField）。
+// 插件代码运行在 SharedJSContext 的 window，而 Steam 大屏的真实键盘事件在弹窗根节点所属的
+// document 上：优先挂 rootRef.current.ownerDocument，无 DOM 时退回 window（离线 harness）。
+// 多个弹窗叠加时只有最后挂载（最上层）的模态响应 Escape；同一事件只处理一次。
+// onClose 为空（忙碌禁用取消）时不关闭，但仍占住最上层，避免误关下面的弹窗。
+const fdcModalEscapeStack = [];
+function useFdcModalEscapeBlocker() {
+    SP_REACT.useEffect(() => {
+        const blocker = { onClose: null };
+        fdcModalEscapeStack.push(blocker);
+        return () => {
+            const index = fdcModalEscapeStack.indexOf(blocker);
+            if (index >= 0)
+                fdcModalEscapeStack.splice(index, 1);
+        };
+    }, []);
+}
+function useFdcModalEscape(rootRef, onClose) {
+    const entryRef = SP_REACT.useRef(null);
+    if (!entryRef.current)
+        entryRef.current = { onClose: null };
+    // 每帧更新最新回调，但 effect 只在挂载 / 卸载时注册 / 注销，保证叠加顺序稳定。
+    entryRef.current.onClose = typeof onClose === "function" ? onClose : null;
+    SP_REACT.useEffect(() => {
+        const entry = entryRef.current;
+        fdcModalEscapeStack.push(entry);
+        const onFdcModalKeyDown = (event) => {
+            if (!event || (event.key !== "Escape" && event.key !== "Esc"))
+                return;
+            if (event.__fdcEscapeHandled === true || fdcModalEscapeStack[fdcModalEscapeStack.length - 1] !== entry)
+                return;
+            const target = event.target;
+            const tag = target && target.tagName ? String(target.tagName).toUpperCase() : "";
+            if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (target && target.isContentEditable))
+                return;
+            event.__fdcEscapeHandled = true;
+            event.preventDefault?.();
+            event.stopPropagation?.();
+            if (typeof entry.onClose === "function")
+                entry.onClose();
+        };
+        const ownerDocument = rootRef.current && rootRef.current.ownerDocument ? rootRef.current.ownerDocument : null;
+        if (ownerDocument)
+            ownerDocument.addEventListener("keydown", onFdcModalKeyDown);
+        else
+            window.addEventListener("keydown", onFdcModalKeyDown);
+        return () => {
+            if (ownerDocument)
+                ownerDocument.removeEventListener("keydown", onFdcModalKeyDown);
+            else
+                window.removeEventListener("keydown", onFdcModalKeyDown);
+            const index = fdcModalEscapeStack.indexOf(entry);
+            if (index >= 0)
+                fdcModalEscapeStack.splice(index, 1);
+        };
+    }, []);
+}
 function FdcConfirmModal(props) {
     useLanguage();
+    // 宿主 ConfirmModal 挂在其它模态上方时，屏蔽底层模态的 Escape 关闭（避免连关两层 / 丢失编辑）。
+    useFdcModalEscapeBlocker();
     return _local_SP_JSX.jsx(DFL.ConfirmModal, translateModalStrings(props));
 }
 function showFdcModal(content, close, options) {
@@ -4224,6 +4286,25 @@ function TianyiToolsTab() {
         setBackupError("");
         setBackupMessage("");
     }, [backupBusy, backupOverwrite, exportBusy]);
+    const onBackupPathChange = SP_REACT.useCallback((event) => {
+        if (exportBusy || backupBusy)
+            return;
+        const next = getTextFieldValue(event);
+        if (next === backupDraft)
+            return;
+        setBackupDraft(next);
+        // 备份包路径变了，旧恢复计划 / 检查结果 / 错误提示都不再对应当前输入：
+        // 一律清空并禁用执行，必须按新路径重新生成计划（与切换「覆盖现有文件」一致）。
+        const hadPlan = Boolean(backupPlan);
+        setBackupPlan(null);
+        setBackupInfo(null);
+        if (hadPlan)
+            setBackupPlanNotice("已修改备份包路径，请重新生成恢复计划。");
+        setBackupRestoreError("");
+        setBackupRestoreResult(null);
+        setBackupError("");
+        setBackupMessage("");
+    }, [backupBusy, backupDraft, backupPlan, exportBusy]);
     const runHealthCheck = SP_REACT.useCallback(async () => {
         if (healthBusy)
             return;
@@ -4397,7 +4478,7 @@ function TianyiToolsTab() {
     const backupPlanSkipsExisting = Boolean(backupPlan) && backupPlan.overwrite !== true && Number(backupPlan.skipped_files || 0) > 0;
     const backupSection = (_local_SP_JSX.jsxs(DFL.PanelSection, { title: "备份与迁移", children: [
             _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "把插件状态导出为可迁移的备份包；可检查备份包、生成恢复计划，并在两次确认后执行恢复；不会自动恢复或写入任何文件。" }) }),
-            _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { className: "fdc-backup-path", label: "备份包路径（留空使用默认位置）", description: "导出后可在这里看到实际路径；检查/生成计划也使用该路径", placeholder: "/home/deck/Downloads/freedeckcy-backup.zip", value: backupDraft, disabled: exportBusy || Boolean(backupBusy), onChange: (event) => setBackupDraft(getTextFieldValue(event)) }) }),
+            _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.TextField, { className: "fdc-backup-path", label: "备份包路径（留空使用默认位置）", description: "导出后可在这里看到实际路径；检查/生成计划也使用该路径。修改路径后需重新生成恢复计划。", placeholder: "/home/deck/Downloads/freedeckcy-backup.zip", value: backupDraft, disabled: exportBusy || Boolean(backupBusy), onChange: onBackupPathChange }) }),
             _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.ToggleField, { className: "fdc-backup-overwrite", label: "覆盖现有文件", description: "开启后恢复会覆盖目标目录已有的同名文件；关闭时只新增缺失文件并跳过已有文件。切换后需要重新生成恢复计划。", checked: backupOverwrite, onChange: onToggleBackupOverwrite, disabled: exportBusy || Boolean(backupBusy) }) }),
             _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" }, children: [
                         _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-backup-export", onClick: () => void runExportBackup(), disabled: exportBusy || Boolean(backupBusy), style: { width: "auto", minWidth: "110px", flex: "0 0 auto" }, children: exportBusy ? "导出中..." : "导出备份" }),
@@ -7057,6 +7138,7 @@ function ShareGameProfileModal(props) {
         if (typeof props.onClose === "function")
             props.onClose();
     }, [props.onClose]);
+    useFdcModalEscape(rootRef, submitting ? undefined : onClose);
     const onSubmit = SP_REACT.useCallback(async () => {
         if (submitting || shared)
             return;
@@ -7123,6 +7205,7 @@ function SharedProfilePreviewModal(props) {
         if (typeof props.onClose === "function")
             props.onClose();
     }, [props.onClose]);
+    useFdcModalEscape(rootRef, submitting ? undefined : onClose);
     const onApply = SP_REACT.useCallback(async () => {
         if (submitting || mismatch)
             return;
@@ -7159,6 +7242,7 @@ function SaveVaultRestorePlanModal(props) {
         if (typeof props.onClose === "function")
             props.onClose();
     }, [props.onClose]);
+    useFdcModalEscape(rootRef, onClose);
     const files = Array.isArray(plan.files) ? plan.files : [];
     const errors = Array.isArray(plan.errors) ? plan.errors : [];
     const conflicts = Array.isArray(plan.conflicts) ? plan.conflicts : [];
@@ -7205,6 +7289,7 @@ function CloudSaveRestoreConflictModal(props) {
         if (typeof props?.onCancel === "function")
             props.onCancel();
     }, [props?.onCancel]);
+    useFdcModalEscape(rootRef, onCancel);
     const infoStyle = { fontSize: "11px", lineHeight: 1.5, color: "#9eacbb", wordBreak: "break-word" };
     const actionStyle = { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", width: "100%", justifyContent: "flex-end" };
     const rowStyle = { display: "flex", flexDirection: "column", gap: "2px", padding: "6px 8px", borderBottom: "1px solid rgba(255,255,255,0.06)", minWidth: 0 };
@@ -9625,6 +9710,8 @@ function ThunderstoreInstallConfirmModal(props) {
             // 忽略关闭失败。
         }
     }, [props?.onClose]);
+    // Escape 兜底：安装中禁用取消（与根 Focusable onCancel 的语义一致）。
+    useFdcModalEscape(rootRef, installBusy ? undefined : onClose);
     SP_REACT.useEffect(() => {
         mountedRef.current = true;
         return () => {
@@ -9890,6 +9977,7 @@ function ThunderstoreMarketModal(props) {
             // 忽略关闭失败。
         }
     }, [props?.onClose]);
+    useFdcModalEscape(rootRef, onClose);
     const runSearch = SP_REACT.useCallback(async (nextPage, nextCommunity, nextQuery) => {
         const requestSeq = searchSeqRef.current + 1;
         searchSeqRef.current = requestSeq;
@@ -10355,6 +10443,7 @@ function GamebananaMarketModal(props) {
             // 忽略关闭失败。
         }
     }, [props?.onClose]);
+    useFdcModalEscape(rootRef, onClose);
     const runSearch = SP_REACT.useCallback(async (nextPage, nextGbGameId, nextGbGameName, nextQuery) => {
         const requestSeq = searchSeqRef.current + 1;
         searchSeqRef.current = requestSeq;
@@ -10855,6 +10944,7 @@ function NexusMarketModal(props) {
             // 忽略关闭失败。
         }
     }, [props?.onClose]);
+    useFdcModalEscape(rootRef, onClose);
     const runList = SP_REACT.useCallback(async (nextMode, nextPage, nextQuery, targetGame) => {
         if (!targetGame || !targetGame.domainName)
             return;
@@ -11447,6 +11537,30 @@ function normalizeSteamWorkshopListing(value) {
         message: String(payload.message || "").trim(),
     };
 }
+// R3（v0.58.31）：Steam 工坊的本地兜底 / 超时 / 状态文案在英文模式下补翻译。
+// 只翻译「前端自己产生的固定文案」；后端返回的动态中文错误（如 Key 无效原因）原样展示，
+// 不做整句硬翻。渲染处仍保留 data-fdc-i18n-skip，避免 DOM 扫描把后端中文再拆成半翻译。
+const STEAM_WORKSHOP_LOCAL_UI_TEXT = new Set([
+    "Steam AppID 必须是数字",
+    "读取 Steam 工坊配置超时",
+    "读取 Steam 工坊配置失败",
+    "读取 Steam 工坊列表超时",
+    "读取 Steam 工坊列表失败",
+    "读取 Steam 工坊详情超时",
+    "读取 Steam 工坊详情失败",
+    "保存 Steam Web API Key 超时",
+    "保存 Steam Web API Key 失败",
+    "清除 Steam Web API Key 超时",
+    "清除 Steam Web API Key 失败",
+    "Steam Web API Key 已保存",
+    "已清除 Steam Web API Key",
+    "尚未配置 Steam Web API Key，可先打开工坊网页浏览",
+    "未获取到 Steam AppID，可用工坊网页搜索，或手动输入 AppID",
+]);
+function steamWorkshopUiText(value) {
+    const text = String(value === undefined || value === null ? "" : value);
+    return STEAM_WORKSHOP_LOCAL_UI_TEXT.has(text) ? fdcUiText(text) : text;
+}
 // Steam 创意工坊市场弹窗：Web API Key 配置引导 / AppID（自动识别或手动输入）/
 // 搜索分页 / 列表 / 详情 / 标签 / 文件大小。只浏览与跳转；订阅和下载交给
 // Steam 客户端处理，不做游戏文件覆盖安装。
@@ -11491,34 +11605,8 @@ function SteamWorkshopModal(props) {
             // 忽略关闭失败。
         }
     }, [props?.onClose]);
-    SP_REACT.useEffect(() => {
-        // 键盘兜底：Escape 关闭工坊弹窗（B/返回由根 Focusable 的 onCancel 处理）。
-        // 输入框 / textarea 内不拦截 Esc，避免打断输入法或编辑；也不影响其它按键。
-        const onWorkshopKeyDown = (event) => {
-            if (!event || (event.key !== "Escape" && event.key !== "Esc"))
-                return;
-            const target = event.target;
-            const tag = target && target.tagName ? String(target.tagName).toUpperCase() : "";
-            if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (target && target.isContentEditable))
-                return;
-            event.preventDefault?.();
-            event.stopPropagation?.();
-            onClose();
-        };
-        // 插件代码运行在 SharedJSContext 的 window；Steam 大屏的真实键盘事件在弹窗根节点
-        // 所属的 document 上，优先挂 ownerDocument（无 DOM 时退回 window，如离线 harness）。
-        const ownerDocument = rootRef.current && rootRef.current.ownerDocument ? rootRef.current.ownerDocument : null;
-        if (ownerDocument)
-            ownerDocument.addEventListener("keydown", onWorkshopKeyDown);
-        else
-            window.addEventListener("keydown", onWorkshopKeyDown);
-        return () => {
-            if (ownerDocument)
-                ownerDocument.removeEventListener("keydown", onWorkshopKeyDown);
-            else
-                window.removeEventListener("keydown", onWorkshopKeyDown);
-        };
-    }, [onClose]);
+    // Escape 兜底：与其它模态共用 useFdcModalEscape（ownerDocument + 输入框守卫 + cleanup）。
+    useFdcModalEscape(rootRef, onClose);
     const runList = SP_REACT.useCallback(async (nextPage, nextAppid, nextQuery) => {
         const targetPage = Math.max(1, Math.floor(Number(nextPage) || 1));
         const targetAppid = String(nextAppid || "").trim();
@@ -11775,7 +11863,7 @@ function SteamWorkshopModal(props) {
             ] }, "steam_workshop_key_actions"));
     }
     if (keyError)
-        keyFormRows.push(_local_SP_JSX.jsx("div", { style: errorStyle, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: keyError }) }, "steam_workshop_key_error"));
+        keyFormRows.push(_local_SP_JSX.jsx("div", { style: errorStyle, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: steamWorkshopUiText(keyError) }) }, "steam_workshop_key_error"));
     const appidRows = [];
     appidRows.push(_local_SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }, children: [
             _local_SP_JSX.jsx("span", { style: labelStyle, children: "Steam AppID：" }),
@@ -11795,7 +11883,7 @@ function SteamWorkshopModal(props) {
         ] }, "steam_workshop_appid_actions"));
     const candidateRows = [];
     if (listing.needsAppid) {
-        candidateRows.push(_local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: listing.message || "未获取到 Steam AppID，可用工坊网页搜索，或手动输入 AppID" }) }, "steam_workshop_needs_appid"));
+        candidateRows.push(_local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: steamWorkshopUiText(listing.message || "未获取到 Steam AppID，可用工坊网页搜索，或手动输入 AppID") }) }, "steam_workshop_needs_appid"));
         if (listing.appidCandidates.length > 0) {
             candidateRows.push(_local_SP_JSX.jsx("div", { style: labelStyle, children: "本机游戏目录里的候选 AppID：" }, "steam_workshop_candidate_title"));
             candidateRows.push(_local_SP_JSX.jsx(DFL.Focusable, { className: "fdc-steam-workshop-candidates", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "6px", width: "100%" }, children: listing.appidCandidates.map((candidate) => (_local_SP_JSX.jsx(DFL.Focusable, { onClick: () => onPickCandidate(candidate), onActivate: () => onPickCandidate(candidate), style: { ...wideButtonStyle, display: "flex", alignItems: "center", gap: "8px", border: "1px solid rgba(255,255,255,0.10)", borderRadius: "8px", background: "rgba(255,255,255,0.03)" }, children: [
@@ -11830,7 +11918,7 @@ function SteamWorkshopModal(props) {
         detailRows.push(_local_SP_JSX.jsx("div", { style: infoStyle, children: "正在加载详情..." }, "steam_workshop_detail_loading"));
     }
     else if (detailError) {
-        detailRows.push(_local_SP_JSX.jsx("div", { key: "steam_workshop_detail_error", style: errorStyle, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: detailError }) }));
+        detailRows.push(_local_SP_JSX.jsx("div", { key: "steam_workshop_detail_error", style: errorStyle, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: steamWorkshopUiText(detailError) }) }));
     }
     else if (detail) {
         detailRows.push(_local_SP_JSX.jsxs("div", { className: "fdc-steam-workshop-detail", style: { display: "flex", flexDirection: "column", gap: "6px", width: "100%", padding: "10px 12px", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "10px", background: "rgba(255,255,255,0.05)" }, children: [
@@ -11876,7 +11964,7 @@ function SteamWorkshopModal(props) {
                         _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-steam-workshop-close", onClick: onClose, style: { ...buttonStyle, marginLeft: "auto" }, children: "关闭" }),
                     ] }),
                 statusBusy ? _local_SP_JSX.jsx("div", { style: infoStyle, children: "正在检查 Steam 工坊配置..." }) : null,
-                statusError ? _local_SP_JSX.jsx("div", { style: errorStyle, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: statusError }) }) : null,
+                statusError ? _local_SP_JSX.jsx("div", { style: errorStyle, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: steamWorkshopUiText(statusError) }) }) : null,
                 !status.configured && !statusBusy ? _local_SP_JSX.jsx("div", { style: infoStyle, children: "Steam 创意工坊浏览需要免费的 Steam Web API Key。Key 只保存在本机插件设置目录（权限 0600），不会上传；本插件只做浏览与跳转，不覆盖游戏文件，订阅 / 下载由 Steam 客户端处理。" }) : null,
                 !status.configured && !statusBusy ? _local_SP_JSX.jsx(DFL.Focusable, { "flow-children": "row", style: rowStyle, children: [
                         _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onOpenKeyPage, disabled: keyBusy, style: buttonStyle, children: "打开 API Key 申请页" }),
@@ -11886,7 +11974,7 @@ function SteamWorkshopModal(props) {
                 status.configured && !status.valid && status.error && !statusBusy ? _local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: status.error }) }) : null,
                 ...appidRows,
                 ...candidateRows,
-                listing.needsKey ? _local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: listing.message || "尚未配置 Steam Web API Key，可先打开工坊网页浏览" }) }) : null,
+                listing.needsKey ? _local_SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: steamWorkshopUiText(listing.message || "尚未配置 Steam Web API Key，可先打开工坊网页浏览") }) }) : null,
                 _local_SP_JSX.jsx(DFL.TextField, { label: "搜索 Steam 工坊", placeholder: "输入 Mod / 地图 / 物品名称", value: query, disabled: listBusy || keyBusy, onChange: (event) => setQuery(getTextFieldValue(event)), onKeyDown: (event) => { if (event.key === "Enter") {
                         event.preventDefault?.();
                         onSearch();
@@ -11898,11 +11986,11 @@ function SteamWorkshopModal(props) {
                         _local_SP_JSX.jsx("span", { style: { fontSize: "11px", opacity: 0.78 }, children: countText }),
                     ] }, "steam_workshop_toolbar"),
                 listBusy && listing.results.length === 0 ? _local_SP_JSX.jsx("div", { style: infoStyle, children: "正在读取 Steam 工坊列表..." }) : null,
-                listError ? _local_SP_JSX.jsx("div", { style: errorStyle, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: listError }) }) : null,
+                listError ? _local_SP_JSX.jsx("div", { style: errorStyle, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: steamWorkshopUiText(listError) }) }) : null,
                 !listBusy && !listError && !listing.needsKey && listing.results.length === 0 ? _local_SP_JSX.jsx("div", { style: infoStyle, children: query ? "没有匹配的工坊条目，可打开工坊网页搜索" : "暂无工坊条目" }) : null,
                 resultRows.length > 0 ? _local_SP_JSX.jsx(DFL.Focusable, { className: "fdc-steam-workshop-results", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "8px", width: "100%" }, children: resultRows }, "steam_workshop_results") : null,
                 ...detailRows,
-                statusMessage ? _local_SP_JSX.jsx("div", { style: okStyle, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: statusMessage }) }) : null,
+                statusMessage ? _local_SP_JSX.jsx("div", { style: okStyle, children: _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: steamWorkshopUiText(statusMessage) }) }) : null,
                 _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-steam-workshop-actions", "flow-children": "row", style: { ...rowStyle, justifyContent: "space-between" }, children: [
                         _local_SP_JSX.jsx("span", { style: { fontSize: "10px", opacity: 0.7 }, children: listing.page >= 1 ? translateString("页码：") + String(listing.page) : "" }),
                         _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, style: buttonStyle, children: "关闭" }),
@@ -11952,6 +12040,8 @@ function ModConfigEditorModal(props) {
             // 忽略关闭失败。
         }
     }, [props?.onClose]);
+    // Escape 兜底：复用 closeModal 的 busyRef 忙碌保护（保存 / 恢复中不关闭）。
+    useFdcModalEscape(rootRef, closeModal);
     const focusTextarea = SP_REACT.useCallback(() => {
         try {
             textareaRef.current?.focus?.();
@@ -12143,10 +12233,11 @@ function ModConfigEditorModal(props) {
     const warnStyle = { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" };
     const buttonStyle = { width: "auto", minWidth: "96px", flex: "0 0 auto" };
     const rowStyle = { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" };
-    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-mod-config-editor", "flow-children": "column", onCancel: closeModal, onCancelActionDescription: fdcUiText("关闭"), style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(780px, 94vw)", maxHeight: "78vh", overflowY: "auto", padding: "4px 2px 10px", fontSize: "12px", color: "#eaf2fa", boxSizing: "border-box" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
-                _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", minWidth: 0 }, children: [
+    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-mod-config-editor", "flow-children": "column", onCancel: closeModal, onCancelActionDescription: fdcUiText("关闭"), style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(780px, 94vw)", maxHeight: "78vh", overflowY: "auto", padding: "44px 2px 10px", fontSize: "12px", color: "#eaf2fa", boxSizing: "border-box" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
+                _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", minWidth: 0 }, children: [
                         _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "13px", fontWeight: 700, minWidth: 0, wordBreak: "break-word" }, children: editorConfig.name || baseConfig.name || configId }),
                         dirty ? (_local_SP_JSX.jsx("span", { style: warnStyle, children: "未保存的修改" })) : null,
+                        _local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-mod-config-editor-close", onClick: closeModal, disabled: Boolean(busy), style: { ...buttonStyle, marginLeft: "auto" }, children: "关闭" }),
                     ] }),
                 _local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "6px", minWidth: 0, fontSize: "11px", lineHeight: 1.5 }, children: [
                         _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto", opacity: 0.72 }, children: "路径：" }),
@@ -12358,9 +12449,6 @@ function GameModSection({ item, installed }) {
     const [modAutoCheckState, setModAutoCheckState] = SP_REACT.useState("");
     const modUpdateAutoCheckRef = SP_REACT.useRef(false);
     const modUpdateSeqRef = SP_REACT.useRef(0);
-    const modUpdateGameRef = SP_REACT.useRef(gameId);
-    const modUpdateMountedRef = SP_REACT.useRef(true);
-    modUpdateGameRef.current = gameId;
     // 从链接安装（Thunderstore 页面 / 直链 zip）：输入区开关、草稿、忙碌与错误。
     const [urlInstallOpen, setUrlInstallOpen] = SP_REACT.useState(false);
     const [urlDraft, setUrlDraft] = SP_REACT.useState("");
@@ -12385,9 +12473,24 @@ function GameModSection({ item, installed }) {
     const [modConfigsData, setModConfigsData] = SP_REACT.useState(null);
     const modConfigsSeqRef = SP_REACT.useRef(0);
     const modConfigsDataRef = SP_REACT.useRef(null);
-    const modConfigsGameRef = SP_REACT.useRef(gameId);
-    const modConfigsMountedRef = SP_REACT.useRef(true);
-    modConfigsGameRef.current = gameId;
+    // R4（v0.58.31）：Mod 区所有 loader 的统一请求守卫。
+    // 每个 loader 各自递增序号，并共享「挂载 / 当前游戏 / 当前安装态」快照：
+    // 卸载、切游戏、游戏变为未安装后，在飞请求的迟到响应一律丢弃，不再 setState。
+    const modSectionMountedRef = SP_REACT.useRef(true);
+    const modSectionGameRef = SP_REACT.useRef(gameId);
+    const modSectionInstalledRef = SP_REACT.useRef(Boolean(installed));
+    modSectionGameRef.current = gameId;
+    modSectionInstalledRef.current = Boolean(installed);
+    const modListSeqRef = SP_REACT.useRef(0);
+    const modLoaderSeqRef = SP_REACT.useRef(0);
+    const modDepsSeqRef = SP_REACT.useRef(0);
+    const modGameUpdateSeqRef = SP_REACT.useRef(0);
+    const modBackupsSeqRef = SP_REACT.useRef(0);
+    const modNativeSeqRef = SP_REACT.useRef(0);
+    const isCurrentModSectionRequest = (seqRef, requestSeq, requestGameId) => modSectionMountedRef.current
+        && modSectionInstalledRef.current
+        && modSectionGameRef.current === requestGameId
+        && seqRef.current === requestSeq;
     // 提前声明：doUpdateOneMod / doUpdateAllMods 的 useCallback 依赖数组会立即求值，
     // 若仍留在后面会出现 "Cannot access 'canManage' before initialization"（游戏详情 Mod 区整块崩溃）。
     const canManage = Boolean(gameId) && Boolean(installed);
@@ -12395,17 +12498,23 @@ function GameModSection({ item, installed }) {
         // 未安装时不请求 Mod 列表：否则后端返回「游戏未安装」会被当成错误，
         // 和上方友好提示「游戏未安装，安装后才能添加 Mod。」同时出现。安装后依赖变化会重新加载。
         if (!gameId || !installed) {
+            modListSeqRef.current += 1;
             setLoading(false);
             setError("");
             setData(null);
             return;
         }
+        const requestSeq = modListSeqRef.current + 1;
+        modListSeqRef.current = requestSeq;
+        const requestGameId = gameId;
         setLoading(true);
         setError("");
         try {
             const result = await withTimeout(listTianyiGameMods({ game_id: gameId }), 15000, "读取 Mod 列表超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "读取 Mod 列表失败");
+            if (!isCurrentModSectionRequest(modListSeqRef, requestSeq, requestGameId))
+                return;
             const payload = (result.data && typeof result.data === "object") ? result.data : {};
             const normalized = {
                 game_id: String(payload.game_id || gameId),
@@ -12427,17 +12536,23 @@ function GameModSection({ item, installed }) {
                     // 配置列表不可用时保留空态。
                 }
             }
+            if (!isCurrentModSectionRequest(modListSeqRef, requestSeq, requestGameId))
+                return;
             setData(normalized);
         }
         catch (err) {
+            if (!isCurrentModSectionRequest(modListSeqRef, requestSeq, requestGameId))
+                return;
             setError(errorText(err));
         }
         finally {
-            setLoading(false);
+            if (isCurrentModSectionRequest(modListSeqRef, requestSeq, requestGameId))
+                setLoading(false);
         }
     }, [gameId, installed]);
     const loadModConfigs = SP_REACT.useCallback(async () => {
         if (!gameId || !installed) {
+            modConfigsSeqRef.current += 1;
             setModConfigsLoading(false);
             setModConfigsError("");
             setModConfigsData(null);
@@ -12453,19 +12568,19 @@ function GameModSection({ item, installed }) {
             const result = await withTimeout(listTianyiGameModConfigs({ game_id: gameId }), 15000, "读取 Mod 配置文件列表超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "读取 Mod 配置文件列表失败");
-            if (!modConfigsMountedRef.current || modConfigsSeqRef.current !== requestSeq || modConfigsGameRef.current !== requestGameId)
+            if (!isCurrentModSectionRequest(modConfigsSeqRef, requestSeq, requestGameId))
                 return;
             const normalized = normalizeGameModConfigList(result.data);
             modConfigsDataRef.current = normalized;
             setModConfigsData(normalized);
         }
         catch (err) {
-            if (!modConfigsMountedRef.current || modConfigsSeqRef.current !== requestSeq || modConfigsGameRef.current !== requestGameId)
+            if (!isCurrentModSectionRequest(modConfigsSeqRef, requestSeq, requestGameId))
                 return;
             setModConfigsError(errorText(err));
         }
         finally {
-            if (modConfigsMountedRef.current && modConfigsSeqRef.current === requestSeq && modConfigsGameRef.current === requestGameId)
+            if (isCurrentModSectionRequest(modConfigsSeqRef, requestSeq, requestGameId))
                 setModConfigsLoading(false);
         }
     }, [gameId, installed]);
@@ -12521,60 +12636,83 @@ function GameModSection({ item, installed }) {
     }, [gameId, loadModConfigs]);
     const loadLoader = SP_REACT.useCallback(async () => {
         if (!gameId || !installed) {
+            modLoaderSeqRef.current += 1;
             setLoaderLoading(false);
             setLoaderError("");
             setLoaderState(null);
             return;
         }
+        const requestSeq = modLoaderSeqRef.current + 1;
+        modLoaderSeqRef.current = requestSeq;
+        const requestGameId = gameId;
         setLoaderLoading(true);
         setLoaderError("");
         try {
             const result = await withTimeout(getTianyiGameModLoader({ game_id: gameId }), 15000, "读取 Mod 加载器超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "读取 Mod 加载器失败");
+            if (!isCurrentModSectionRequest(modLoaderSeqRef, requestSeq, requestGameId))
+                return;
             setLoaderState(normalizeGameModLoaderState((result.data && typeof result.data === "object") ? result.data : {}));
         }
         catch (err) {
+            if (!isCurrentModSectionRequest(modLoaderSeqRef, requestSeq, requestGameId))
+                return;
             setLoaderError(errorText(err));
             setLoaderState(null);
         }
         finally {
-            setLoaderLoading(false);
+            if (isCurrentModSectionRequest(modLoaderSeqRef, requestSeq, requestGameId))
+                setLoaderLoading(false);
         }
     }, [gameId, installed]);
     const loadDependencies = SP_REACT.useCallback(async () => {
         if (!gameId || !installed) {
+            modDepsSeqRef.current += 1;
             setDepsLoading(false);
             setDepsError("");
             setDepsData(null);
             return;
         }
+        const requestSeq = modDepsSeqRef.current + 1;
+        modDepsSeqRef.current = requestSeq;
+        const requestGameId = gameId;
         setDepsLoading(true);
         setDepsError("");
         try {
             const result = await withTimeout(getTianyiGameModDependencies({ game_id: gameId }), 15000, "读取 Mod 依赖超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "读取 Mod 依赖失败");
+            if (!isCurrentModSectionRequest(modDepsSeqRef, requestSeq, requestGameId))
+                return;
             const normalized = normalizeGameModDependencies((result.data && typeof result.data === "object") ? result.data : {});
             setDepsData(normalized);
             if (normalized.hasErrors)
                 setDepsOpen(true);
         }
         catch (err) {
+            if (!isCurrentModSectionRequest(modDepsSeqRef, requestSeq, requestGameId))
+                return;
             setDepsError(errorText(err));
             setDepsData(null);
         }
         finally {
-            setDepsLoading(false);
+            if (isCurrentModSectionRequest(modDepsSeqRef, requestSeq, requestGameId))
+                setDepsLoading(false);
         }
     }, [gameId, installed]);
     const refreshGameModUpdate = SP_REACT.useCallback(async (manual) => {
         if (!gameId || !installed) {
+            modGameUpdateSeqRef.current += 1;
             setUpdateLoading(false);
             setUpdateError("");
             setUpdateData(null);
+            setUpdateBusy(false);
             return;
         }
+        const requestSeq = modGameUpdateSeqRef.current + 1;
+        modGameUpdateSeqRef.current = requestSeq;
+        const requestGameId = gameId;
         if (manual)
             setUpdateBusy(true);
         setUpdateLoading(true);
@@ -12583,21 +12721,28 @@ function GameModSection({ item, installed }) {
             const result = await withTimeout(checkTianyiGameModGameUpdates({ game_id: gameId }), 20000, "检查游戏更新超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "检查游戏更新失败");
+            if (!isCurrentModSectionRequest(modGameUpdateSeqRef, requestSeq, requestGameId))
+                return;
             setUpdateData(normalizeGameModGameUpdate((result.data && typeof result.data === "object") ? result.data : {}));
         }
         catch (err) {
+            if (!isCurrentModSectionRequest(modGameUpdateSeqRef, requestSeq, requestGameId))
+                return;
             setUpdateError(errorText(err));
             if (manual)
                 toastError(err);
         }
         finally {
-            setUpdateLoading(false);
+            if (isCurrentModSectionRequest(modGameUpdateSeqRef, requestSeq, requestGameId))
+                setUpdateLoading(false);
             if (manual)
                 setUpdateBusy(false);
         }
     }, [gameId, installed]);
     const refreshModUpdates = SP_REACT.useCallback(async (manual) => {
         if (!gameId || !installed) {
+            modUpdateSeqRef.current += 1;
+            modUpdateCheckRef.current = false;
             setModUpdatesLoading(false);
             setModUpdatesError("");
             setModUpdatesData(null);
@@ -12623,7 +12768,7 @@ function GameModSection({ item, installed }) {
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "检查 Mod 更新失败");
             // 组件卸载 / 切换游戏后，旧请求的结果直接丢弃，避免串台。
-            if (!modUpdateMountedRef.current || modUpdateSeqRef.current !== requestSeq || modUpdateGameRef.current !== requestGameId)
+            if (!isCurrentModSectionRequest(modUpdateSeqRef, requestSeq, requestGameId))
                 return;
             setModUpdatesData(normalizeModUpdates((result.data && typeof result.data === "object") ? result.data : {}));
             setModUpdateMessage("");
@@ -12635,7 +12780,7 @@ function GameModSection({ item, installed }) {
             setModAutoCheckState("checked");
         }
         catch (err) {
-            if (!modUpdateMountedRef.current || modUpdateSeqRef.current !== requestSeq || modUpdateGameRef.current !== requestGameId)
+            if (!isCurrentModSectionRequest(modUpdateSeqRef, requestSeq, requestGameId))
                 return;
             if (manual) {
                 setModUpdatesError(errorText(err));
@@ -12650,7 +12795,7 @@ function GameModSection({ item, installed }) {
         finally {
             if (modUpdateSeqRef.current === requestSeq)
                 modUpdateCheckRef.current = false;
-            if (manual && modUpdateMountedRef.current && modUpdateSeqRef.current === requestSeq && modUpdateGameRef.current === requestGameId)
+            if (manual && isCurrentModSectionRequest(modUpdateSeqRef, requestSeq, requestGameId))
                 setModUpdatesLoading(false);
         }
     }, [gameId, installed]);
@@ -12748,6 +12893,51 @@ function GameModSection({ item, installed }) {
         }
     }, [canManage, gameId, load, modUpdatesData]);
     SP_REACT.useEffect(() => {
+        // 游戏切换 / 安装态变化（v0.58.31）：让 Mod 区所有在飞请求失效，并清空旧游戏状态。
+        // 必须声明在下方自动加载 effect 之前：先作废旧请求，再由新请求重新填充。
+        modSectionGameRef.current = gameId;
+        modSectionInstalledRef.current = Boolean(installed);
+        modListSeqRef.current += 1;
+        modLoaderSeqRef.current += 1;
+        modDepsSeqRef.current += 1;
+        modGameUpdateSeqRef.current += 1;
+        modBackupsSeqRef.current += 1;
+        modNativeSeqRef.current += 1;
+        modConfigsSeqRef.current += 1;
+        modUpdateSeqRef.current += 1;
+        modUpdateCheckRef.current = false;
+        modUpdateAutoCheckRef.current = false;
+        setError("");
+        setData(null);
+        setLoaderError("");
+        setLoaderState(null);
+        setLoaderPickPath("");
+        setDepsError("");
+        setDepsData(null);
+        setDepsOpen(false);
+        setUpdateError("");
+        setUpdateData(null);
+        setUpdateBusy(false);
+        setBackupsError("");
+        setBackupsData(null);
+        setBackupsOpen(false);
+        setNativeError("");
+        setNativeData(null);
+        setNativeBusyPath("");
+        modConfigsDataRef.current = null;
+        setModConfigsOpen(false);
+        setModConfigsLoading(false);
+        setModConfigsError("");
+        setModConfigsData(null);
+        setModUpdatesLoading(false);
+        setModUpdatesError("");
+        setModUpdatesData(null);
+        setModUpdateMessage("");
+        setModUpdateFailures([]);
+        setModUpdateProgress(null);
+        setModAutoCheckState("");
+    }, [gameId, installed]);
+    SP_REACT.useEffect(() => {
         void load();
     }, [load]);
     SP_REACT.useEffect(() => {
@@ -12760,36 +12950,19 @@ function GameModSection({ item, installed }) {
         void refreshGameModUpdate(false);
     }, [refreshGameModUpdate]);
     SP_REACT.useEffect(() => {
-        modConfigsMountedRef.current = true;
-        modUpdateMountedRef.current = true;
+        modSectionMountedRef.current = true;
         return () => {
-            modConfigsMountedRef.current = false;
-            modUpdateMountedRef.current = false;
+            modSectionMountedRef.current = false;
+            modListSeqRef.current += 1;
+            modLoaderSeqRef.current += 1;
+            modDepsSeqRef.current += 1;
+            modGameUpdateSeqRef.current += 1;
+            modBackupsSeqRef.current += 1;
+            modNativeSeqRef.current += 1;
             modConfigsSeqRef.current += 1;
             modUpdateSeqRef.current += 1;
         };
     }, []);
-    SP_REACT.useEffect(() => {
-        // 游戏切换：重置 Mod 配置文件与自动更新检查状态，并让旧请求序号失效。
-        modConfigsGameRef.current = gameId;
-        modConfigsSeqRef.current += 1;
-        modConfigsDataRef.current = null;
-        setModConfigsOpen(false);
-        setModConfigsLoading(false);
-        setModConfigsError("");
-        setModConfigsData(null);
-        modUpdateGameRef.current = gameId;
-        modUpdateSeqRef.current += 1;
-        modUpdateCheckRef.current = false;
-        modUpdateAutoCheckRef.current = false;
-        setModUpdatesLoading(false);
-        setModUpdatesError("");
-        setModUpdatesData(null);
-        setModUpdateMessage("");
-        setModUpdateFailures([]);
-        setModUpdateProgress(null);
-        setModAutoCheckState("");
-    }, [gameId]);
     SP_REACT.useEffect(() => {
         // 挂载 / Mod 列表首次加载结束后自动检查一次；同一会话 5 分钟内或同一游戏不重复，
         // 切换游戏或超过 5 分钟会重新检查。失败不 toast、不写错误行。
@@ -12874,48 +13047,66 @@ function GameModSection({ item, installed }) {
     const loaderPrimaryLabel = gameModLoaderLabel(loaderPrimaryKind) || loaderPrimaryKind;
     const loadBackups = SP_REACT.useCallback(async () => {
         if (!gameId || !installed) {
+            modBackupsSeqRef.current += 1;
             setBackupsLoading(false);
             setBackupsError("");
             setBackupsData(null);
             return;
         }
+        const requestSeq = modBackupsSeqRef.current + 1;
+        modBackupsSeqRef.current = requestSeq;
+        const requestGameId = gameId;
         setBackupsLoading(true);
         setBackupsError("");
         try {
             const result = await withTimeout(listTianyiGameModLoaderBackups({ game_id: gameId }), 15000, "读取加载器备份超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "读取加载器备份失败");
+            if (!isCurrentModSectionRequest(modBackupsSeqRef, requestSeq, requestGameId))
+                return;
             setBackupsData(normalizeGameModLoaderBackups((result.data && typeof result.data === "object") ? result.data : {}));
         }
         catch (err) {
+            if (!isCurrentModSectionRequest(modBackupsSeqRef, requestSeq, requestGameId))
+                return;
             setBackupsError(errorText(err));
             setBackupsData(null);
         }
         finally {
-            setBackupsLoading(false);
+            if (isCurrentModSectionRequest(modBackupsSeqRef, requestSeq, requestGameId))
+                setBackupsLoading(false);
         }
     }, [gameId, installed]);
     const loadNativeMods = SP_REACT.useCallback(async () => {
         if (!gameId || !installed || !loaderPrimaryKind) {
+            modNativeSeqRef.current += 1;
             setNativeLoading(false);
             setNativeError("");
             setNativeData(null);
             return;
         }
+        const requestSeq = modNativeSeqRef.current + 1;
+        modNativeSeqRef.current = requestSeq;
+        const requestGameId = gameId;
         setNativeLoading(true);
         setNativeError("");
         try {
             const result = await withTimeout(scanTianyiGameNativeMods({ game_id: gameId, loader_kind: loaderPrimaryKind }), 20000, "扫描原生 Mod 超时");
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "扫描原生 Mod 失败");
+            if (!isCurrentModSectionRequest(modNativeSeqRef, requestSeq, requestGameId))
+                return;
             setNativeData(normalizeGameModNativeMods((result.data && typeof result.data === "object") ? result.data : {}, loaderPrimaryKind));
         }
         catch (err) {
+            if (!isCurrentModSectionRequest(modNativeSeqRef, requestSeq, requestGameId))
+                return;
             setNativeError(errorText(err));
             setNativeData(null);
         }
         finally {
-            setNativeLoading(false);
+            if (isCurrentModSectionRequest(modNativeSeqRef, requestSeq, requestGameId))
+                setNativeLoading(false);
         }
     }, [gameId, installed, loaderPrimaryKind]);
     const doOpenLoaderFolder = SP_REACT.useCallback(async () => {
@@ -14568,7 +14759,7 @@ function GameModSection({ item, installed }) {
 // 只读展示，不展示服务端 error/url 等额外字段。
 const DETAIL_HEALTH_MAX_PROVIDERS = 12;
 const SOURCE_HEALTH_HEALTHY_STATUSES = ["ok", "alive_pwd_unverified"];
-const SOURCE_HEALTH_BAD_STATUSES = ["dead", "error", "empty", "pwd_invalid", "blocked"];
+const SOURCE_HEALTH_BAD_STATUSES = ["dead", "error", "empty", "pwd_invalid", "missing_pwd", "blocked"];
 const SOURCE_HEALTH_RISK_STATUSES = SOURCE_HEALTH_BAD_STATUSES.concat(["unknown", "unsupported"]);
 const SOURCE_HEALTH_TIMEOUT_MS = 12000;
 function sourceHealthProviderKind(value) {
@@ -14599,6 +14790,10 @@ function sourceHealthProviderKindForOption(option) {
 }
 function sourceHealthStatusMeta(status) {
     const key = String(status === undefined || status === null ? "" : status).trim().toLowerCase();
+    // Web 1.85.2 新增合法状态：链接能打开但目录里没有提取码（checker 输出）。
+    // 属于不可用风险源（红色标签），自动选源时可切到健康源；未知状态仍兜底为「未检测」。
+    if (key === "missing_pwd")
+        return { status: "missing_pwd", label: "缺少提取码", tone: "bad", healthy: false, risk: true };
     if (SOURCE_HEALTH_HEALTHY_STATUSES.includes(key)) {
         if (key === "ok")
             return { status: "ok", label: "链接正常", tone: "ok", healthy: true, risk: false };

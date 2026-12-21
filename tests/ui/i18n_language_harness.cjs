@@ -176,6 +176,30 @@ function main() {
     assert(/The target directory already has 2 same-name files/.test(restoreDetail), 'en restore detail translates skip warning');
     assert(!/[\u3400-\u9fff]/.test(restoreDetail), 'en restore detail leaves no Chinese mixed in');
 
+    // --- Steam 工坊：本地兜底 / 超时 / 状态文案（R3, v0.58.31）---
+    // 这些是前端自己产生的固定文案（白名单 steamWorkshopUiText 才翻）；后端动态错误在
+    // index.tsx 中不经过 translateString，避免把后端中文硬翻成半英半中。
+    const workshopLocalSamples = [
+        ['Steam AppID 必须是数字', 'Steam AppID must be a number'],
+        ['读取 Steam 工坊配置超时', 'Reading Steam Workshop configuration timed out'],
+        ['读取 Steam 工坊配置失败', 'Failed to read Steam Workshop configuration'],
+        ['读取 Steam 工坊列表超时', 'Loading Steam Workshop list timed out'],
+        ['读取 Steam 工坊列表失败', 'Failed to load Steam Workshop list'],
+        ['读取 Steam 工坊详情超时', 'Loading Steam Workshop details timed out'],
+        ['读取 Steam 工坊详情失败', 'Failed to load Steam Workshop details'],
+        ['保存 Steam Web API Key 超时', 'Saving Steam Web API Key timed out'],
+        ['保存 Steam Web API Key 失败', 'Failed to save Steam Web API Key'],
+        ['清除 Steam Web API Key 超时', 'Clearing Steam Web API Key timed out'],
+        ['清除 Steam Web API Key 失败', 'Failed to clear Steam Web API Key'],
+        ['Steam Web API Key 已保存', 'Steam Web API Key saved'],
+        ['已清除 Steam Web API Key', 'Steam Web API Key cleared'],
+        ['尚未配置 Steam Web API Key，可先打开工坊网页浏览', 'Steam Web API Key is not configured; you can open the Workshop web page first'],
+        ['未获取到 Steam AppID，可用工坊网页搜索，或手动输入 AppID', 'Steam AppID not detected; search the Workshop web page or enter the AppID manually'],
+    ];
+    for (const [sourceText, expectedText] of workshopLocalSamples) {
+        assertEqual(i18n.translateString(sourceText), expectedText, `en mode translates workshop local text: ${sourceText}`);
+    }
+
     // --- 切回中文：立即恢复原文（语言切换不残留英文）---
     i18n.setLanguage('zh');
     assertEqual(i18n.getLanguage(), 'zh', 'setLanguage("zh") switches back');
@@ -183,6 +207,9 @@ function main() {
     assertEqual(i18n.translateString('取消'), '取消', 'zh mode restores original cancel after switching back');
     assertEqual(i18n.translateString('目标文件已存在'), '目标文件已存在', 'zh mode keeps backend restore reason');
     assertEqual(i18n.translateString('Cancel'), 'Cancel', 'zh mode passes through non-CJK text unchanged');
+    assertEqual(i18n.translateString('Steam AppID 必须是数字'), 'Steam AppID 必须是数字', 'zh mode keeps workshop local validation error');
+    assertEqual(i18n.translateString('读取 Steam 工坊列表超时'), '读取 Steam 工坊列表超时', 'zh mode keeps workshop local timeout error');
+    assertEqual(i18n.translateString('已清除 Steam Web API Key'), '已清除 Steam Web API Key', 'zh mode keeps workshop local status message');
 
     console.log(`I18N_LANGUAGE_HARNESS_OK checks=${checks}`);
 }

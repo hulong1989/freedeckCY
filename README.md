@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **关于本项目**：FreedeckCY 是 [Freedeck](https://github.com/panyiwei-home/Freedeck) 的衍生分支（fork），
-> 版本号从 **0.1.0** 起步、当前 **0.58.30**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
+> 版本号从 **0.1.0** 起步、当前 **0.58.31**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
 > 与上游的差异（已对齐 / 我们更强 / 不采纳）见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §13。
 >
 > 交流群：见仓库 Issues / Discussions
@@ -18,14 +18,15 @@ FreedeckCY 是面向 **Steam Deck 与 Windows** 的游戏库下载客户端：�
 
 > **品牌说明（v0.58.27）**：用户可见名称统一为 **FreedeckCY**；仓库名/URL、环境变量、数据目录、云存档根、UA、路由、zip 顶层目录与发布包名等技术标识仍为 `freedeckCY`。插件目录仍为 `freedeckCY/`，`plugin.json` 的 `name` 为 `FreedeckCY`；从 ≤v0.58.26 升级见 [CHANGELOG.md](CHANGELOG.md) v0.58.27。
 
-## 最新平台兼容（v0.58.30）
+## 最新平台兼容（v0.58.31）
 
+- **v0.58.31 审计遗留修复**：改「备份包路径」立即作废旧恢复计划 / 检查结果 / 错误并禁用执行（需重新生成）；Mod 区所有 loader（列表 / 加载器 / 依赖 / 游戏更新 / 备份 / 原生 Mod / 配置）统一请求序号 + 挂载 + 游戏 + 安装态守卫，切游戏 / 卸载 / 重装 / 卸载组件后的旧响应不再回填；Mod 配置编辑器新增首屏顶部「关闭」与 Escape 兜底，其它市场 / 配置弹窗统一 `useFdcModalEscape`（ownerDocument + 输入框守卫 + 叠加栈 + cleanup + 忙碌保护）；Steam 工坊本地超时 / 兜底 / 状态文案英文模式补翻译，后端动态中文错误保持原样；同步 Web 1.85.2（待部署）新增的 `missing_pwd` 健康状态（「缺少提取码」，红色风险源，自动选源会跳过）。
 - **v0.58.30 审计修复**：英文备份恢复确认框不再中英混排；Steam 工坊结果行显示 Mod 标题；修复搜索/清 Key 的旧请求竞态；底部手柄提示（Esc 关闭等）英文模式正确翻译。
 - **Steam 工坊弹窗关闭修复（v0.58.30）**：`SteamWorkshopModal` 根 Focusable 补 `onCancel`（B/返回可关）；header 行末尾增加始终首屏可见的「关闭」按钮；window `keydown` Escape 兜底（输入框内不拦截）；其它独立市场 / 配置弹窗根 Focusable 也补 `onCancel`。
 - **真机修复（v0.58.28）**：详情页 eyebrow 移除 `text-transform: uppercase`，「FreedeckCY 游戏库」恢复品牌大小写；`translateString()` 增加语言门控，中文模式确认弹窗不再中英混排（英文模式不变）；未安装游戏不再请求 Mod 列表 / 配置文件、不显示红色读取失败，只显示友好提示。
 - **品牌显示名（v0.58.27）**：用户可见文案统一为 `FreedeckCY`；`plugin.json` 的 `name`、前端 `manifest.name`、`definePlugin` 返回的 `name` 与自更新 `utilities/install_plugin` 参数同步改为 `FreedeckCY`，`plugin_directory` 与设置/数据目录仍为 `freedeckCY`（不受影响）。**从 ≤v0.58.26 升级**：旧版内置自动更新仍以旧 name 调用 Decky 安装器，若更新中断请重启 Decky Loader，或用「开发者 → 从文件安装插件」重装 v0.58.27 zip 后重启一次；v0.58.27 起自更新使用新 name。
 - **SteamOS 3.9.8 + Decky Loader 4.0.0**：前端依赖升级 `@decky/ui 5.0.4` / `@decky/api 1.2.0`，适配新版 Steam ESModule 客户端；loader API 仍连接 v2，同时兼容 Decky 3.3.1 与 4.0.0。已对 18 个 `DFL.*` 导出/嵌套成员做静态审计，并为 `staticClasses` / `gamepadTabbedPageClasses` 缺失或空映射增加安全降级；未在真实 Deck 上实机验证。
-- **Python 3.14**：Decky 4.0.0 自带 Python 3.14.8；本仓库在 Python 3.14.11 与 3.12.14 上均为 **4768 passed / 10 skipped**，CI 已加 3.12 + 3.14 矩阵。
+- **Python 3.14**：Decky 4.0.0 自带 Python 3.14.8；本轮在 Python 3.12.14 上为 **4789 passed / 10 skipped**（上一版 v0.58.30 在 3.14.11 与 3.12.14 上同为 4768 passed / 10 skipped；本轮环境未装 3.14，未复跑），CI 已加 3.12 + 3.14 矩阵。
 - **Decky 插件商店**：已完成元数据/许可证/布局/检查脚本等工程适配，但**尚未提交、未通过审核**；当前存在内容合规、AI/LLM 条款、Store 构建缺运行时等硬阻断，详见 [docs/STORE_SUBMISSION.md](docs/STORE_SUBMISSION.md)。不要在没有人工确认前提交 PR。
 
 ## 软件简介
@@ -38,7 +39,7 @@ FreedeckCY 是面向 **Steam Deck 与 Windows** 的游戏库下载客户端：�
 - **维护能力**：目录签名校验、游戏更新检测、客户端/插件自动更新、诊断与备份。
 
 > Web 系统：https://your-freedeckcy-server.example（目录、提交审核、账号、云存档、社区、封面与更新分发）
-> 当前版本：插件 **0.58.30** / Windows **0.12.36** / Web **1.84.0**
+> 当前版本：插件 **0.58.31** / Windows **0.12.36** / Web **1.85.1**
 
 > ⚠️ **免责声明**
 > 本项目从互联网收集游戏资源分享链接，属于**盗版资源分发**，违反云盘服务条款，也涉及版权风险。仓库中的工程补全只做依赖、打包、缺陷修复、文档与测试，**不建议也不认可**在实际设备上部署使用。请支持正版。
@@ -56,13 +57,13 @@ FreedeckCY 是面向 **Steam Deck 与 Windows** 的游戏库下载客户端：�
 
 | | 说明 |
 |---|---|
-| 当前版本 | **0.58.30**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
+| 当前版本 | **0.58.31**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
 | 代码基线 | 从上游 Freedeck 2026-02 的早期版本（0.2）fork；上游已停止维护 |
-| 测试 | **4768 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
+| 测试 | **4789 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
 | CI | Python 测试 / UI 构建 / 前端 hooks 作用域检查 / x86_64 与 aarch64 运行时冒烟 |
 | 数据目录 | `~/.local/share/freedeckCY/`（`state.json` 权限 0600，目录 0700） |
 | 游戏库数据 | **CSV 不再随仓库同步**；客户端/插件首次从 Web 目录拉取（线上约 1.2 万条，持续更新） |
-| Web 系统 | 独立项目，不在本仓库、不进入插件包；当前 **Web 1.84.0**（公开游戏目录、四网盘来源、账号与云存档、社区评论、封面代理、插件/Windows 更新分发）；插件只通过 `catalog_url` 拉取并验签服务器 CSV |
+| Web 系统 | 独立项目，不在本仓库、不进入插件包；当前 **Web 1.85.1**（公开游戏目录、四网盘来源、账号与云存档、社区评论、封面代理、插件/Windows 更新分发）；插件只通过 `catalog_url` 拉取并验签服务器 CSV |
 
 ### 文档索引
 
@@ -253,7 +254,7 @@ pnpm check:ui       # hooks 依赖作用域检查
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q          # 或 make test，当前 4768 个用例
+.venv/bin/pytest -q          # 或 make test，当前 4789 个用例
 make check-ui                # 前端 hooks 作用域检查
 make doctor                  # 环境诊断（只读）
 make package-droiddeck       # ARM64 包
@@ -350,7 +351,7 @@ submissions/                仓库游戏提交 JSON / schema
 py_modules/node_fallback/*.js                Node 回退脚本（分享解析兜底、云存档上传；默认走纯 Python）
 scripts/                    运行时获取/打包/诊断/目录校验/提交合并
 docs/                       架构/开发/路线图/DroidDeck
-tests/                      pytest 用例（4768 个）
+tests/                      pytest 用例（4789 个）
 CHANGELOG.md                版本变更
 Makefile                    runtime / package / package-droiddeck / test / check-ui / doctor / ...
 ```

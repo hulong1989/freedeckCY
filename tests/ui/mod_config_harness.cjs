@@ -124,14 +124,18 @@ function deferred() {
     return { promise, resolve, reject };
 }
 
-function makeI18nStub() {
+function makeI18nStub(app) {
     return {
-        getLanguage: () => 'zh',
+        getLanguage: () => app.language || 'zh',
         hasLanguage: () => true,
         setLanguage: () => {},
-        translateString: (value) => String(value === undefined || value === null ? '' : value),
+        translateString: (value) => {
+            const text = String(value === undefined || value === null ? '' : value);
+            if ((app.language || 'zh') !== 'en') return text;
+            return typeof app.translateString === 'function' ? app.translateString(text) : text;
+        },
         useI18nRoot: (ref) => ref || { current: null },
-        useLanguage: () => 'zh',
+        useLanguage: () => app.language || 'zh',
     };
 }
 
@@ -187,6 +191,8 @@ function createRuntime(component, initialProps, hookBridge) {
     let unmounted = false;
     let tree = null;
     let renders = 0;
+    let stateUpdates = 0;
+    let stateUpdatesAfterUnmount = 0;
     let currentProps = initialProps || {};
 
     function scheduleRender() {
@@ -208,7 +214,11 @@ function createRuntime(component, initialProps, hookBridge) {
             const hook = hooks[index];
             if (hook.kind !== 'state') throw new Error('hook order mismatch (useState)');
             const setState = (next) => {
-                if (unmounted) return;
+                if (unmounted) {
+                    stateUpdatesAfterUnmount += 1;
+                    return;
+                }
+                stateUpdates += 1;
                 const value = typeof next === 'function' ? next(hook.value) : next;
                 if (Object.is(value, hook.value)) return;
                 hook.value = value;
@@ -287,6 +297,8 @@ function createRuntime(component, initialProps, hookBridge) {
     const runtime = {
         get tree() { return tree; },
         get renders() { return renders; },
+        get stateUpdates() { return stateUpdates; },
+        get stateUpdatesAfterUnmount() { return stateUpdatesAfterUnmount; },
         get unmounted() { return unmounted; },
         setProps(nextProps) {
             currentProps = nextProps || {};
@@ -466,6 +478,8 @@ function createApp(overrides) {
         modalHandles: [],
         handlers: Object.assign(baseHandlers(), overrides || {}),
         hookBridge: { current: null },
+        language: 'zh',
+        translateString: null,
     };
     const dflBase = {
         showModal(content, close, options) {
@@ -565,7 +579,7 @@ function createApp(overrides) {
 
     const react = makeReact(app.hookBridge);
     const jsxRuntime = makeJsxRuntime();
-    const i18nStub = makeI18nStub();
+    const i18nStub = makeI18nStub(app);
     const moduleObject = { exports: {} };
     function mockRequire(specifier) {
         if (specifier === 'react') return react;
@@ -781,6 +795,405 @@ async function scenarioStaleRequests() {
     assertEqual(unmountCheckCalls, 2, 'unmounted auto check did not record session success; remount retries');
     assert(hasText(remount.tree, '已检查'), 'remounted auto check completes');
     remount.unmount();
+}
+
+// ---------------------------------------------------------------------------
+// 3b. R4：GameModSection 其它 loader 的旧响应 / 切游戏 / 卸载 / 重装 / 刷新竞态
+// ---------------------------------------------------------------------------
+
+async function scenarioStaleLoaderResponsesOnGameSwitchAndRefresh() {
+    const g1List = deferred();
+    const g1Deps = deferred();
+    const g1Update = deferred();
+    const g1Backups = deferred();
+    const g1Native = deferred();
+    const g1Configs = deferred();
+    const app = createApp({
+        list_tianyi_game_mods: (payload) => {
+            if (payload.game_id === 'g1') return g1List.promise;
+            return ok({
+                game_id: 'g2',
+                game_root: '/games/g2',
+                items: [Object.assign(defaultModItem(), { id: 'g2m', name: 'G2_MOD' })],
+                conflicts: [],
+                profiles: [],
+                active_profile: '',
+                message: '',
+            });
+        },
+        get_tianyi_game_mod_loader: (payload) => {
+            if (payload.game_id === 'g1') {
+                return ok({
+                    game_id: 'g1',
+                    installed: [{ kind: 'bepinex', version: '1.0.0', mod_dir: '/g1/native' }],
+                    candidates: [{ kind: 'bepinex', name: 'G1_LOADER', installed: true, recommended: true, version: '1.0.0', mod_dir: '/g1/native' }],
+                    recommended: 'bepinex',
+                    mod_dir: '/g1/native',
+                });
+            }
+            return ok({
+                game_id: 'g2',
+                installed: [{ kind: 'bepinex', version: '9.9.9', mod_dir: '/g2/native' }],
+                candidates: [{ kind: 'bepinex', name: 'G2_LOADER', installed: true, recommended: true, version: '9.9.9', mod_dir: '/g2/native' }],
+                recommended: 'bepinex',
+                mod_dir: '/g2/native',
+            });
+        },
+        get_tianyi_game_mod_dependencies: (payload) => {
+            if (payload.game_id === 'g1') return g1Deps.promise;
+            return ok({ ok: true, missing: [], mismatched: [], cycles: [], warnings: [], order: [], mods: [] });
+        },
+        check_tianyi_game_mod_game_updates: (payload) => {
+            if (payload.game_id === 'g1') return g1Update.promise;
+            return ok({
+                updated: false,
+                previous: { buildid: '1', version_key: 'v1' },
+                current: { buildid: '1', version_key: 'v1' },
+                changed_fields: [],
+                message: '',
+            });
+        },
+        list_tianyi_game_mod_loader_backups: (payload) => {
+            if (payload.game_id === 'g1') return g1Backups.promise;
+            return ok({ items: [{ id: 'g2-bak', path: '/g2/backups/g2-bak', created_at: 1700000000, files: 2 }], total: 1 });
+        },
+        scan_tianyi_game_native_mods: (payload) => {
+            if (payload.game_id === 'g1') return g1Native.promise;
+            return ok({
+                loader_kind: 'bepinex',
+                mod_dir: '/g2/native',
+                supported: true,
+                items: [{ name: 'G2_NATIVE', path: '/g2/native/G2_NATIVE', kind: 'dir', enabled: false }],
+            });
+        },
+        list_tianyi_game_mod_configs: (payload) => {
+            if (payload.game_id === 'g1') return g1Configs.promise;
+            return ok({
+                game_id: 'g2',
+                game_root: '/games/g2',
+                items: [{ id: 'cfg-g2', name: 'G2_CFG', path: 'BepInEx/config/g2.cfg', format: 'cfg', size_bytes: 12, editable: true, backup_count: 0 }],
+                warnings: [],
+                message: '',
+            });
+        },
+    });
+    const runtime = mountComponent(app, app.mod.GameModSection, gameProps('g1'));
+    await settle([runtime]);
+
+    assertEqual(callCount(app, 'list_tianyi_game_mods'), 1, 'g1 mod list request in flight');
+    assertEqual(callCount(app, 'get_tianyi_game_mod_loader'), 1, 'g1 loader request resolved');
+    assertEqual(callCount(app, 'get_tianyi_game_mod_dependencies'), 1, 'g1 dependency request in flight');
+    assertEqual(callCount(app, 'check_tianyi_game_mod_game_updates'), 1, 'g1 game update request in flight');
+    assertEqual(callCount(app, 'list_tianyi_game_mod_loader_backups'), 1, 'g1 backups request in flight');
+    assertEqual(callCount(app, 'scan_tianyi_game_native_mods'), 1, 'g1 native scan request in flight');
+    assert(hasText(runtime.tree, 'G1_LOADER'), 'g1 loader state rendered before switch');
+
+    clickElement(app, findByClass(runtime.tree, 'fdc-mod-config-toggle')[0]);
+    await settle([runtime]);
+    assertEqual(callCount(app, 'list_tianyi_game_mod_configs'), 1, 'g1 config list request in flight');
+
+    // 切到 g2：g2 的所有请求立即成功。
+    runtime.setProps(gameProps('g2'));
+    await settle([runtime]);
+    assert(hasText(runtime.tree, 'G2_MOD'), 'g2 mod list rendered');
+    assert(hasText(runtime.tree, 'G2_LOADER'), 'g2 loader state rendered');
+    assert(hasText(runtime.tree, '未发现依赖问题'), 'g2 dependency result rendered');
+    assert(hasText(runtime.tree, '未检测到游戏更新。'), 'g2 game update result rendered');
+    assert(hasText(runtime.tree, 'G2_NATIVE'), 'g2 native mods rendered');
+
+    clickElement(app, findByClass(runtime.tree, 'fdc-mod-config-toggle')[0]);
+    await settle([runtime]);
+    assertEqual(callCount(app, 'list_tianyi_game_mod_configs'), 2, 'g2 config list request issued');
+    assert(hasText(runtime.tree, 'G2_CFG'), 'g2 config list rendered');
+
+    const backupsButton = findAllElements(
+        runtime.tree,
+        (node) => isElement(node) && textOf(node).includes('加载器备份') && typeof node.props.onClick === 'function',
+    )[0];
+    assert(backupsButton, 'loader backups button rendered');
+    clickElement(app, backupsButton);
+    await settle([runtime]);
+    assert(hasText(runtime.tree, '/g2/backups/g2-bak'), 'g2 backup path visible after opening backups');
+
+    // 旧 g1 响应（数据与错误）全部迟到：不得覆盖 g2 状态，也不得触发旧错误行。
+    g1List.resolve(ok({
+        game_id: 'g1',
+        game_root: '/games/g1',
+        items: [Object.assign(defaultModItem(), { id: 'g1m', name: 'STALE_G1_MOD' })],
+        conflicts: [],
+        profiles: [],
+        active_profile: '',
+        message: '',
+    }));
+    g1Deps.resolve(ok({ ok: false, missing: [{ mod: 'STALE_G1_DEP', id: 'dep1' }], mismatched: [], cycles: [], warnings: [], order: [], mods: [] }));
+    g1Update.resolve(err('STALE_G1_UPDATE_ERR'));
+    g1Backups.resolve(ok({ items: [{ id: 'g1-bak', path: '/stale-g1-backup', created_at: 1700000000, files: 1 }], total: 1 }));
+    g1Native.resolve(ok({
+        loader_kind: 'bepinex',
+        mod_dir: '/stale-g1-native',
+        supported: true,
+        items: [{ name: 'STALE_G1_NATIVE', path: '/stale-g1-native/STALE_G1_NATIVE', kind: 'dir', enabled: true }],
+    }));
+    g1Configs.resolve(ok({
+        game_id: 'g1',
+        game_root: '/games/g1',
+        items: [{ id: 'cfg-g1', name: 'STALE_G1_CFG', path: 'BepInEx/config/g1.cfg', format: 'cfg', size_bytes: 12, editable: true }],
+        warnings: [],
+        message: '',
+    }));
+    await settle([runtime]);
+
+    assert(hasText(runtime.tree, 'G2_MOD'), 'g2 mod list survives stale g1 list');
+    assert(!hasText(runtime.tree, 'STALE_G1_MOD'), 'stale g1 mod list discarded');
+    assert(hasText(runtime.tree, 'G2_LOADER'), 'g2 loader state survives stale g1 loader');
+    assert(!hasText(runtime.tree, 'STALE_G1_LOADER'), 'stale g1 loader discarded');
+    assert(hasText(runtime.tree, '未发现依赖问题'), 'g2 deps result survives stale g1 deps');
+    assert(!hasText(runtime.tree, 'STALE_G1_DEP'), 'stale g1 dependency issue discarded');
+    assert(!hasText(runtime.tree, '缺少依赖 (1)'), 'stale g1 deps do not open the dependency panel');
+    assert(hasText(runtime.tree, '未检测到游戏更新。'), 'g2 game update result survives stale g1 update');
+    assert(!hasText(runtime.tree, '游戏已更新，Mod 可能失效'), 'stale g1 game update discarded');
+    assert(!hasText(runtime.tree, 'STALE_G1_UPDATE_ERR'), 'stale g1 update error discarded');
+    assert(hasText(runtime.tree, '/g2/backups/g2-bak'), 'g2 backup list survives stale g1 backups');
+    assert(!hasText(runtime.tree, '/stale-g1-backup'), 'stale g1 backups discarded');
+    assert(hasText(runtime.tree, 'G2_NATIVE'), 'g2 native mods survive stale g1 native scan');
+    assert(!hasText(runtime.tree, 'STALE_G1_NATIVE'), 'stale g1 native scan discarded');
+    assert(hasText(runtime.tree, 'G2_CFG'), 'g2 config list survives stale g1 configs');
+    assert(!hasText(runtime.tree, 'STALE_G1_CFG'), 'stale g1 config list discarded');
+    assert(!hasText(runtime.tree, '读取 Mod 配置文件列表失败'), 'stale g1 config error does not render');
+
+    // 同一游戏内旧 loader 响应：手动「刷新状态」在飞时再点「刷新」发起新请求。
+    const staleLoader = deferred();
+    app.handlers.get_tianyi_game_mod_loader = () => staleLoader.promise;
+    const refreshStatus = findAllElements(
+        runtime.tree,
+        (node) => isElement(node) && textOf(node) === '刷新状态' && typeof node.props.onClick === 'function',
+    )[0];
+    assert(refreshStatus, 'loader refresh-status button exists');
+    clickElement(app, refreshStatus);
+    await settle([runtime]);
+    assertEqual(callCount(app, 'get_tianyi_game_mod_loader'), 3, 'manual loader refresh request in flight');
+
+    app.handlers.get_tianyi_game_mod_loader = (payload) => ok({
+        game_id: payload.game_id,
+        installed: [{ kind: 'bepinex', version: '10.0.0', mod_dir: '/g2/native' }],
+        candidates: [{ kind: 'bepinex', name: 'G2_LOADER_FRESH', installed: true, recommended: true, version: '10.0.0', mod_dir: '/g2/native' }],
+        recommended: 'bepinex',
+        mod_dir: '/g2/native',
+    });
+    clickElement(app, findByClass(runtime.tree, 'fdc-mod-refresh')[0]);
+    await settle([runtime]);
+    assert(hasText(runtime.tree, 'G2_LOADER_FRESH'), 'newer loader refresh result rendered');
+    staleLoader.resolve(ok({
+        game_id: 'g2',
+        installed: [{ kind: 'bepinex', version: '0.1.0', mod_dir: '/stale/kind' }],
+        candidates: [{ kind: 'bepinex', name: 'STALE_LOADER', installed: true, recommended: true, version: '0.1.0', mod_dir: '/stale/kind' }],
+        recommended: 'bepinex',
+        mod_dir: '/stale/kind',
+    }));
+    await settle([runtime]);
+    assert(hasText(runtime.tree, 'G2_LOADER_FRESH'), 'newer loader state survives stale earlier refresh');
+    assert(!hasText(runtime.tree, 'STALE_LOADER'), 'stale earlier loader refresh discarded');
+    runtime.unmount();
+}
+
+async function scenarioStaleLoaderResponsesOnUninstallAndReinstall() {
+    const firstList = deferred();
+    const firstLoader = deferred();
+    const firstDeps = deferred();
+    const firstUpdate = deferred();
+    const firstBackups = deferred();
+    const firstConfigs = deferred();
+    let listCalls = 0;
+    let loaderCalls = 0;
+    let depsCalls = 0;
+    let updateCalls = 0;
+    let backupCalls = 0;
+    let configCalls = 0;
+    const app = createApp({
+        list_tianyi_game_mods: () => {
+            listCalls += 1;
+            if (listCalls === 1) return firstList.promise;
+            return ok({
+                game_id: 'g1',
+                game_root: '/games/g1',
+                items: [Object.assign(defaultModItem(), { id: 'fresh-mod', name: 'FRESH_MOD' })],
+                conflicts: [],
+                profiles: [],
+                active_profile: '',
+                message: '',
+            });
+        },
+        get_tianyi_game_mod_loader: () => {
+            loaderCalls += 1;
+            if (loaderCalls === 1) return firstLoader.promise;
+            return ok({
+                game_id: 'g1',
+                installed: [{ kind: 'bepinex', version: '2.0.0', mod_dir: '/fresh/native' }],
+                candidates: [{ kind: 'bepinex', name: 'FRESH_LOADER', installed: true, recommended: true, version: '2.0.0', mod_dir: '/fresh/native' }],
+                recommended: 'bepinex',
+                mod_dir: '/fresh/native',
+            });
+        },
+        get_tianyi_game_mod_dependencies: () => {
+            depsCalls += 1;
+            if (depsCalls === 1) return firstDeps.promise;
+            return ok({ ok: true, missing: [], mismatched: [], cycles: [], warnings: [], order: [], mods: [] });
+        },
+        check_tianyi_game_mod_game_updates: () => {
+            updateCalls += 1;
+            if (updateCalls === 1) return firstUpdate.promise;
+            return ok({
+                updated: false,
+                previous: { buildid: '1', version_key: 'v1' },
+                current: { buildid: '1', version_key: 'v1' },
+                changed_fields: [],
+                message: '',
+            });
+        },
+        list_tianyi_game_mod_loader_backups: () => {
+            backupCalls += 1;
+            if (backupCalls === 1) return firstBackups.promise;
+            return ok({ items: [{ id: 'fresh-bak', path: '/fresh/backups/fresh-bak', created_at: 1700000000, files: 1 }], total: 1 });
+        },
+        list_tianyi_game_mod_configs: () => {
+            configCalls += 1;
+            if (configCalls === 1) return firstConfigs.promise;
+            return ok({
+                game_id: 'g1',
+                game_root: '/games/g1',
+                items: [{ id: 'cfg-fresh', name: 'FRESH_CFG', path: 'BepInEx/config/fresh.cfg', format: 'cfg', size_bytes: 12, editable: true }],
+                warnings: [],
+                message: '',
+            });
+        },
+    });
+    const runtime = mountComponent(app, app.mod.GameModSection, gameProps('g1'));
+    await settle([runtime]);
+    assertEqual(listCalls, 1, 'round 1 list in flight');
+    assertEqual(loaderCalls, 1, 'round 1 loader in flight');
+    assertEqual(depsCalls, 1, 'round 1 deps in flight');
+    assertEqual(updateCalls, 1, 'round 1 game update in flight');
+    assertEqual(backupCalls, 1, 'round 1 backups in flight');
+    clickElement(app, findByClass(runtime.tree, 'fdc-mod-config-toggle')[0]);
+    await settle([runtime]);
+    assertEqual(configCalls, 1, 'round 1 config list in flight');
+
+    // 卸载：立即显示友好提示，并让第一轮在飞请求作废。
+    runtime.setProps({ item: { game_id: 'g1', title: 'Harness Game g1' }, installed: false });
+    await settle([runtime]);
+    assert(hasText(runtime.tree, '游戏未安装，安装后才能添加 Mod。'), 'uninstalled friendly hint visible');
+    assert(hasText(runtime.tree, '游戏未安装，安装后才能查看或编辑 Mod 配置文件。'), 'uninstalled config friendly hint visible');
+    assert(hasText(runtime.tree, '游戏未安装，无法分析 Mod 依赖。'), 'uninstalled deps friendly hint visible');
+
+    // 重装：第二轮请求全部立即成功。
+    runtime.setProps(gameProps('g1'));
+    await settle([runtime]);
+    assertEqual(listCalls, 2, 'reinstall triggers fresh list request');
+    assertEqual(loaderCalls, 2, 'reinstall triggers fresh loader request');
+    assertEqual(depsCalls, 2, 'reinstall triggers fresh deps request');
+    assertEqual(updateCalls, 2, 'reinstall triggers fresh game update request');
+    assertEqual(backupCalls, 2, 'reinstall triggers fresh backups request');
+    assert(hasText(runtime.tree, 'FRESH_MOD'), 'fresh mod list rendered after reinstall');
+    assert(hasText(runtime.tree, 'FRESH_LOADER'), 'fresh loader rendered after reinstall');
+    assert(hasText(runtime.tree, '未发现依赖问题'), 'fresh deps rendered after reinstall');
+    assert(hasText(runtime.tree, '未检测到游戏更新。'), 'fresh game update rendered after reinstall');
+
+    clickElement(app, findByClass(runtime.tree, 'fdc-mod-config-toggle')[0]);
+    await settle([runtime]);
+    assertEqual(configCalls, 2, 'reinstall toggle requests fresh config list');
+    assert(hasText(runtime.tree, 'FRESH_CFG'), 'fresh config list rendered after reinstall');
+
+    const freshBackupsButton = findAllElements(
+        runtime.tree,
+        (node) => isElement(node) && textOf(node).includes('加载器备份') && typeof node.props.onClick === 'function',
+    )[0];
+    assert(freshBackupsButton, 'fresh backups button rendered');
+    clickElement(app, freshBackupsButton);
+    await settle([runtime]);
+    assert(hasText(runtime.tree, '/fresh/backups/fresh-bak'), 'fresh backup path visible after reinstall');
+
+    // 第一轮（卸载前）的旧响应此刻才到：不得覆盖重装后的新状态，也不得显示旧错误。
+    firstList.resolve(ok({
+        game_id: 'g1',
+        game_root: '/games/g1',
+        items: [Object.assign(defaultModItem(), { id: 'stale-mod', name: 'STALE_MOD' })],
+        conflicts: [],
+        profiles: [],
+        active_profile: '',
+        message: '',
+    }));
+    firstLoader.resolve(err('STALE_LOADER_ERR'));
+    firstDeps.resolve(ok({ ok: false, missing: [{ mod: 'STALE_DEP', id: 'dep1' }], mismatched: [], cycles: [], warnings: [], order: [], mods: [] }));
+    firstUpdate.resolve(err('STALE_UPDATE_ERR'));
+    firstBackups.resolve(ok({ items: [{ id: 'stale-bak', path: '/stale/backups/stale-bak', created_at: 1700000000, files: 1 }], total: 1 }));
+    firstConfigs.resolve(ok({
+        game_id: 'g1',
+        game_root: '/games/g1',
+        items: [{ id: 'cfg-stale', name: 'STALE_CFG', path: 'BepInEx/config/stale.cfg', format: 'cfg', size_bytes: 12, editable: true }],
+        warnings: [],
+        message: '',
+    }));
+    await settle([runtime]);
+
+    assert(hasText(runtime.tree, 'FRESH_MOD'), 'fresh mod list survives stale round-1 list');
+    assert(!hasText(runtime.tree, 'STALE_MOD'), 'stale round-1 mod list discarded after reinstall');
+    assert(hasText(runtime.tree, 'FRESH_LOADER'), 'fresh loader survives stale round-1 loader error');
+    assert(!hasText(runtime.tree, 'STALE_LOADER_ERR'), 'stale round-1 loader error discarded');
+    assert(hasText(runtime.tree, '未发现依赖问题'), 'fresh deps survive stale round-1 deps');
+    assert(!hasText(runtime.tree, 'STALE_DEP'), 'stale round-1 dependency issue discarded');
+    assert(hasText(runtime.tree, '未检测到游戏更新。'), 'fresh game update survives stale round-1 update error');
+    assert(!hasText(runtime.tree, 'STALE_UPDATE_ERR'), 'stale round-1 update error discarded');
+    assert(hasText(runtime.tree, '/fresh/backups/fresh-bak'), 'fresh backup list survives stale round-1 backups');
+    assert(!hasText(runtime.tree, '/stale/backups/stale-bak'), 'stale round-1 backups discarded');
+    assert(hasText(runtime.tree, 'FRESH_CFG'), 'fresh config list survives stale round-1 configs');
+    assert(!hasText(runtime.tree, 'STALE_CFG'), 'stale round-1 config list discarded');
+    assertEqual(app.toasts.length, 0, 'stale round-1 errors produce no toast after reinstall');
+    runtime.unmount();
+}
+
+async function scenarioStaleLoaderResponsesAfterUnmount() {
+    const pendingList = deferred();
+    const pendingLoader = deferred();
+    const pendingDeps = deferred();
+    const pendingUpdate = deferred();
+    const pendingBackups = deferred();
+    let listCalls = 0;
+    const app = createApp({
+        list_tianyi_game_mods: () => {
+            listCalls += 1;
+            return pendingList.promise;
+        },
+        get_tianyi_game_mod_loader: () => pendingLoader.promise,
+        get_tianyi_game_mod_dependencies: () => pendingDeps.promise,
+        check_tianyi_game_mod_game_updates: () => pendingUpdate.promise,
+        list_tianyi_game_mod_loader_backups: () => pendingBackups.promise,
+    });
+    const runtime = mountComponent(app, app.mod.GameModSection, gameProps('g1'));
+    await settle([runtime]);
+    assertEqual(listCalls, 1, 'unmount scenario list request in flight');
+    const rendersBefore = runtime.renders;
+    const callsBefore = app.calls.length;
+    runtime.unmount();
+
+    pendingList.resolve(ok({
+        game_id: 'g1',
+        game_root: '/games/g1',
+        items: [Object.assign(defaultModItem(), { id: 'late-mod', name: 'LATE_MOD' })],
+        conflicts: [],
+        profiles: [],
+        active_profile: '',
+        message: '',
+    }));
+    pendingLoader.resolve(ok({ game_id: 'g1', installed: [{ kind: 'bepinex', name: 'LATE_LOADER', version: '1.0.0' }], recommended: 'bepinex' }));
+    pendingDeps.resolve(ok({ ok: true, missing: [], mismatched: [], cycles: [], warnings: [], order: [], mods: [] }));
+    pendingUpdate.resolve(err('LATE_UPDATE_ERR'));
+    pendingBackups.resolve(ok({ items: [{ id: 'late-bak', path: '/late/backups/late-bak', created_at: 1700000000, files: 1 }], total: 1 }));
+    await settle([runtime]);
+
+    assertEqual(runtime.renders, rendersBefore, 'late loader responses after unmount never re-render');
+    assertEqual(runtime.stateUpdatesAfterUnmount, 0, 'late loader responses after unmount never call setState');
+    assertEqual(app.toasts.length, 0, 'late loader errors after unmount never toast');
+    assertEqual(app.calls.length, callsBefore, 'late loader responses after unmount trigger no further requests');
 }
 
 // ---------------------------------------------------------------------------
@@ -1352,6 +1765,187 @@ async function scenarioWorkshopModalDismiss() {
 }
 
 // ---------------------------------------------------------------------------
+// 9b. R5：Mod 配置编辑器首屏关闭 / Escape 兜底 / busyRef 忙碌保护 / cleanup
+// ---------------------------------------------------------------------------
+
+async function scenarioModConfigEditorDismiss() {
+    let closed = 0;
+    let saveCalls = 0;
+    let onSavedCalls = 0;
+    const saveDeferred = deferred();
+    const item = {
+        id: 'cfg-dismiss',
+        name: 'Dismiss/config.json',
+        path: 'Mods/Dismiss/config.json',
+        format: 'json',
+        size_bytes: 64,
+        mtime: 1700000000,
+        scope: 'mod',
+        mod_id: 'Dismiss',
+        mod_name: 'Dismiss',
+        backup_count: 1,
+        editable: true,
+    };
+    const app = createApp({
+        read_tianyi_game_mod_config: () => ok({
+            config: Object.assign({}, item, { text: '{"enabled":true}\n' }),
+            backups: [{ id: 'b1', created_at: 1700000000, size_bytes: 20 }],
+            message: '',
+        }),
+        save_tianyi_game_mod_config: () => {
+            saveCalls += 1;
+            return saveDeferred.promise;
+        },
+    });
+    const modal = mountComponent(app, app.mod.ModConfigEditorModal, {
+        gameId: 'g1',
+        config: item,
+        onClose: () => { closed += 1; },
+        onSaved: () => { onSavedCalls += 1; },
+    });
+    await settle([modal]);
+
+    const root = findByClass(modal.tree, 'fdc-mod-config-editor')[0];
+    assert(root, 'mod config editor root rendered');
+    assertEqual(root.props.style.padding, '44px 2px 10px', 'editor root reserves top safe area for the top close button');
+    assertEqual(typeof root.props.onCancel, 'function', 'editor root onCancel wired to closeModal');
+    assertEqual(root.props.onCancelActionDescription, '关闭', 'editor root cancel description is 关闭');
+
+    const topClose = findByClass(modal.tree, 'fdc-mod-config-editor-close')[0];
+    assert(topClose, 'top close button rendered on first screen');
+    assertEqual(textOf(topClose), '关闭', 'top close button label 关闭');
+    assertEqual(topClose.props.disabled, false, 'top close enabled before save');
+    const ordered = findAllElements(modal.tree, () => true);
+    const topCloseIndex = ordered.indexOf(topClose);
+    const textarea = findAllElements(modal.tree, (node) => isElement(node) && node.type === 'textarea')[0];
+    assert(textarea, 'editor textarea rendered');
+    const textareaIndex = ordered.indexOf(textarea);
+    assert(topCloseIndex >= 0 && textareaIndex > topCloseIndex, 'top close button is rendered before the textarea (first screen)');
+    assert(topCloseIndex < ordered.indexOf(findByClass(modal.tree, 'fdc-mod-config-editor-actions')[0]), 'top close button is before the bottom actions');
+
+    root.props.onCancel();
+    assertEqual(closed, 1, 'root onCancel closes editor (B/Back)');
+    clickElement(app, topClose);
+    assertEqual(closed, 2, 'top close button closes editor');
+
+    // Escape 兜底：harness 无真实 ref/DOM，helper 退回 window 监听。
+    const listeners = app.windowListeners.get('keydown');
+    assert(listeners && listeners.size >= 1, 'editor registers window keydown Escape listener');
+    const fireKey = (event) => { for (const fn of Array.from(listeners)) fn(event); };
+    let prevented = 0;
+    fireKey({ key: 'Escape', target: { tagName: 'DIV' }, preventDefault() { prevented += 1; }, stopPropagation() {} });
+    assertEqual(closed, 3, 'Escape closes mod config editor');
+    assertEqual(prevented, 1, 'Escape handler calls preventDefault');
+    fireKey({ key: 'Enter', target: { tagName: 'DIV' }, preventDefault() { prevented += 1; }, stopPropagation() {} });
+    assertEqual(closed, 3, 'non-Escape key does not close editor');
+    fireKey({ key: 'Escape', target: { tagName: 'TEXTAREA' }, preventDefault() { prevented += 1; }, stopPropagation() {} });
+    assertEqual(closed, 3, 'Escape inside textarea is not intercepted');
+    fireKey({ key: 'Escape', target: { tagName: 'INPUT' }, preventDefault() { prevented += 1; }, stopPropagation() {} });
+    assertEqual(closed, 3, 'Escape inside input is not intercepted');
+    fireKey({ key: 'Escape', target: { tagName: 'DIV', isContentEditable: true }, preventDefault() { prevented += 1; }, stopPropagation() {} });
+    assertEqual(closed, 3, 'Escape inside contentEditable is not intercepted');
+    assertEqual(prevented, 1, 'input/textarea/contentEditable Escape is left for editing');
+
+    // 忙碌保护：保存中顶部关闭 / onCancel / Escape 都不能关闭（busyRef 守卫）。
+    clickElement(app, findByClass(modal.tree, 'fdc-mod-config-save')[0]);
+    assertEqual(app.modalCalls.length, 1, 'save opens the confirmation modal');
+    app.modalCalls[0].content.props.onOK();
+    await settle([modal]);
+    assertEqual(saveCalls, 1, 'save request started');
+    assertEqual(findByClass(modal.tree, 'fdc-mod-config-editor-close')[0].props.disabled, true, 'top close disabled while saving');
+    findByClass(modal.tree, 'fdc-mod-config-editor-close')[0].props.onClick({});
+    root.props.onCancel();
+    fireKey({ key: 'Escape', target: { tagName: 'DIV' }, preventDefault() {}, stopPropagation() {} });
+    await settle([modal]);
+    assertEqual(closed, 3, 'busy save blocks top close / onCancel / Escape');
+
+    saveDeferred.resolve(ok({
+        config: Object.assign({}, item, { text: '{"enabled":false}\n' }),
+        message: '已保存',
+    }));
+    await settle([modal]);
+    assertEqual(onSavedCalls, 1, 'save completion calls onSaved');
+    assertEqual(findByClass(modal.tree, 'fdc-mod-config-editor-close')[0].props.disabled, false, 'top close enabled after save finishes');
+    clickElement(app, findByClass(modal.tree, 'fdc-mod-config-editor-close')[0]);
+    assertEqual(closed, 4, 'top close works after save finishes');
+
+    modal.unmount();
+    const after = app.windowListeners.get('keydown');
+    assert(!after || after.size === 0, 'window keydown listener cleaned up on unmount');
+}
+
+// ---------------------------------------------------------------------------
+// 9c. R5：叠加弹窗 Escape 归属（只关最上层）+ 宿主确认框阻挡底层关闭
+// ---------------------------------------------------------------------------
+
+async function scenarioModalEscapeStacking() {
+    let closedTop = 0;
+    let closedBottom = 0;
+    const item = {
+        id: 'cfg-stack',
+        name: 'Stack/config.json',
+        path: 'Mods/Stack/config.json',
+        format: 'json',
+        size_bytes: 32,
+        mtime: 1700000000,
+        scope: 'mod',
+        mod_id: 'Stack',
+        mod_name: 'Stack',
+        backup_count: 0,
+        editable: true,
+    };
+    const app = createApp({
+        read_tianyi_game_mod_config: () => ok({
+            config: Object.assign({}, item, { text: '{"stack":true}\n' }),
+            backups: [],
+            message: '',
+        }),
+    });
+    const bottom = mountComponent(app, app.mod.ModConfigEditorModal, {
+        gameId: 'g1',
+        config: item,
+        onClose: () => { closedBottom += 1; },
+        onSaved: () => {},
+    });
+    const top = mountComponent(app, app.mod.ModConfigEditorModal, {
+        gameId: 'g1',
+        config: item,
+        onClose: () => { closedTop += 1; },
+        onSaved: () => {},
+    });
+    await settle([bottom, top]);
+    const listeners = app.windowListeners.get('keydown');
+    assert(listeners && listeners.size === 2, 'two stacked modals register two Escape listeners');
+    const fireEscape = () => {
+        for (const fn of Array.from(listeners)) {
+            fn({ key: 'Escape', target: { tagName: 'DIV' }, preventDefault() {}, stopPropagation() {} });
+        }
+    };
+    fireEscape();
+    assertEqual(closedTop, 1, 'Escape closes only the topmost stacked modal');
+    assertEqual(closedBottom, 0, 'underlying modal stays open on stacked Escape');
+    top.unmount();
+    fireEscape();
+    assertEqual(closedBottom, 1, 'Escape closes the underlying modal after the top one unmounts');
+    assertEqual(closedTop, 1, 'top modal was not closed twice');
+
+    // 宿主 FdcConfirmModal（保存确认）挂载在最上层时：Escape 不得连关底层编辑器（避免丢失编辑）。
+    clickElement(app, findByClass(bottom.tree, 'fdc-mod-config-save')[0]);
+    await settle([bottom]);
+    assertEqual(app.modalCalls.length, 1, 'save opens the host confirm modal');
+    const confirm = mountComponent(app, app.mod.FdcConfirmModal, app.modalCalls[0].content.props);
+    await settle([bottom, confirm]);
+    fireEscape();
+    assertEqual(closedBottom, 1, 'host confirm modal blocks Escape from closing the editor underneath');
+    confirm.unmount();
+    fireEscape();
+    assertEqual(closedBottom, 2, 'Escape closes the editor again after the confirm modal unmounts');
+    bottom.unmount();
+    const after = app.windowListeners.get('keydown');
+    assert(!after || after.size === 0, 'all keydown listeners cleaned up after unmounting stacked modals');
+}
+
+// ---------------------------------------------------------------------------
 // 10. Steam 工坊请求竞态：搜索后旧详情迟到 / 清除 Key 后旧列表迟到
 // ---------------------------------------------------------------------------
 
@@ -1427,6 +2021,127 @@ async function scenarioWorkshopStaleResponses() {
 }
 
 // ---------------------------------------------------------------------------
+// 11. R3：Steam 工坊本地中文兜底 / 状态文案在英文模式补翻译，后端动态中文保持原样
+// ---------------------------------------------------------------------------
+
+async function scenarioWorkshopEnglishErrorText() {
+    const EN_TEXT = {
+        'Steam AppID 必须是数字': 'Steam AppID must be a number',
+        '读取 Steam 工坊列表失败': 'Failed to load Steam Workshop list',
+        '读取 Steam 工坊列表超时': 'Loading Steam Workshop list timed out',
+        '读取 Steam 工坊配置失败': 'Failed to read Steam Workshop configuration',
+        '读取 Steam 工坊配置超时': 'Reading Steam Workshop configuration timed out',
+        '读取 Steam 工坊详情失败': 'Failed to load Steam Workshop details',
+        '读取 Steam 工坊详情超时': 'Loading Steam Workshop details timed out',
+        '保存 Steam Web API Key 失败': 'Failed to save Steam Web API Key',
+        '清除 Steam Web API Key 失败': 'Failed to clear Steam Web API Key',
+        'Steam Web API Key 已保存': 'Steam Web API Key saved',
+        '已清除 Steam Web API Key': 'Steam Web API Key cleared',
+        '尚未配置 Steam Web API Key，可先打开工坊网页浏览': 'Steam Web API Key is not configured; you can open the Workshop web page first',
+        '未获取到 Steam AppID，可用工坊网页搜索，或手动输入 AppID': 'Steam AppID not detected; search the Workshop web page or enter the AppID manually',
+        '搜索': 'Search',
+        '应用 AppID': 'Apply AppID',
+        '清除 Key': 'Clear Key',
+    };
+    let listMode = 'empty';
+    const app = createApp({
+        get_steam_workshop_status: () => ok({ configured: true, valid: true, key_tail: 'abcd' }),
+        list_steam_workshop: () => {
+            if (listMode === 'local-error') return err('读取 Steam 工坊列表失败');
+            if (listMode === 'backend-error') return err('后端自定义错误：Key 被拒绝');
+            if (listMode === 'needs-key') return ok({ needs_key: true, message: '', results: [], total: 0, page: 1 });
+            if (listMode === 'needs-appid') return ok({ needs_appid: true, message: '', results: [], total: 0, page: 1 });
+            return ok({ results: [], total: 0, page: 1 });
+        },
+        clear_steam_workshop_key: () => ok({ configured: false, valid: false }),
+    });
+    app.language = 'en';
+    app.translateString = (text) => Object.prototype.hasOwnProperty.call(EN_TEXT, text) ? EN_TEXT[text] : `EN:${text}`;
+    const runtime = mountComponent(app, app.mod.SteamWorkshopModal, {
+        gameId: 'g1',
+        gameTitle: 'Harness Game g1',
+        appid: '12345',
+        onClose: () => {},
+    });
+    await settle([runtime]);
+
+    const clickButton = (label) => {
+        const button = findAllElements(runtime.tree, (node) => isElement(node) && textOf(node) === label && typeof node.props.onClick === 'function')[0];
+        assert(button, `button ${label} found`);
+        clickElement(app, button);
+    };
+    assert(hasText(runtime.tree, '搜索'), 'workshop search button rendered');
+
+    // 本地兜底错误（超时 / fallback 与词典 key 相同）：英文模式翻译。
+    listMode = 'local-error';
+    clickButton('搜索');
+    await settle([runtime]);
+    assert(hasText(runtime.tree, 'Failed to load Steam Workshop list'), 'en: local workshop list error translated');
+    assert(!hasText(runtime.tree, '读取 Steam 工坊列表失败'), 'en: local workshop list error raw Chinese not rendered');
+
+    // 后端动态错误：原样显示，不能整句硬翻，也不能套用 EN: 前缀。
+    listMode = 'backend-error';
+    clickButton('搜索');
+    await settle([runtime]);
+    assert(hasText(runtime.tree, '后端自定义错误：Key 被拒绝'), 'en: backend dynamic Chinese error kept verbatim');
+    assert(!hasText(runtime.tree, 'EN:后端自定义错误'), 'en: backend dynamic error is not passed through translateString');
+    assert(!hasText(runtime.tree, 'Failed to load Steam Workshop list'), 'en: previous local error cleared after backend error');
+
+    // 没有 message 的本地兜底（needs_key / needs_appid）：英文模式翻译。
+    listMode = 'needs-key';
+    clickButton('搜索');
+    await settle([runtime]);
+    assert(hasText(runtime.tree, 'Steam Web API Key is not configured; you can open the Workshop web page first'), 'en: needs_key local fallback translated');
+    assert(!hasText(runtime.tree, '尚未配置 Steam Web API Key，可先打开工坊网页浏览'), 'en: needs_key fallback raw Chinese not rendered');
+
+    listMode = 'needs-appid';
+    clickButton('搜索');
+    await settle([runtime]);
+    assert(hasText(runtime.tree, 'Steam AppID not detected; search the Workshop web page or enter the AppID manually'), 'en: needs_appid local fallback translated');
+    assert(!hasText(runtime.tree, '未获取到 Steam AppID，可用工坊网页搜索，或手动输入 AppID'), 'en: needs_appid fallback raw Chinese not rendered');
+
+    // AppID 本地校验错误：英文模式翻译；中文模式保持原文。
+    const appidField = findAllElements(runtime.tree, (node) => isElement(node) && node.type === app.dfl.TextField && node.props.label === 'AppID')[0];
+    assert(appidField, 'AppID TextField found');
+    appidField.props.onChange({ target: { value: 'abc' } });
+    await settle([runtime]);
+    clickButton('应用 AppID');
+    await settle([runtime]);
+    assert(hasText(runtime.tree, 'Steam AppID must be a number'), 'en: local AppID validation error translated');
+    assert(!hasText(runtime.tree, 'Steam AppID 必须是数字'), 'en: local AppID validation raw Chinese not rendered');
+
+    // 本地成功状态消息：英文模式翻译。
+    clickButton('清除 Key');
+    await settle([runtime]);
+    assert(hasText(runtime.tree, 'Steam Web API Key cleared'), 'en: local clear-key status message translated');
+    assert(!hasText(runtime.tree, '已清除 Steam Web API Key'), 'en: clear-key status raw Chinese not rendered');
+    runtime.unmount();
+
+    // 中文模式：同样的本地 AppID 校验错误保持中文原文（fdcUiText 语言门控）。
+    const zhApp = createApp({
+        get_steam_workshop_status: () => ok({ configured: true, valid: true, key_tail: 'abcd' }),
+        list_steam_workshop: () => ok({ results: [], total: 0, page: 1 }),
+    });
+    const zhRuntime = mountComponent(zhApp, zhApp.mod.SteamWorkshopModal, {
+        gameId: 'g1',
+        gameTitle: 'Harness Game g1',
+        appid: '12345',
+        onClose: () => {},
+    });
+    await settle([zhRuntime]);
+    const zhAppidField = findAllElements(zhRuntime.tree, (node) => isElement(node) && node.type === zhApp.dfl.TextField && node.props.label === 'AppID')[0];
+    zhAppidField.props.onChange({ target: { value: 'abc' } });
+    await settle([zhRuntime]);
+    const zhApply = findAllElements(zhRuntime.tree, (node) => isElement(node) && textOf(node) === '应用 AppID' && typeof node.props.onClick === 'function')[0];
+    assert(zhApply, 'zh: Apply AppID button found');
+    clickElement(zhApp, zhApply);
+    await settle([zhRuntime]);
+    assert(hasText(zhRuntime.tree, 'Steam AppID 必须是数字'), 'zh: local AppID validation error keeps Chinese');
+    assert(!hasText(zhRuntime.tree, 'Steam AppID must be a number'), 'zh: local AppID validation error not translated in zh mode');
+    zhRuntime.unmount();
+}
+
+// ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
 
@@ -1434,13 +2149,19 @@ const SCENARIOS = [
     ['auto check once + 5min TTL + game switch', scenarioAutoCheckOnceAndTtl],
     ['auto check failure silent + manual refresh', scenarioAutoFailureSilentAndManual],
     ['stale requests / unmount / game switch', scenarioStaleRequests],
+    ['stale loader responses: game switch + refresh / uninstall + reinstall / unmount', scenarioStaleLoaderResponsesOnGameSwitchAndRefresh],
+    ['stale loader responses: uninstall + reinstall', scenarioStaleLoaderResponsesOnUninstallAndReinstall],
+    ['stale loader responses: unmount no setState', scenarioStaleLoaderResponsesAfterUnmount],
     ['Nexus URL hints and validation', scenarioNexusUrl],
     ['config list: expand / warning / empty / refresh / error / retry', scenarioConfigListEmptyAndError],
     ['config editor: save / JSON error / restore backup', scenarioConfigEditorSaveAndRestore],
     ['config editor: load error + retry', scenarioConfigEditorLoadRetry],
     ['not installed: friendly hint only, no requests, reload after install', scenarioNotInstalledShowsFriendlyHintOnly],
     ['workshop modal dismiss: onCancel / top close / Escape / cleanup', scenarioWorkshopModalDismiss],
+    ['mod config editor dismiss: top close / onCancel / Escape / busy guard / cleanup', scenarioModConfigEditorDismiss],
+    ['modal Escape stacking: only topmost closes + confirm blocks underlying', scenarioModalEscapeStacking],
     ['workshop stale responses: late detail after search / late list after clear key', scenarioWorkshopStaleResponses],
+    ['workshop English error/status text: translate local, keep backend Chinese', scenarioWorkshopEnglishErrorText],
 ];
 
 (async () => {

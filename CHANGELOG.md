@@ -1,3 +1,13 @@
+## v0.58.31
+
+- **FreedeckCY 备份恢复路径失效修复（R1）**：生成恢复计划后编辑「备份包路径」原先只更新输入框，旧计划仍可执行、两次确认后后端才报「计划与参数不一致」；现在路径变更即清空 `backupPlan`、检查结果、错误与结果，提示「已修改备份包路径，请重新生成恢复计划。」并禁用「执行恢复…」，必须按新路径重新生成计划（同值回调不误清、恢复忙碌时忽略、无计划时不显示误导提示）。新增 backup harness 场景（411→466 checks）与静态契约。
+- **Mod 区旧响应回填修复（R4）**：`GameModSection` 的 Mod 列表 / 加载器 / 依赖 / 游戏更新 / 加载器备份 / 原生 Mod / 配置文件 / 自动更新检查统一 `isCurrentModSectionRequest` 守卫（各自请求序号 + 挂载 + 当前游戏 + 当前安装态）；切游戏、卸载、卸载后重装、刷新、卸载组件后的迟到响应（数据或错误）一律丢弃，不再 setState；游戏 / 安装态变化先作废旧请求并清空旧状态，再发新请求（effect 声明顺序已固定）。新增 3 个乱序响应 harness 场景（364→575 checks，含卸载后 `stateUpdatesAfterUnmount` 计数）与静态契约。
+- **弹窗关闭体验补齐（R5）**：抽出 `useFdcModalEscape(rootRef, onClose)`（优先 `ownerDocument`、无 DOM 退回 `window`、输入框 / textarea / select / contentEditable 内不拦截、挂载 / 卸载时注册 / 注销并 cleanup；叠加弹窗只关最上层，宿主 `FdcConfirmModal` 挂载时阻挡底层关闭避免连关 / 丢编辑）；Steam 工坊与 Thunderstore / GameBanana / Nexus 市场、安装确认、Mod 配置编辑器、共享配置分享 / 预览、SaveVault 恢复计划、云存档冲突选择统一复用（忙碌状态传 `undefined` 不关闭）。`ModConfigEditorModal` 标题行末尾新增首屏可见「关闭」按钮（`marginLeft:auto`，根容器顶部 44px 安全区避开 Steam 顶栏），保留底部关闭，并复用 `closeModal` 的 `busyRef` 忙碌保护。新增编辑器关闭（+39 checks）与叠加 Escape（+14 checks）harness 场景，更新 modal dismiss 静态契约（14→26 条）。
+- **Steam 工坊错误 / 状态文案英文（R3）**：本地超时 / 兜底 / AppID 校验 / 保存清除状态文案经白名单 `steamWorkshopUiText()` 在英文模式补翻译；后端动态中文错误（`status.error`、非空 `listing.message`、详情警告等）保持原样不硬翻，节点仍保留 `data-fdc-i18n-skip`。i18n harness（42→60 checks）+ 新增工坊英文 harness 场景（+49 checks）+ 静态契约。
+- **同步 Web 1.85.2（待部署）`missing_pwd` 健康状态**：`catalog_health_client.HEALTH_STATUSES` 加入 `missing_pwd`（不再被旧白名单丢弃）；详情健康标签显式映射为「缺少提取码」（红色风险源，非健康），自动选源会跳过它改选健康源，未知状态仍兜底「未检测」；en 词条 `Missing passcode`。新增后端白名单 / 归一化测试、UI 静态契约、link_health harness 场景（280→303 checks）。
+- 未修：R2（i18n `originalText` WeakMap 在 en→zh 后回灌旧原文）——需真实 DOM / MutationObserver 环境验证，属存量 v0.28 逻辑、风险中高，本轮不动，留待后续带 jsdom 的专项修复。
+- 测试：全量 pytest **4789 passed / 10 skipped**（Python 3.12.14；基线 4768 + 21）；`tsc --noEmit` 0；重建 `dist/index.js` 并重打 x86_64 / arm64 zip。
+
 ## v0.58.30
 
 - **FreedeckCY 审计修复（i18n）**：英文模式备份恢复第一次确认框不再出现「目标File已存在」「Target Folder已有 2同名File」等中英混排；新增整句数字模板翻译与 en 词典词条。

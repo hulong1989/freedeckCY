@@ -15,6 +15,8 @@
  *  2. 安全计划启用执行按钮；supported=false / reject 动作 / 危险警告时禁用并说明；
  *  2b.「覆盖现有文件」开关默认关闭；切换清空旧 plan/info 并提示重生成；
  *      build 计划透传 overwrite；off+跳过>0 时计划/确认明确警告；执行以 plan.overwrite 为准；
+ *  2c. 生成计划后编辑「备份包路径」：旧 plan/info/错误清空、执行禁用、需按新路径重新生成；
+ *      同值回调不误清；恢复忙碌时改路径被忽略；无 plan 时不显示误导性重生成提示；
  *  3. 第一次确认（路径 / 目标目录 / 写入覆盖跳过 / 冲突 / 警告 / 不可撤销 / 回滚 / 先导出）
  *     与第二次确认（现有配置可能被覆盖）；两次取消都不调用 restore；确认后 payload 精确为
  *     { zip_path, target_state_dir, plan, dry_run:false }；
@@ -932,6 +934,91 @@ async function scenarioOverwriteToggleAndPlanRegeneration() {
 }
 
 // ---------------------------------------------------------------------------
+// 2c. R1：生成恢复计划后编辑「备份包路径」必须让旧计划失效
+// ---------------------------------------------------------------------------
+
+async function scenarioPathEditInvalidatesPlan() {
+    const PATH_A = BACKUP_PATH;
+    const PATH_B = '/tmp/freedeck-backup-b.zip';
+    const PATH_C = '/tmp/freedeck-backup-c.zip';
+    const app = createApp({
+        inspect_tianyi_backup: (payload) => {
+            if (payload.path === PATH_C)
+                return err('检查失败-测试');
+            return ok({
+                ok: true,
+                file_count: 4,
+                total_bytes: 2048,
+                created_at_text: '2026-12-18 12:00',
+                warnings: [],
+                redaction_count: 0,
+                include_cloud_index: true,
+            });
+        },
+    });
+    const runtime = mountTools(app);
+    await settle([runtime]);
+    await setBackupPath(app, runtime, PATH_A);
+
+    // 先检查备份包，再生成计划。
+    clickElement(app, findByClass(runtime.tree, 'fdc-backup-inspect')[0]);
+    await settle([runtime]);
+    assert(hasText(runtime.tree, '备份包检查通过'), 'inspect info visible before plan');
+    const planA = makePlan({ bundle_path: PATH_A, display_bundle_path: PATH_A });
+    await planWith(app, runtime, planA);
+    assert(hasText(runtime.tree, '恢复计划（尚未执行）'), 'path A plan shown');
+    assertEqual(executeButton(runtime).props.disabled, false, 'path A plan enables execute');
+
+    // 受控 TextField 可能重复回调相同值：不算路径变化，旧计划保留。
+    await setBackupPath(app, runtime, PATH_A);
+    assert(hasText(runtime.tree, '恢复计划（尚未执行）'), 'same path value keeps the existing plan');
+    assertEqual(executeButton(runtime).props.disabled, false, 'same path value keeps execute enabled');
+
+    // 改路径 → 旧计划 / 检查结果清空，执行禁用，必须重新生成。
+    await setBackupPath(app, runtime, PATH_B);
+    assert(!hasText(runtime.tree, '恢复计划（尚未执行）'), 'editing path clears the old plan');
+    assert(!hasText(runtime.tree, '备份包检查通过'), 'editing path clears stale inspect info');
+    assert(hasText(runtime.tree, '已修改备份包路径，请重新生成恢复计划。'), 'editing path with a plan shows regenerate notice');
+    assertDisabled(app, runtime, 'fdc-backup-execute', 'editing path disables execute until replanning');
+    assert(hasText(runtime.tree, '请先生成恢复计划；确认计划后才能执行恢复。'), 'blocked reason asks to regenerate the plan');
+    const modalsBefore = app.modalCalls.length;
+    const planCallsBefore = callCount(app, 'build_tianyi_backup_restore_plan');
+    executeButton(runtime).props.onClick({});
+    await settle([runtime]);
+    assertEqual(app.modalCalls.length, modalsBefore, 'clicking execute after path edit opens no confirmation');
+    assertEqual(callCount(app, 'restore_tianyi_backup'), 0, 'no restore is attempted after path edit');
+    assertEqual(callCount(app, 'build_tianyi_backup_restore_plan'), planCallsBefore, 'path edit does not silently regenerate the plan');
+
+    // 用新路径重新生成 → 提示消失、执行启用、确认框显示新路径。
+    const planB = makePlan({ bundle_path: PATH_B, display_bundle_path: PATH_B });
+    await planWith(app, runtime, planB);
+    assertDeepEqual(lastCall(app, 'build_tianyi_backup_restore_plan').args[0], { path: PATH_B, zip_path: PATH_B, overwrite: false }, 'replanned request uses the edited path');
+    assert(hasText(runtime.tree, '恢复计划（尚未执行）'), 'new plan shown after path edit');
+    assert(!hasText(runtime.tree, '已修改备份包路径，请重新生成恢复计划。'), 'replanning clears the path-edit notice');
+    assertEqual(executeButton(runtime).props.disabled, false, 'new plan re-enables execute');
+    const first = openFirstConfirm(app, runtime);
+    const desc = String(first.content.props.strDescription || '');
+    assert(desc.includes(PATH_B), 'confirm description shows the edited path');
+    assert(!desc.includes(PATH_A), 'confirm description does not show the old path');
+    first.content.props.onCancel();
+    await settle([runtime]);
+
+    // 检查失败 → 旧计划清空、backupError 出现；随后改路径应清掉过期的错误/校验状态。
+    app.handlers.inspect_tianyi_backup = () => err('检查失败-测试');
+    clickElement(app, findByClass(runtime.tree, 'fdc-backup-inspect')[0]);
+    await settle([runtime]);
+    assert(hasText(runtime.tree, '备份操作失败：'), 'failed inspect shows error before path edit');
+    assert(hasText(runtime.tree, '检查失败-测试'), 'failed inspect error detail shown');
+    assert(!hasText(runtime.tree, '恢复计划（尚未执行）'), 'inspect clears the old plan');
+    await setBackupPath(app, runtime, PATH_C);
+    assert(!hasText(runtime.tree, '备份操作失败：'), 'editing path clears stale backup error');
+    assert(!hasText(runtime.tree, '检查失败-测试'), 'editing path clears stale backup error detail');
+    assert(!hasText(runtime.tree, '已修改备份包路径，请重新生成恢复计划。'), 'editing path without a plan does not show a misleading regenerate notice');
+    assertDisabled(app, runtime, 'fdc-backup-execute', 'editing path without a plan keeps execute disabled');
+    runtime.unmount();
+}
+
+// ---------------------------------------------------------------------------
 // 3. 两次确认 / 取消 / 参数 / busy / 成功结果
 // ---------------------------------------------------------------------------
 
@@ -1026,6 +1113,10 @@ async function scenarioTwoStepConfirmBusyAndSuccess() {
     assertEqual(findByClass(runtime.tree, 'fdc-backup-overwrite')[0].props.checked, false, 'overwrite toggle change ignored while restoring');
     const pathField = findByClass(runtime.tree, 'fdc-backup-path')[0];
     assertEqual(pathField.props.disabled, true, 'backup path field disabled while restoring');
+    pathField.props.onChange({ target: { value: '/tmp/freedeck-should-not-apply.zip' } });
+    await settle([runtime]);
+    assertEqual(findByClass(runtime.tree, 'fdc-backup-path')[0].props.value, BACKUP_PATH, 'backup path change ignored while restoring');
+    assert(hasText(runtime.tree, '恢复计划（尚未执行）'), 'plan kept while restore is busy and path edit is ignored');
     const callsBefore = {
         export: callCount(app, 'export_tianyi_backup'),
         inspect: callCount(app, 'inspect_tianyi_backup'),
@@ -1290,6 +1381,7 @@ const SCENARIOS = [
     ['no plan disabled + no auto restore', scenarioNoPlanAndNoAutoRestore],
     ['plan gating + unsafe/danger-warning plans disabled', scenarioPlanGatingAndUnsafePlans],
     ['overwrite toggle + plan regeneration + overwrite payload', scenarioOverwriteToggleAndPlanRegeneration],
+    ['backup path edit invalidates plan + errors + busy guard', scenarioPathEditInvalidatesPlan],
     ['two-step confirm + cancel + payload + busy + success', scenarioTwoStepConfirmBusyAndSuccess],
     ['failure inline + plan kept + retry + recovery', scenarioFailureInlineRetryAndRecovery],
     ['restore timeout 120s + late response ignored', scenarioRestoreTimeout],
