@@ -155,11 +155,33 @@ function main() {
     assertEqual(i18n.translateString('执行恢复'), 'Restore Now', 'en mode translates restore action');
     assertEqual(i18n.translateString('已优先选择更健康的下载源'), 'A healthier download source was selected', 'en mode translates link health hint');
 
+    // --- 备份恢复确认框：后端 build_restore_plan / manifest 的中文原因与警告 ---
+    // 这些文本不是前端字面量：它们在后端生成后拼进 backupRestoreConfirmDescription，
+    // 再被 FdcConfirmModal 的 strDescription 整体 translateString()。必须整句翻译，
+    // 否则会被通用标点/量词规则拆成「目标File已存在」「Target Folder已有 …」。
+    const restoreDetailSamples = [
+        ['目标文件已存在', 'Target file already exists'],
+        ['目标目录已有 2 个同名文件，默认不覆盖（可设置 overwrite=True）', 'The target directory already has 2 same-name files; existing files are skipped by default (set overwrite=True to overwrite)'],
+        ['2 个绝对路径未映射到新设备路径（可用 path_map 指定）', '2 absolute paths were not mapped to the new device (use path_map to map them)'],
+        ['path_map 存在前缀重叠，已按最长前缀优先匹配', 'path_map has overlapping prefixes; the longest prefix is matched first'],
+        ['备份包不含云存档索引，恢复后需要重新上传/同步', 'The bundle has no cloud-save index; re-upload or sync after restoring'],
+        ['备份包不含封面缓存元数据，恢复后按需重建', 'The bundle has no cover-cache metadata; it will be rebuilt on demand after restoring'],
+        ['封面缓存元数据未包含在备份中（include_covers=False）', 'Cover-cache metadata was not included in this backup (include_covers=False)'],
+    ];
+    for (const [sourceText, expectedText] of restoreDetailSamples) {
+        assertEqual(i18n.translateString(sourceText), expectedText, `en mode translates backup restore detail: ${sourceText}`);
+    }
+    const restoreDetail = i18n.translateString('冲突详情：\n- library_prefs.json（目标文件已存在）\n警告详情：\n- 目标目录已有 2 个同名文件，默认不覆盖（可设置 overwrite=True）\n- 封面缓存元数据未包含在备份中（include_covers=False）');
+    assert(/\(Target file already exists\)/.test(restoreDetail), 'en restore detail translates conflict reason');
+    assert(/The target directory already has 2 same-name files/.test(restoreDetail), 'en restore detail translates skip warning');
+    assert(!/[\u3400-\u9fff]/.test(restoreDetail), 'en restore detail leaves no Chinese mixed in');
+
     // --- 切回中文：立即恢复原文（语言切换不残留英文）---
     i18n.setLanguage('zh');
     assertEqual(i18n.getLanguage(), 'zh', 'setLanguage("zh") switches back');
     assertEqual(i18n.translateString('确认执行备份恢复？'), '确认执行备份恢复？', 'zh mode restores original title after switching back');
     assertEqual(i18n.translateString('取消'), '取消', 'zh mode restores original cancel after switching back');
+    assertEqual(i18n.translateString('目标文件已存在'), '目标文件已存在', 'zh mode keeps backend restore reason');
     assertEqual(i18n.translateString('Cancel'), 'Cancel', 'zh mode passes through non-CJK text unchanged');
 
     console.log(`I18N_LANGUAGE_HARNESS_OK checks=${checks}`);

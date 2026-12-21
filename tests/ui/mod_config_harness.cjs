@@ -1352,6 +1352,81 @@ async function scenarioWorkshopModalDismiss() {
 }
 
 // ---------------------------------------------------------------------------
+// 10. Steam 工坊请求竞态：搜索后旧详情迟到 / 清除 Key 后旧列表迟到
+// ---------------------------------------------------------------------------
+
+async function scenarioWorkshopStaleResponses() {
+    const listCalls = [];
+    const detailCalls = [];
+    const app = createApp({
+        get_steam_workshop_status: () => ok({ configured: true, valid: true, key_tail: 'abcd' }),
+        list_steam_workshop: (payload) => {
+            const d = deferred();
+            listCalls.push({ payload, d });
+            return d.promise;
+        },
+        get_steam_workshop_item: (payload) => {
+            const d = deferred();
+            detailCalls.push({ payload, d });
+            return d.promise;
+        },
+        clear_steam_workshop_key: () => ok({ configured: false, valid: false }),
+    });
+    const runtime = mountComponent(app, app.mod.SteamWorkshopModal, {
+        gameId: 'g1',
+        gameTitle: 'Harness Game g1',
+        appid: '',
+        onClose: () => {},
+    });
+    await settle([runtime]);
+    assertEqual(listCalls.length, 1, 'initial list request issued');
+    listCalls[0].d.resolve(ok({ results: [{ publishedfileid: '100', title: 'Old Item' }], total: 1, page: 1 }));
+    await settle([runtime]);
+
+    const oldItem = findAllElements(runtime.tree, (node) => isElement(node) && node.key === 'steam_workshop_item_100')[0];
+    assert(oldItem, 'first result row rendered');
+    clickElement(app, oldItem);
+    await settle([runtime]);
+    assertEqual(detailCalls.length, 1, 'clicking a result requests detail');
+    assert(hasText(runtime.tree, '正在加载详情...'), 'detail loading shown');
+
+    // 详情请求未返回时发起新搜索：旧详情迟到不得重新挂到新列表上。
+    let toolbar = findByClass(runtime.tree, 'fdc-steam-workshop-toolbar')[0];
+    let searchButton = findAllElements(toolbar, (node) => isElement(node) && textOf(node) === '搜索' && typeof node.props.onClick === 'function')[0];
+    assert(searchButton, 'search button found');
+    clickElement(app, searchButton);
+    await settle([runtime]);
+    assertEqual(listCalls.length, 2, 'search issues a new list request');
+    listCalls[1].d.resolve(ok({ results: [{ publishedfileid: '200', title: 'New Item' }], total: 1, page: 1 }));
+    await settle([runtime]);
+    assert(hasText(runtime.tree, 'New Item'), 'new list rendered');
+    assert(!hasText(runtime.tree, '正在加载详情...'), 'new list clears the stale detail loading state');
+    detailCalls[0].d.resolve(ok({ publishedfileid: '100', title: 'Old Item', description: 'stale detail body' }));
+    await settle([runtime]);
+    assertEqual(findByClass(runtime.tree, 'fdc-steam-workshop-detail').length, 0, 'stale detail from the old list is discarded');
+    assert(!hasText(runtime.tree, 'stale detail body'), 'stale detail body is not rendered');
+
+    // 清除 Key 时仍有旧列表请求在飞：清除后的空列表不能被旧响应覆盖。
+    toolbar = findByClass(runtime.tree, 'fdc-steam-workshop-toolbar')[0];
+    searchButton = findAllElements(toolbar, (node) => isElement(node) && textOf(node) === '搜索' && typeof node.props.onClick === 'function')[0];
+    clickElement(app, searchButton);
+    await settle([runtime]);
+    assertEqual(listCalls.length, 3, 'refresh before clear issues a list request');
+    const clearButton = findAllElements(
+        runtime.tree,
+        (node) => isElement(node) && textOf(node) === '清除 Key' && typeof node.props.onClick === 'function',
+    )[0];
+    assert(clearButton, 'clear key button rendered while configured');
+    clickElement(app, clearButton);
+    await settle([runtime]);
+    assert(!hasText(runtime.tree, 'New Item'), 'clearing the key empties the listing');
+    listCalls[2].d.resolve(ok({ results: [{ publishedfileid: '300', title: 'Late Item' }], total: 1, page: 1 }));
+    await settle([runtime]);
+    assert(!hasText(runtime.tree, 'Late Item'), 'late list response after clearing the key is discarded');
+    runtime.unmount();
+}
+
+// ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
 
@@ -1365,6 +1440,7 @@ const SCENARIOS = [
     ['config editor: load error + retry', scenarioConfigEditorLoadRetry],
     ['not installed: friendly hint only, no requests, reload after install', scenarioNotInstalledShowsFriendlyHintOnly],
     ['workshop modal dismiss: onCancel / top close / Escape / cleanup', scenarioWorkshopModalDismiss],
+    ['workshop stale responses: late detail after search / late list after clear key', scenarioWorkshopStaleResponses],
 ];
 
 (async () => {

@@ -56,6 +56,21 @@ export function useLanguage(): Language {
 function translatePatterns(value: string): string {
     let output = value;
     const rules: Array<[RegExp, string]> = [
+        // 备份恢复确认框里的后端原因/警告（build_restore_plan / 导出 manifest 的 warning）。
+        // 这些文本不是前端字面量，而是由后端拼进确认说明后再整体过 translateString()；
+        // 必须在通用数字/标点规则之前整句匹配，否则会被拆成「目标File已存在」这类中英混排。
+        [/目标文件已存在且未开启覆盖/g, "Target file already exists and overwrite is off"],
+        [/目标文件已存在/g, "Target file already exists"],
+        [/目标目录已有\s*(\d+)\s*个同名文件[，,]\s*默认不覆盖[（(]可设置 overwrite=True[）)]/g, "The target directory already has $1 same-name files; existing files are skipped by default (set overwrite=True to overwrite)"],
+        [/目标目录有\s*(\d+)\s*个路径无法安全覆盖[（(]符号链接\/非目录占用[）)][，,]\s*恢复会被拒绝/g, "$1 target paths cannot be safely overwritten (symlink / non-directory); the restore will be rejected"],
+        [/(\d+)\s*个绝对路径未映射到新设备路径[（(]可用 path_map 指定[）)]/g, "$1 absolute paths were not mapped to the new device (use path_map to map them)"],
+        [/已跳过\s*(\d+)\s*个符号链接\/不安全路径/g, "Skipped $1 symlink/unsafe path(s)"],
+        [/state\.json 已脱敏\s*(\d+)\s*处[（(]登录凭据\/令牌不会导出[）)]/g, "Redacted $1 state.json field(s) (sign-in credentials/tokens are not exported)"],
+        [/文件条目达到上限\s*(\d+)[，,]\s*其余文件未导出/g, "Reached the $1-file entry limit; remaining files were not exported"],
+        [/没有发现可导出的状态文件[（(]状态目录为空或都不可导出[）)]/g, "No exportable state files found (the state directory is empty or all files are non-exportable)"],
+        [/manifest\.json 缺少 format 字段[，,]\s*按 FreedeckCY 备份包读取/g, "manifest.json has no format field; reading it as a FreedeckCY backup"],
+        [/manifest\.json 缺少生成时间[，,]\s*已按 0 处理/g, "manifest.json has no creation time; using 0"],
+        [/manifest\.json 缺少 entries[，,]\s*已按 zip 实际内容补全/g, "manifest.json has no entries; filled from the zip contents"],
         // 全角标点动态模板：在标点归一化前先匹配整句，避免被通用规则/量词规则拆成半翻译（v0.58.22）。
         [/使用手机\s*(.*?)\s*扫描二维码登录[；;]\s*扫码失败时仍可手动填写下方登录凭据[。.]?/g, "Scan the QR code with the $1 to sign in; if scanning fails, you can still enter the credentials below manually."],
         [/检测到\s*(.*?)\s*有新版本[。.]?/g, "Detected a new version of $1."],

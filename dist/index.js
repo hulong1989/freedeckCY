@@ -1753,7 +1753,13 @@ const EN_BASE = {
     "当前来源可能失效，建议切换到：": "The current source may be invalid. Suggested switch: ",
     "链接健康查询超时": "Link health query timed out",
     "夸克": "Quark",
-    "迅雷": "Xunlei"
+    "迅雷": "Xunlei",
+    "path_map 存在前缀重叠，已按最长前缀优先匹配": "path_map has overlapping prefixes; the longest prefix is matched first",
+    "备份包不含云存档索引，恢复后需要重新上传/同步": "The bundle has no cloud-save index; re-upload or sync after restoring",
+    "备份包不含封面缓存元数据，恢复后按需重建": "The bundle has no cover-cache metadata; it will be rebuilt on demand after restoring",
+    "封面缓存元数据未包含在备份中（include_covers=False）": "Cover-cache metadata was not included in this backup (include_covers=False)",
+    "云存档索引未包含在备份中（include_cloud_index=False）": "Cloud-save index was not included in this backup (include_cloud_index=False)",
+    "未在 path_map 中匹配": "Not matched by path_map"
 };
 const EN = { ...EN_BASE, ...EN_MISSING };
 
@@ -1806,6 +1812,21 @@ function useLanguage() {
 function translatePatterns(value) {
     let output = value;
     const rules = [
+        // 备份恢复确认框里的后端原因/警告（build_restore_plan / 导出 manifest 的 warning）。
+        // 这些文本不是前端字面量，而是由后端拼进确认说明后再整体过 translateString()；
+        // 必须在通用数字/标点规则之前整句匹配，否则会被拆成「目标File已存在」这类中英混排。
+        [/目标文件已存在且未开启覆盖/g, "Target file already exists and overwrite is off"],
+        [/目标文件已存在/g, "Target file already exists"],
+        [/目标目录已有\s*(\d+)\s*个同名文件[，,]\s*默认不覆盖[（(]可设置 overwrite=True[）)]/g, "The target directory already has $1 same-name files; existing files are skipped by default (set overwrite=True to overwrite)"],
+        [/目标目录有\s*(\d+)\s*个路径无法安全覆盖[（(]符号链接\/非目录占用[）)][，,]\s*恢复会被拒绝/g, "$1 target paths cannot be safely overwritten (symlink / non-directory); the restore will be rejected"],
+        [/(\d+)\s*个绝对路径未映射到新设备路径[（(]可用 path_map 指定[）)]/g, "$1 absolute paths were not mapped to the new device (use path_map to map them)"],
+        [/已跳过\s*(\d+)\s*个符号链接\/不安全路径/g, "Skipped $1 symlink/unsafe path(s)"],
+        [/state\.json 已脱敏\s*(\d+)\s*处[（(]登录凭据\/令牌不会导出[）)]/g, "Redacted $1 state.json field(s) (sign-in credentials/tokens are not exported)"],
+        [/文件条目达到上限\s*(\d+)[，,]\s*其余文件未导出/g, "Reached the $1-file entry limit; remaining files were not exported"],
+        [/没有发现可导出的状态文件[（(]状态目录为空或都不可导出[）)]/g, "No exportable state files found (the state directory is empty or all files are non-exportable)"],
+        [/manifest\.json 缺少 format 字段[，,]\s*按 FreedeckCY 备份包读取/g, "manifest.json has no format field; reading it as a FreedeckCY backup"],
+        [/manifest\.json 缺少生成时间[，,]\s*已按 0 处理/g, "manifest.json has no creation time; using 0"],
+        [/manifest\.json 缺少 entries[，,]\s*已按 zip 实际内容补全/g, "manifest.json has no entries; filled from the zip contents"],
         // 全角标点动态模板：在标点归一化前先匹配整句，避免被通用规则/量词规则拆成半翻译（v0.58.22）。
         [/使用手机\s*(.*?)\s*扫描二维码登录[；;]\s*扫码失败时仍可手动填写下方登录凭据[。.]?/g, "Scan the QR code with the $1 to sign in; if scanning fails, you can still enter the credentials below manually."],
         [/检测到\s*(.*?)\s*有新版本[。.]?/g, "Detected a new version of $1."],
@@ -7081,7 +7102,7 @@ function ShareGameProfileModal(props) {
     const actionStyle = { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" };
     const formView = _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [summaryView, envView, _local_SP_JSX.jsx(DFL.Focusable, { "flow-children": "column", children: _local_SP_JSX.jsx(DFL.TextField, { label: "分享说明", description: "可选，最多 500 字", value: noteDraft, disabled: submitting, onChange: (event) => setNoteDraft(getTextFieldValue(event).slice(0, 500)) }) }), _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-share-actions", "flow-children": "row", style: actionStyle, children: [_local_SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, disabled: submitting, children: "关闭" }), _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onSubmit(), disabled: submitting, children: submitting ? "提交中..." : "提交审核" })] })] });
     const successView = shared ? (_local_SP_JSX.jsxs("div", { className: "fdc-share-success", children: [_local_SP_JSX.jsx("div", { className: "fdc-share-success-title", children: "已提交，等待管理员审核" }), _local_SP_JSX.jsxs("div", { className: "fdc-share-row", children: [_local_SP_JSX.jsx("span", { className: "fdc-share-label", children: "分享编号" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", className: "fdc-share-value", children: String(shared.id === undefined || shared.id === null ? "-" : shared.id) })] }), shared.message ? (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-share-value", children: String(shared.message) })) : null, _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-share-actions", "flow-children": "row", style: actionStyle, children: [_local_SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, children: "关闭" }), _local_SP_JSX.jsx(DFL.DialogButton, { onClick: onShareAgain, children: "再分享" })] })] })) : null;
-    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-share-modal", "flow-children": "column", onCancel: submitting ? undefined : onClose, onCancelActionDescription: "关闭", children: shared ? successView : formView }));
+    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-share-modal", "flow-children": "column", onCancel: submitting ? undefined : onClose, onCancelActionDescription: fdcUiText("关闭"), children: shared ? successView : formView }));
 }
 function SharedProfilePreviewModal(props) {
     const rootRef = SP_REACT.useRef(null);
@@ -7128,7 +7149,7 @@ function SharedProfilePreviewModal(props) {
     const lineView = (label, value) => _local_SP_JSX.jsxs("div", { className: "fdc-shared-line", children: [_local_SP_JSX.jsx("span", { className: "fdc-shared-label", children: label }), value ? _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", className: "fdc-shared-value", children: value }) : _local_SP_JSX.jsx("span", { className: "fdc-shared-value", children: "无" })] });
     const envApplyView = envKeys.length ? (_local_SP_JSX.jsxs("div", { className: "fdc-share-env-block", children: [_local_SP_JSX.jsx("div", { className: "fdc-share-section-title", children: "选择要应用的环境变量 key" }), _local_SP_JSX.jsx(DFL.Focusable, { className: "fdc-share-env", "flow-children": "column", children: envKeys.map((key) => _local_SP_JSX.jsx(envCheckboxComponent, { label: key, checked: selectedKeys.includes(key), controlled: envCheckboxComponent === DFL.DialogCheckbox ? true : undefined, disabled: submitting, onChange: () => toggleEnvKey(key) }, `apply_env_${key}`)) }), _local_SP_JSX.jsx("div", { className: "fdc-share-hint", children: "默认不应用环境变量，如需应用请勾选对应 key" })] })) : null;
     const actionStyle = { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" };
-    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-shared-preview", "flow-children": "column", onCancel: submitting ? undefined : onClose, onCancelActionDescription: "关闭", children: [_local_SP_JSX.jsxs("div", { className: "fdc-shared-head", children: [_local_SP_JSX.jsx("span", { className: "fdc-shared-label", children: "作者" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: String(item.author || "-") }), _local_SP_JSX.jsx("span", { className: "fdc-shared-platform", children: sharedProfilePlatformLabel(item.platform, item.emulator) })] }), _local_SP_JSX.jsxs("div", { className: "fdc-shared-meta", children: [updatedText ? _local_SP_JSX.jsx("span", { children: `更新时间 ${updatedText}` }) : null, _local_SP_JSX.jsx("span", { children: `下载量 ${Math.max(0, Number(item.downloads || 0))}` })] }), _local_SP_JSX.jsxs("div", { className: "fdc-shared-meta fdc-shared-rating", children: [_local_SP_JSX.jsx("span", { children: ratingInfo.avg > 0 ? `⭐ ${ratingInfo.avg} / 5` : "暂无评分" }), ratingInfo.count > 0 ? (_local_SP_JSX.jsx("span", { children: `${ratingInfo.count} 人评分` })) : null, ratingInfo.myRating > 0 ? (_local_SP_JSX.jsx("span", { children: `我的评分 ${ratingInfo.myRating} ★` })) : null] }), ratingInfo.compatTags.length > 0 ? lineView("兼容标签", ratingInfo.compatTags.join(" / ")) : null, ratingInfo.testedText ? lineView("适配版本", ratingInfo.testedText) : null, lineView("启动参数", String(item.launch_args || "").trim()), lineView("模拟器参数", String(item.emulator_args || "").trim()), lineView("Proton 工具", String(item.proton_tool || "").trim()), lineView("环境变量", envText), lineView("备注", String(item.notes || "").trim()), _local_SP_JSX.jsx("div", { className: "fdc-share-hint", children: "应用后可能覆盖本机对应字段，PC 需重启 Steam 生效" }), _local_SP_JSX.jsx("div", { className: "fdc-share-hint", children: "社区配置可能包含设备相关参数，请预览后应用" }), envApplyView, mismatch ? (_local_SP_JSX.jsx("div", { className: "fdc-shared-note", children: "平台不匹配，无法应用" })) : null, _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-share-actions", "flow-children": "row", style: actionStyle, children: [_local_SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, disabled: submitting, children: "关闭" }), _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onApply(), disabled: submitting || mismatch, children: submitting ? "应用中..." : "应用此配置" })] })] }));
+    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-shared-preview", "flow-children": "column", onCancel: submitting ? undefined : onClose, onCancelActionDescription: fdcUiText("关闭"), children: [_local_SP_JSX.jsxs("div", { className: "fdc-shared-head", children: [_local_SP_JSX.jsx("span", { className: "fdc-shared-label", children: "作者" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: String(item.author || "-") }), _local_SP_JSX.jsx("span", { className: "fdc-shared-platform", children: sharedProfilePlatformLabel(item.platform, item.emulator) })] }), _local_SP_JSX.jsxs("div", { className: "fdc-shared-meta", children: [updatedText ? _local_SP_JSX.jsx("span", { children: `更新时间 ${updatedText}` }) : null, _local_SP_JSX.jsx("span", { children: `下载量 ${Math.max(0, Number(item.downloads || 0))}` })] }), _local_SP_JSX.jsxs("div", { className: "fdc-shared-meta fdc-shared-rating", children: [_local_SP_JSX.jsx("span", { children: ratingInfo.avg > 0 ? `⭐ ${ratingInfo.avg} / 5` : "暂无评分" }), ratingInfo.count > 0 ? (_local_SP_JSX.jsx("span", { children: `${ratingInfo.count} 人评分` })) : null, ratingInfo.myRating > 0 ? (_local_SP_JSX.jsx("span", { children: `我的评分 ${ratingInfo.myRating} ★` })) : null] }), ratingInfo.compatTags.length > 0 ? lineView("兼容标签", ratingInfo.compatTags.join(" / ")) : null, ratingInfo.testedText ? lineView("适配版本", ratingInfo.testedText) : null, lineView("启动参数", String(item.launch_args || "").trim()), lineView("模拟器参数", String(item.emulator_args || "").trim()), lineView("Proton 工具", String(item.proton_tool || "").trim()), lineView("环境变量", envText), lineView("备注", String(item.notes || "").trim()), _local_SP_JSX.jsx("div", { className: "fdc-share-hint", children: "应用后可能覆盖本机对应字段，PC 需重启 Steam 生效" }), _local_SP_JSX.jsx("div", { className: "fdc-share-hint", children: "社区配置可能包含设备相关参数，请预览后应用" }), envApplyView, mismatch ? (_local_SP_JSX.jsx("div", { className: "fdc-shared-note", children: "平台不匹配，无法应用" })) : null, _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-share-actions", "flow-children": "row", style: actionStyle, children: [_local_SP_JSX.jsx(DFL.DialogButton, { onClick: onClose, disabled: submitting, children: "关闭" }), _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void onApply(), disabled: submitting || mismatch, children: submitting ? "应用中..." : "应用此配置" })] })] }));
 }
 function SaveVaultRestorePlanModal(props) {
     const rootRef = SP_REACT.useRef(null);
@@ -7149,7 +7170,7 @@ function SaveVaultRestorePlanModal(props) {
         ["冲突", String(conflicts.length)],
         ["将覆盖", String(overwrites.length)],
     ];
-    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-vault-plan", "flow-children": "column", onCancel: onClose, onCancelActionDescription: "关闭", style: { display: "flex", flexDirection: "column", gap: "8px", width: "min(560px, 88vw)", padding: "4px 2px 8px", fontSize: "12px", color: "#eaf2fa" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
+    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-vault-plan", "flow-children": "column", onCancel: onClose, onCancelActionDescription: fdcUiText("关闭"), style: { display: "flex", flexDirection: "column", gap: "8px", width: "min(560px, 88vw)", padding: "4px 2px 8px", fontSize: "12px", color: "#eaf2fa" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
                 _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.86 }, children: "以下是只读恢复预览，只生成计划，不会写入任何存档文件。" }),
                 ...statRows.map(([label, value]) => (_local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "8px", fontSize: "11px", lineHeight: 1.5 }, children: [
                         _local_SP_JSX.jsx("span", { style: { flex: "0 0 auto", minWidth: "72px", opacity: 0.72 }, children: label }),
@@ -7188,7 +7209,7 @@ function CloudSaveRestoreConflictModal(props) {
     const actionStyle = { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", width: "100%", justifyContent: "flex-end" };
     const rowStyle = { display: "flex", flexDirection: "column", gap: "2px", padding: "6px 8px", borderBottom: "1px solid rgba(255,255,255,0.06)", minWidth: 0 };
     const metaStyle = { display: "flex", gap: "10px", flexWrap: "wrap", fontSize: "11px", lineHeight: 1.45, opacity: 0.82 };
-    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-cloud-conflict-modal", "flow-children": "column", onCancel: onCancel, onCancelActionDescription: "取消", style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(720px, 90vw)", fontSize: "12px", color: "#eaf2fa" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
+    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-cloud-conflict-modal", "flow-children": "column", onCancel: onCancel, onCancelActionDescription: fdcUiText("取消"), style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(720px, 90vw)", fontSize: "12px", color: "#eaf2fa" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
                 _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" }, children: `检测到 ${total} 个本地文件与云端版本冲突，请选择处理方式：` }),
                 _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-cloud-conflict-list", "flow-children": "column", style: { display: "flex", flexDirection: "column", gap: "4px", width: "100%", maxHeight: "260px", overflowY: "auto", padding: "6px 8px", border: "1px solid rgba(255,255,255,0.10)", borderRadius: "10px", background: "rgba(255,255,255,0.04)" }, children: [
                         _local_SP_JSX.jsx("div", { style: { ...infoStyle, fontWeight: 700 }, children: `冲突文件（显示前 ${shown.length} 个，共 ${total} 个）` }),
@@ -9799,7 +9820,7 @@ function ThunderstoreInstallConfirmModal(props) {
             _local_SP_JSX.jsx("span", { children: "正在安装依赖" }),
             progressLabel ? _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { marginLeft: "6px" }, children: progressLabel }) : null,
         ] })) : null;
-    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-thunderstore-confirm", "flow-children": "column", onCancel: installBusy ? undefined : onClose, onCancelActionDescription: "关闭", style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(680px, 90vw)", fontSize: "12px", color: "#eaf2fa" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
+    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-thunderstore-confirm", "flow-children": "column", onCancel: installBusy ? undefined : onClose, onCancelActionDescription: fdcUiText("关闭"), style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(680px, 90vw)", fontSize: "12px", color: "#eaf2fa" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
                 _local_SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "2px" }, children: [
                         _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "13px", fontWeight: 700, wordBreak: "break-word" }, children: `${namespace}-${name}${targetVersion ? ` ${targetVersion}` : ""}` }),
                         _local_SP_JSX.jsx("span", { style: infoStyle, children: "将从 Thunderstore 下载该版本的 Mod 压缩包并写入游戏目录；Mod 可能包含可执行代码，请只安装可信来源。" }),
@@ -10119,7 +10140,7 @@ function ThunderstoreMarketModal(props) {
                     ] }, "thunderstore_detail_actions"),
             ] }, "thunderstore_detail"));
     }
-    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-thunderstore-market", "flow-children": "column", onCancel: onClose, onCancelActionDescription: "关闭", style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(760px, 92vw)", maxHeight: "72vh", overflowY: "auto", padding: "4px 2px 10px", fontSize: "12px", color: "#eaf2fa" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
+    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-thunderstore-market", "flow-children": "column", onCancel: onClose, onCancelActionDescription: fdcUiText("关闭"), style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(760px, 92vw)", maxHeight: "72vh", overflowY: "auto", padding: "4px 2px 10px", fontSize: "12px", color: "#eaf2fa" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
                 _local_SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }, children: [
                         _local_SP_JSX.jsx("span", { style: labelStyle, children: "社区：" }),
                         community
@@ -10577,7 +10598,7 @@ function GamebananaMarketModal(props) {
                     ] }, "gamebanana_detail_actions"),
             ] }, "gamebanana_detail"));
     }
-    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-gamebanana-market", "flow-children": "column", onCancel: onClose, onCancelActionDescription: "关闭", style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(760px, 92vw)", maxHeight: "72vh", overflowY: "auto", padding: "4px 2px 10px", fontSize: "12px", color: "#eaf2fa" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
+    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-gamebanana-market", "flow-children": "column", onCancel: onClose, onCancelActionDescription: fdcUiText("关闭"), style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(760px, 92vw)", maxHeight: "72vh", overflowY: "auto", padding: "4px 2px 10px", fontSize: "12px", color: "#eaf2fa" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
                 _local_SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }, children: [
                         _local_SP_JSX.jsx("span", { style: labelStyle, children: "香蕉网游戏：" }),
                         game
@@ -11284,7 +11305,7 @@ function NexusMarketModal(props) {
                     ] }, "nexus_detail_actions"),
             ] }, "nexus_detail"));
     }
-    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-nexus-market", "flow-children": "column", onCancel: onClose, onCancelActionDescription: "关闭", style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(760px, 92vw)", maxHeight: "72vh", overflowY: "auto", padding: "4px 2px 10px", fontSize: "12px", color: "#eaf2fa" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
+    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-nexus-market", "flow-children": "column", onCancel: onClose, onCancelActionDescription: fdcUiText("关闭"), style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(760px, 92vw)", maxHeight: "72vh", overflowY: "auto", padding: "4px 2px 10px", fontSize: "12px", color: "#eaf2fa" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
                 _local_SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }, children: [
                         _local_SP_JSX.jsx("span", { style: labelStyle, children: "N 网 Nexus：" }),
                         status.configured
@@ -11504,6 +11525,11 @@ function SteamWorkshopModal(props) {
         const targetQuery = String(nextQuery || "").trim();
         const requestSeq = listSeqRef.current + 1;
         listSeqRef.current = requestSeq;
+        // 新一轮列表请求让旧的详情请求失效：否则旧详情迟到会覆盖新列表下的详情面板/加载态。
+        detailSeqRef.current += 1;
+        setDetail(null);
+        setDetailError("");
+        setDetailBusy(false);
         setListBusy(true);
         setListError("");
         setStatusMessage("");
@@ -11616,6 +11642,12 @@ function SteamWorkshopModal(props) {
                 throw new Error((result && result.message) || "清除 Steam Web API Key 失败");
             if (!mountedRef.current)
                 return;
+            // 清除 Key 后让在飞的列表/详情请求全部失效，避免旧响应把列表重新填回来。
+            listSeqRef.current += 1;
+            detailSeqRef.current += 1;
+            setListBusy(false);
+            setDetailBusy(false);
+            setDetailError("");
             setStatus(normalizeSteamWorkshopStatus(result.data));
             setListing(normalizeSteamWorkshopListing({}));
             setDetail(null);
@@ -11781,6 +11813,7 @@ function SteamWorkshopModal(props) {
             children: _local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", width: "100%", minWidth: 0, alignItems: "center" }, children: [
                     entry.previewUrl ? _local_SP_JSX.jsx("img", { src: entry.previewUrl, alt: "", style: { width: "120px", height: "68px", borderRadius: "6px", objectFit: "cover", flex: "0 0 auto" }, onError: (event) => { event.currentTarget.style.display = "none"; } }) : null,
                     _local_SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "2px", minWidth: 0, flex: "1 1 auto", textAlign: "left" }, children: [
+                            _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", style: { fontSize: "12px", fontWeight: 700, lineHeight: 1.3, wordBreak: "break-word" }, children: entry.title }),
                             _local_SP_JSX.jsxs("div", { style: { display: "flex", gap: "10px", flexWrap: "wrap", fontSize: "10px", opacity: 0.7 }, children: [
                                     entry.author ? _local_SP_JSX.jsxs("span", { children: [_local_SP_JSX.jsx("span", { children: "作者：" }), _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", children: entry.author })] }) : null,
                                     entry.subscriptions > 0 ? _local_SP_JSX.jsxs("span", { children: ["订阅 ", thunderstoreCountText(entry.subscriptions)] }) : null,
@@ -11827,7 +11860,7 @@ function SteamWorkshopModal(props) {
     const countText = listing.total !== null && listing.total > 0
         ? `${translateString("共 ")}${listing.total}${translateString(" 条")}`
         : `${translateString("共 ")}${listing.results.length}${translateString(" 条")}`;
-    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-steam-workshop", "flow-children": "column", onCancel: onClose, onCancelActionDescription: "关闭", style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(760px, 92vw)", maxHeight: "72vh", overflowY: "auto", padding: "44px 2px 10px", fontSize: "12px", color: "#eaf2fa" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
+    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-steam-workshop", "flow-children": "column", onCancel: onClose, onCancelActionDescription: fdcUiText("关闭"), style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(760px, 92vw)", maxHeight: "72vh", overflowY: "auto", padding: "44px 2px 10px", fontSize: "12px", color: "#eaf2fa" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
                 _local_SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }, children: [
                         _local_SP_JSX.jsx("span", { style: labelStyle, children: "Steam 工坊：" }),
                         status.configured
@@ -12110,7 +12143,7 @@ function ModConfigEditorModal(props) {
     const warnStyle = { fontSize: "11px", lineHeight: 1.5, color: "#ffd479", wordBreak: "break-word" };
     const buttonStyle = { width: "auto", minWidth: "96px", flex: "0 0 auto" };
     const rowStyle = { display: "flex", gap: "8px", width: "100%", alignItems: "center", flexWrap: "wrap" };
-    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-mod-config-editor", "flow-children": "column", onCancel: closeModal, onCancelActionDescription: "关闭", style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(780px, 94vw)", maxHeight: "78vh", overflowY: "auto", padding: "4px 2px 10px", fontSize: "12px", color: "#eaf2fa", boxSizing: "border-box" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
+    return (_local_SP_JSX.jsx(DFL.Focusable, { ref: rootRef, "data-fdc-i18n": "1", className: "fdc-mod-config-editor", "flow-children": "column", onCancel: closeModal, onCancelActionDescription: fdcUiText("关闭"), style: { display: "flex", flexDirection: "column", gap: "10px", width: "min(780px, 94vw)", maxHeight: "78vh", overflowY: "auto", padding: "4px 2px 10px", fontSize: "12px", color: "#eaf2fa", boxSizing: "border-box" }, children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
                 _local_SP_JSX.jsxs("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", minWidth: 0 }, children: [
                         _local_SP_JSX.jsx("span", { "data-fdc-i18n-skip": "1", style: { fontSize: "13px", fontWeight: 700, minWidth: 0, wordBreak: "break-word" }, children: editorConfig.name || baseConfig.name || configId }),
                         dirty ? (_local_SP_JSX.jsx("span", { style: warnStyle, children: "未保存的修改" })) : null,
@@ -14822,7 +14855,7 @@ function GameDetailModal(props) {
         setHealthAutoPicked(false);
         setSelectedProviderId(option && option.game_id !== undefined && option.game_id !== null ? option.game_id : "");
     };
-    return (_local_SP_JSX.jsxs(DFL.Focusable, { ref: detailRootRef, "data-fdc-i18n": "1", noFocusRing: true, onCancel: props.onClose, onButtonDown: handleDetailButton, onGamepadDirection: handleDetailDirection, onCancelActionDescription: "返回", onOKActionDescription: "选择", className: "fdc-detail", "flow-children": "column", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-backdrop", style: coverUrl ? { backgroundImage: `url("${coverUrl.replace(/"/g, "%22")}")` } : {} }), _local_SP_JSX.jsxs("div", { ref: detailScrollRef, className: "fdc-detail-scroll", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-top", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-poster", children: [coverUrl ? (_local_SP_JSX.jsx("img", { src: coverUrl, alt: title, onError: () => setImageFailed(true), decoding: "async" })) : (_local_SP_JSX.jsx("div", { className: "fdc-poster-fallback", children: primaryTitle.slice(0, 2) })), props.installed ? (_local_SP_JSX.jsx("div", { className: "fdc-badge fdc-installed fdc-detail-installed", children: "已安装" })) : null] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-info", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-eyebrow", children: "FreedeckCY 游戏库" }), _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-title", children: primaryTitle }), secondaryTitle ? (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-subtitle", children: secondaryTitle })) : null, _local_SP_JSX.jsxs("div", { className: "fdc-detail-tags", children: [_local_SP_JSX.jsx("span", { children: String(props.item.platform || "pc").toUpperCase() }), _local_SP_JSX.jsx("span", { children: props.item.size_text || "大小未知" }), categoryTags.map((tag) => (_local_SP_JSX.jsx("span", { children: tag }, tag)))] }), _local_SP_JSX.jsx("div", { className: "fdc-detail-description", children: "下载完成后会自动解压并写入 Steam 快捷方式。双网盘资源可以选择更合适的下载源。" })] })] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-section fdc-source-section", children: [
+    return (_local_SP_JSX.jsxs(DFL.Focusable, { ref: detailRootRef, "data-fdc-i18n": "1", noFocusRing: true, onCancel: props.onClose, onButtonDown: handleDetailButton, onGamepadDirection: handleDetailDirection, onCancelActionDescription: fdcUiText("返回"), onOKActionDescription: fdcUiText("选择"), className: "fdc-detail", "flow-children": "column", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-backdrop", style: coverUrl ? { backgroundImage: `url("${coverUrl.replace(/"/g, "%22")}")` } : {} }), _local_SP_JSX.jsxs("div", { ref: detailScrollRef, className: "fdc-detail-scroll", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-top", children: [_local_SP_JSX.jsxs("div", { className: "fdc-detail-poster", children: [coverUrl ? (_local_SP_JSX.jsx("img", { src: coverUrl, alt: title, onError: () => setImageFailed(true), decoding: "async" })) : (_local_SP_JSX.jsx("div", { className: "fdc-poster-fallback", children: primaryTitle.slice(0, 2) })), props.installed ? (_local_SP_JSX.jsx("div", { className: "fdc-badge fdc-installed fdc-detail-installed", children: "已安装" })) : null] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-info", children: [_local_SP_JSX.jsx("div", { className: "fdc-detail-eyebrow", children: "FreedeckCY 游戏库" }), _local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-title", children: primaryTitle }), secondaryTitle ? (_local_SP_JSX.jsx("div", { "data-fdc-i18n-skip": "1", className: "fdc-detail-subtitle", children: secondaryTitle })) : null, _local_SP_JSX.jsxs("div", { className: "fdc-detail-tags", children: [_local_SP_JSX.jsx("span", { children: String(props.item.platform || "pc").toUpperCase() }), _local_SP_JSX.jsx("span", { children: props.item.size_text || "大小未知" }), categoryTags.map((tag) => (_local_SP_JSX.jsx("span", { children: tag }, tag)))] }), _local_SP_JSX.jsx("div", { className: "fdc-detail-description", children: "下载完成后会自动解压并写入 Steam 快捷方式。双网盘资源可以选择更合适的下载源。" })] })] }), _local_SP_JSX.jsxs("div", { className: "fdc-detail-section fdc-source-section", children: [
                             _local_SP_JSX.jsx("div", { className: "fdc-detail-section-title", children: "下载源" }),
                             _local_SP_JSX.jsxs(DFL.Focusable, { className: "fdc-source-row", "flow-children": "row", children: [
                                     providerOptions.map((option, optionIndex) => {
@@ -16401,7 +16434,7 @@ function LibraryPage({ onClose }) {
         const value = String(item.value !== undefined ? item.value : (item.data || ""));
         return (_local_SP_JSX.jsx(DFL.DialogButton, { className: "fdc-chip" + (String(active || "") === value ? " fdc-chip-active" : ""), onClick: () => { onPick(value); setPage(1); }, children: item.label }, `chip:${value || "all"}`));
     });
-    return (_local_SP_JSX.jsxs(DFL.Focusable, { ref: libraryRootRef, "data-fdc-i18n": "1", noFocusRing: true, onCancel: handleClose, onButtonDown: handleLibraryButton, onGamepadDirection: handleLibraryDirection, onCancelActionDescription: "返回", onOKActionDescription: "选择", className: "fdc-root", "flow-children": "column", style: {
+    return (_local_SP_JSX.jsxs(DFL.Focusable, { ref: libraryRootRef, "data-fdc-i18n": "1", noFocusRing: true, onCancel: handleClose, onButtonDown: handleLibraryButton, onGamepadDirection: handleLibraryDirection, onCancelActionDescription: fdcUiText("返回"), onOKActionDescription: fdcUiText("选择"), className: "fdc-root", "flow-children": "column", style: {
             height: "100%",
             overflowY: "auto",
             boxSizing: "border-box",

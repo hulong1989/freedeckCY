@@ -1,3 +1,11 @@
+## v0.58.30
+
+- **FreedeckCY audit fixes (i18n)**: the first backup-restore confirmation in English no longer mixes Chinese warning fragments ("目标File已存在", "Target Folder已有 2同名File"); added full-sentence numeric template and English dictionary entries.
+- **Steam Workshop result titles**: result rows never rendered the Mod title (only detail did); title is now shown at the top of each result row.
+- **Steam Workshop request races**: a new search/page now invalidates stale detail responses (no late detail overwrite / stuck "loading detail"); clearing the Key invalidates in-flight list/detail requests; added a stale-response harness scenario.
+- **FooterLegend action descriptions i18n**: the `onCancelActionDescription` strings added in 0.58.29 stayed Chinese in English mode; 12 spots now use `fdcUiText`; added static test.
+- Tests: i18n harness 31→42 checks, mod_config harness 336→364 checks, plus static contracts; **4768 passed / 10 skipped** on Python 3.12 and 3.14.
+
 ## v0.58.29
 
 - **FreedeckCY Steam Workshop modal can now be closed**: the `SteamWorkshopModal` root Focusable now has `onCancel: onClose` + `onCancelActionDescription: "关闭"` (B/Back closes); an always-visible "关闭" button was added at the end of the header row (`marginLeft:auto`; the bottom close is kept); the root reserves 44px top padding so the Steam 40px top bar no longer covers the header/top close; a window `keydown` Escape fallback was added (useEffect cleanup; ignored inside INPUT / TEXTAREA / SELECT / contentEditable so TextField/IME input is unaffected).

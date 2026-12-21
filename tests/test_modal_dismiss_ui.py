@@ -62,7 +62,7 @@ def test_steam_workshop_root_focusable_has_on_cancel(source: str) -> None:
     root = _root_focusable(source, "SteamWorkshopModal")
     assert 'className: "fdc-steam-workshop"' in root
     assert "onCancel: onClose" in root, "SteamWorkshopModal 根 Focusable 必须 onCancel 才可 B/返回 关闭"
-    assert 'onCancelActionDescription: "关闭"' in root
+    assert 'onCancelActionDescription: fdcUiText("关闭")' in root
 
 
 def test_steam_workshop_has_always_visible_top_close(source: str) -> None:
@@ -145,7 +145,26 @@ def test_other_modals_root_focusable_has_on_cancel(source: str, component: str) 
     needle, description, _extra = OTHER_MODAL_ON_CANCEL[component]
     root = _root_focusable(source, component)
     assert needle in root, f"{component} 根 Focusable 缺少 {needle}"
-    assert f'onCancelActionDescription: "{description}"' in root
+    assert f'onCancelActionDescription: fdcUiText("{description}")' in root
+
+
+def test_footer_action_descriptions_are_language_gated(source: str) -> None:
+    """Deck 底部按键提示（onCancel/onOKActionDescription）不在 data-fdc-i18n 根节点内。
+
+    i18n 的 DOM 扫描只翻译 ``[data-fdc-i18n]`` 子树；FooterLegend 由 Steam 大屏
+    全局渲染。若这里直接写中文字面量，英文模式底部仍会显示「B 关闭 / A 选择」。
+    所有 action description 必须经过 fdcUiText()（仅 en 模式查词典，zh 原样返回）。
+    """
+    for match in re.finditer(
+        r"on(?:Cancel|OK|Secondary|Options|Menu)ActionDescription\s*:\s*([^,}\n]+)",
+        source,
+    ):
+        expr = match.group(1).strip()
+        assert expr.startswith('fdcUiText("') and expr.endswith('")'), (
+            "on*ActionDescription 必须用 fdcUiText() 做语言门控，避免英文模式底部提示残留中文: "
+            f"{expr}"
+        )
+    assert 'function fdcUiText(value) {\n    return getLanguage() === "en" ? translateString(value) : value;\n}' in source
 
 
 def test_all_modal_components_with_close_reachable_are_covered(source: str) -> None:

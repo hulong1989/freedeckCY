@@ -559,7 +559,13 @@ const EN_BASE: Record<string, string> = {
   "当前来源可能失效，建议切换到：": "The current source may be invalid. Suggested switch: ",
   "链接健康查询超时": "Link health query timed out",
   "夸克": "Quark",
-  "迅雷": "Xunlei"
+  "迅雷": "Xunlei",
+  "path_map 存在前缀重叠，已按最长前缀优先匹配": "path_map has overlapping prefixes; the longest prefix is matched first",
+  "备份包不含云存档索引，恢复后需要重新上传/同步": "The bundle has no cloud-save index; re-upload or sync after restoring",
+  "备份包不含封面缓存元数据，恢复后按需重建": "The bundle has no cover-cache metadata; it will be rebuilt on demand after restoring",
+  "封面缓存元数据未包含在备份中（include_covers=False）": "Cover-cache metadata was not included in this backup (include_covers=False)",
+  "云存档索引未包含在备份中（include_cloud_index=False）": "Cloud-save index was not included in this backup (include_cloud_index=False)",
+  "未在 path_map 中匹配": "Not matched by path_map"
 };
 
 export const EN: Record<string, string> = { ...EN_BASE, ...EN_MISSING };

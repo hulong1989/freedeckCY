@@ -1,3 +1,11 @@
+## v0.58.30
+
+- **FreedeckCY 审计修复（i18n）**：英文模式备份恢复第一次确认框不再出现「目标File已存在」「Target Folder已有 2同名File」等中英混排；新增整句数字模板翻译与 en 词典词条。
+- **Steam 工坊列表补标题**：搜索结果行此前从未渲染 Mod 标题（仅详情显示）；现结果行顶部显示 title，便于辨认/点选。
+- **Steam 工坊请求竞态**：新搜索/翻页会失效在飞旧详情（避免旧详情回填与「正在加载详情...」残留）；清除 Key 时同时失效在飞列表/详情；补充 stale response harness 场景。
+- **底部手柄提示 i18n**：0.58.29 新增的 `onCancelActionDescription` 等 FooterLegend 文案在英文模式保持中文；12 处改走 `fdcUiText`，新增静态测试。
+- 测试：新增/更新 i18n（31→42 checks）、mod_config harness（336→364 checks）与静态契约；Python 3.12/3.14 均 **4768 passed / 10 skipped**。
+
 ## v0.58.29
 
 - **FreedeckCY Steam 工坊弹窗无法关闭修复**：`SteamWorkshopModal` 根 Focusable 补 `onCancel: onClose` / `onCancelActionDescription: "关闭"`，B / 返回可关；header 行末尾新增始终首屏可见的「关闭」按钮（`marginLeft:auto`，保留底部关闭）；根容器顶部留 44px 避开 Steam 40px 顶栏，确保 header 与顶部关闭按钮首屏可见；新增 window `keydown` Escape 兜底（useEffect cleanup，INPUT / TEXTAREA / SELECT / contentEditable 内不拦截，避免影响 TextField 输入）。
