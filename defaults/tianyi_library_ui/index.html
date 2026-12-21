@@ -125,6 +125,7 @@
             <h3 class="card-title">{{ item.title }}</h3>
             <div class="card-meta">
               <span v-if="item.platform && item.platform !== 'pc'" class="platform-tag">{{ item.platform.toUpperCase() }}</span>
+              <span v-if="item.deck_rank" class="platform-tag">#{{ item.deck_rank }}</span>
               <span>{{ item.categories || "未分类" }}</span>
               <span>{{ item.size_text || "-" }}</span>
             </div>

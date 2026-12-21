@@ -90,8 +90,8 @@ createApp({
       backupBusy: false,
       flashSeq: 0,
       sort: "",
-      sortOptions: ["", "title", "size_desc", "size_asc"],
-      sortLabels: { "": "默认", title: "名称", size_desc: "大小↓", size_asc: "大小↑" },
+      sortOptions: ["", "popular", "title", "size_desc", "size_asc"],
+      sortLabels: { "": "默认", popular: "近期热度", title: "名称", size_desc: "大小↓", size_asc: "大小↑" },
       diagnosticsBusy: false,
       updateBusy: false,
       confirmDialog: { visible: false, title: "", message: "", action: null },
@@ -874,6 +874,11 @@ createApp({
         this.hintText = `已显示“${q}”的搜索结果${prefix}`;
       } else {
         this.hintText = `共 ${this.list.total} 条资源${prefix}，第 ${this.list.page} / ${pages} 页`;
+      }
+      if (this.sort === "popular") {
+        if (!data.chart_available) this.hintText += " · Steam Deck 周榜暂不可用，已按默认顺序显示";
+        else if (!data.ranked_count) this.hintText += " · 当前结果没有上榜游戏，已按默认顺序显示";
+        else this.hintText += " · Steam Deck 近 7 天游玩榜" + (data.chart_stale ? "（上次获取）" : "");
       }
       if (!this.list.items.length) {
         this.setFocusIndex(0, { scroll: false });
