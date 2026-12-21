@@ -63,6 +63,22 @@ class GameCatalogEntry:
         return asdict(self)
 
 
+_STEAM_COVER_ID = re.compile(r"/steam/apps/([1-9][0-9]{0,9})/")
+
+
+def _chart_appid(entry: GameCatalogEntry) -> int:
+    """旧目录常只在 Steam 封面路径中保留 AppID，推断值仅用于排序。"""
+    if entry.platform != "pc":
+        return 0
+    if entry.steam_appid > 0:
+        return entry.steam_appid
+    for url in (entry.cover_url, entry.cover_portrait_url):
+        match = _STEAM_COVER_ID.search(url.partition("?")[0])
+        if match:
+            return int(match[1])
+    return 0
+
+
 def _safe_int(value: object) -> int:
     """安全解析整数字段。"""
     try:
@@ -688,6 +704,7 @@ class GameCatalog:
         sort: str = "",
         allowed_platforms: Optional[List[str]] = None,
         exclude_game_ids: Optional[Sequence[str]] = None,
+        weekly_ranks: Optional[Dict[int, int]] = None,
     ) -> Dict[str, object]:
         """按关键词/平台/分类分页检索，支持排序、平台白名单与隐藏排除。"""
         q = (query or "").strip().lower()
@@ -734,6 +751,19 @@ class GameCatalog:
         # 同一标题+平台、不同网盘的两条记录合并为一个游戏卡片，
         # 详情页让用户选择下载源；同网盘重复条目保持原样，避免误合并。
         display_items = self._build_display_items(matched)
+        # 先合并再排序，保留主条目、下载源顺序和未上榜游戏的目录顺序。
+        card_ranks: Dict[str, int] = {}
+        if sort_key == "popular" and weekly_ranks:
+            for entry, providers in display_items:
+                appid = _chart_appid(entry)
+                if not appid and providers:
+                    for provider in providers:
+                        other = self.get_by_game_id(provider["game_id"])
+                        if other and (appid := _chart_appid(other)):
+                            break
+                if appid in weekly_ranks:
+                    card_ranks[entry.game_id] = weekly_ranks[appid]
+            display_items.sort(key=lambda pair: card_ranks.get(pair[0].game_id, 101))
 
         start = (normalized_page - 1) * normalized_size
         end = start + normalized_size
@@ -742,7 +772,7 @@ class GameCatalog:
             for entry, providers in display_items[start:end]
         ]
 
-        return {
+        result = {
             "total": len(display_items),
             "page": normalized_page,
             "page_size": normalized_size,
@@ -753,6 +783,14 @@ class GameCatalog:
             "categories": self.category_counts(entries=base_entries),
             "items": page_items,
         }
+        if sort_key == "popular":
+            result["chart_available"] = bool(weekly_ranks)
+            result["ranked_count"] = len(card_ranks)
+            for item in page_items:
+                rank = card_ranks.get(item["game_id"])
+                if rank:
+                    item["deck_rank"] = rank
+        return result
 
     @staticmethod
     def _build_display_items(

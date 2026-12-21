@@ -143,6 +143,7 @@ from storage_cleanup import scan_storage_cleanup as _scan_storage_cleanup
 from storage_options import detect_storage_options
 from gamewatch import GameWatcher
 from save_manifest import load_manifest, match_manifest, resolve_manifest_paths
+from steam_deck_chart import SteamDeckChart
 from game_catalog import (
     GameCatalog,
     resolve_default_catalog_json_path,
@@ -252,6 +253,7 @@ class TianyiService(UpdateFlowMixin, ModsFlowMixin, ModInstallFlowMixin, ModProf
         state_dir = os.path.join(state_root, "tianyi")
         state_file = os.path.join(state_dir, "state.json")
         self.store = TianyiStateStore(state_file)
+        self._steam_deck_chart = SteamDeckChart()
         self.catalog = GameCatalog(
             resolve_default_catalog_path(),
             cover_index_path=resolve_default_cover_index_path(),

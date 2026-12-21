@@ -904,7 +904,10 @@ class CatalogFlowMixin:
         allowed = ["pc", *available_platforms()]
         prefs = await asyncio.to_thread(_library_get_prefs, self._library_prefs_path())
         hidden = [str(item) for item in (prefs.get("hidden") or []) if str(item or "").strip()]
-        return self.catalog.list(
+        ranks, stale = None, False
+        if sort == "popular":
+            ranks, stale = await self._steam_deck_chart.get(page)
+        result = self.catalog.list(
             query=query,
             page=page,
             page_size=page_size,
@@ -913,4 +916,8 @@ class CatalogFlowMixin:
             sort=sort,
             allowed_platforms=allowed,
             exclude_game_ids=hidden,
+            weekly_ranks=ranks,
         )
+        if sort == "popular":
+            result["chart_stale"] = stale
+        return result
