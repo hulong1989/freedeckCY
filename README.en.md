@@ -19,6 +19,8 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 > **Brand note (v0.58.27)**: the user-visible name is now **FreedeckCY**; technical identifiers (repo name/URL, env vars, data dirs, cloud-save root, UA, routes, zip top-level dir and release asset names) remain `freedeckCY`. The plugin directory stays `freedeckCY/`, while `plugin.json` `name` is `FreedeckCY`; see [CHANGELOG.en.md](CHANGELOG.en.md) v0.58.27 for the ≤v0.58.26 upgrade note.
 
 ## Latest Platform Compatibility (v0.58.31)
+- **Windows 0.12.37 released (2026-12-22)**: portable ZIP + Setup uploaded to the Web manifest and GitHub Release `win-v0.12.37`; signing moved to a new self-signed certificate (SHA1 `3FC74293A70316E1D7A603105D063C89F241A148`). Clients ≤0.12.36 reject the new Setup signature in auto-update — download 0.12.37 manually; auto-update resumes from 0.12.37.
+
 
 - **v0.58.31 audit backlog fixes**: changing the "backup path" now immediately invalidates the old restore plan / inspect result / errors and disables execution until a new plan is generated; every Mod-area loader (list / loader / dependencies / game update / backups / native mods / configs) shares a sequence + mounted + game + installed guard so stale responses never overwrite after switching games, uninstalling, reinstalling or unmounting; the Mod config editor gets an always-visible top Close button and Escape fallback, and the other market / config modals share `useFdcModalEscape` (ownerDocument + input guard + stacking + cleanup + busy protection); Steam Workshop local timeout / fallback / status text is translated in English while backend dynamic Chinese errors stay verbatim; synced the new `missing_pwd` health status from Web 1.85.2 (pending deployment) ("Missing passcode", red risk source skipped by auto-pick).
 - **v0.58.30 audit fixes**: English backup-restore confirmation no longer mixes Chinese fragments; Steam Workshop result rows show Mod titles; stale list/detail request races fixed; footer action descriptions (Esc Close, etc.) are translated correctly in English.
@@ -41,7 +43,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 - **Maintenance**: signed catalogs, game update detection, auto-update, diagnostics and backups.
 
 > Web: https://your-freedeckcy-server.example (catalog, submissions, accounts, cloud saves, community, covers and update delivery)
-> Current versions: plugin **0.58.31** / Windows **0.12.36** / Web **1.85.2**
+> Current versions: plugin **0.58.31** / Windows **0.12.37** / Web **1.85.2**
 
 > ⚠️ **Disclaimer**
 > This project collects game resource share links from the Internet; it constitutes **distribution of pirated resources**, violates cloud-drive terms of service, and involves copyright risk. The engineering work in this repository only covers dependencies, packaging, bug fixes, documentation and tests, and does **not recommend or endorse** deploying or using it on actual devices. Please support genuine copies.
