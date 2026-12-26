@@ -39,13 +39,13 @@ import logging
 import re
 import time
 import uuid
-from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Mapping, Optional, Tuple
 from urllib.parse import quote
 
 import aiohttp
 from yarl import URL
 
-from xunlei_client import XUNLEI_UA
+from xunlei_client import XUNLEI_AUTH_CLIENT_ID, XUNLEI_UA, xunlei_authorization_user_id
 from tianyi_client import build_tls_context
 
 _LOGGER = logging.getLogger("freedeckcy")
@@ -75,10 +75,31 @@ QUARK_QR_BIZ_PARAMS = (
     "uc_param_str=&uc_biz_str="
     "S:custom|OPT:SAREA@0|OPT:IMMERSIVE@1|OPT:BACK_BTN_STYLE@0"
 )
+# 换票后补齐业务 Cookie 的固定步骤（对齐 openlist-quark-scan / xiaoya-alist 实测流程）。
+# 关键点：`__puus` 往往由 drive-pc 的 auth/pc/flush（或 config）下发，只取
+# pan.quark.cn 的 account/info Cookie 会缺字段，表现为「登录成功但下载 401」。
+QUARK_UOP_HOME_URL = "https://uop.quark.cn/"
+QUARK_HOME_URL = "https://pan.quark.cn/"
+QUARK_LOGIN_METHOD_URL = "https://pan.quark.cn/account/user_login_method_info"
+QUARK_DRIVE_HOST = "https://drive-pc.quark.cn"
+QUARK_DRIVE_FLUSH_URL = f"{QUARK_DRIVE_HOST}/1/clouddrive/auth/pc/flush"
+QUARK_DRIVE_CONFIG_URL = f"{QUARK_DRIVE_HOST}/1/clouddrive/config"
+# 拼最终 Cookie 时的域顺序：宽域在前，drive-pc 最后（同名 cookie 以 drive-pc 为准）。
+QUARK_COOKIE_URLS: Tuple[str, ...] = (
+    "https://quark.cn/",
+    "https://pan.quark.cn/",
+    "https://uop.quark.cn/",
+    "https://drive-pc.quark.cn/",
+)
 QUARK_QR_TTL_SECONDS = 180.0
 QUARK_STATUS_SUCCESS = 2000000
 QUARK_STATUS_WAITING = 50004001
-QUARK_STATUS_FAILED = frozenset({50004002, 50004003, 50004004})
+QUARK_STATUS_EXPIRED = 50004002
+# 50004003 = 已扫码、等待手机端确认（不是失败）；UI 只在 stage=waiting 时继续轮询，
+# 因此这里仍按 waiting 返回，只更新提示文案。50004004 = 手机端取消。
+QUARK_STATUS_SCANNED = 50004003
+QUARK_STATUS_CANCELLED = 50004004
+QUARK_STATUS_FAILED = frozenset({QUARK_STATUS_EXPIRED, QUARK_STATUS_CANCELLED})
 
 # ---------------------------------------------------------------------------
 # 迅雷协议常量
@@ -87,7 +108,7 @@ QUARK_STATUS_FAILED = frozenset({50004002, 50004003, 50004004})
 XUNLEI_DEVICE_CODE_URL = "https://xluser-ssl.xunlei.com/v1/auth/device/code"
 XUNLEI_TOKEN_URL = "https://xluser-ssl.xunlei.com/v1/auth/token"
 XUNLEI_QR_URL = "https://xluser-ssl.xunlei.com/xluser.core.login/v3/qrlogin"
-XUNLEI_QR_CLIENT_ID = "XW5SkOhLDjnOZP7J"
+XUNLEI_QR_CLIENT_ID = XUNLEI_AUTH_CLIENT_ID
 XUNLEI_DEVICE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code"
 XUNLEI_REFERER = "https://pan.xunlei.com/"
 XUNLEI_QR_TTL_SECONDS = 180.0
@@ -99,6 +120,8 @@ XUNLEI_PROFILE_URLS = (
 )
 # QAM 前端固定 1.5~2s 轮询一次，后端把该建议值一并返回。
 QR_POLL_INTERVAL_SECONDS = 1.8
+# 扫码轮询遇到网络抖动/5xx 时保留二维码；连续失败超过该次数才终止会话。
+QR_MAX_TRANSIENT_POLL_FAILURES = 5
 
 _HTTP_TIMEOUT_SECONDS = 12.0
 
@@ -294,14 +317,91 @@ class QrHttp:
         if not pairs:
             try:
                 for cookie in jar:
-                    domain = str(getattr(cookie, "domain", "") or "").lstrip(".")
+                    # aiohttp 的 CookieJar 迭代产出 http.cookies.Morsel：域在
+                    # ``cookie["domain"]`` 里，``getattr(cookie, "domain")`` 永远是空串。
+                    # 之前这里因此会把无关域的 Cookie 也拼进来。
+                    domain = _morsel_domain(cookie)
                     key = str(getattr(cookie, "key", "") or "")
                     value = str(getattr(cookie, "value", "") or "")
-                    if key and value and (not domain or "quark.cn" in domain or "xunlei" in domain):
+                    if key and value and _cookie_domain_matches(url, domain):
                         pairs.append((key, value))
             except Exception:  # noqa: BLE001
                 pairs = []
         return "; ".join(f"{key}={value}" for key, value in pairs if key and value)
+
+    def cookie_header_for_hosts(self, urls: Iterable[str]) -> str:
+        """按给定 URL 顺序合并所有 cookie（后出现的同名 cookie 覆盖先出现的）。
+
+        夸克扫码换票后的登录态分散在 ``.quark.cn`` / ``pan.quark.cn`` /
+        ``drive-pc.quark.cn`` / ``uop.quark.cn`` 多个域；只按单个 URL 过滤会丢掉
+        ``__puus`` 等关键字段。这里把各域 cookie 合并成可写入 store 的单个字符串。
+        """
+        session = self._session
+        jar = getattr(session, "cookie_jar", None)
+        if jar is None:
+            return ""
+        url_list = [str(url or "").strip() for url in urls if str(url or "").strip()]
+        if not url_list:
+            return ""
+        merged: Dict[str, str] = {}
+        try:
+            for url in url_list:
+                filtered = jar.filter_cookies(URL(url))
+                for key, value in filtered.items():
+                    name = str(key or "").strip()
+                    text = str(getattr(value, "value", "") or "").strip()
+                    if name and text:
+                        merged[name] = text
+        except Exception:  # noqa: BLE001 - CookieJar 结构变化时退化为逐条扫描
+            merged = {}
+        if not merged:
+            try:
+                hosts = [str(URL(url).host or "") for url in url_list]
+                for cookie in jar:
+                    key = str(getattr(cookie, "key", "") or "").strip()
+                    value = str(getattr(cookie, "value", "") or "").strip()
+                    if not key or not value:
+                        continue
+                    domain = _morsel_domain(cookie)
+                    if any(_domain_allows_host(domain, host) for host in hosts):
+                        merged[key] = value
+            except Exception:  # noqa: BLE001
+                merged = {}
+        return "; ".join(f"{key}={value}" for key, value in merged.items() if key and value)
+
+    def quark_cookie_header(self) -> str:
+        """合并夸克全链路（pan / uop / drive-pc / .quark.cn）Cookie。"""
+        return self.cookie_header_for_hosts(QUARK_COOKIE_URLS)
+
+
+def _morsel_domain(cookie: Any) -> str:
+    """读取 aiohttp CookieJar 里 Morsel 的 domain。"""
+    try:
+        getter = getattr(cookie, "get", None)
+        if callable(getter):
+            return str(getter("domain", "") or "").strip().lstrip(".").lower()
+    except Exception:  # noqa: BLE001
+        pass
+    return str(getattr(cookie, "domain", "") or "").strip().lstrip(".").lower()
+
+
+def _domain_allows_host(domain: str, host: str) -> bool:
+    """cookie 域是否匹配请求 host（含子域）。"""
+    d = str(domain or "").strip().lstrip(".").lower()
+    h = str(host or "").strip().lower()
+    if not h:
+        return False
+    if not d:
+        return True
+    return h == d or h.endswith("." + d)
+
+
+def _cookie_domain_matches(url: str, domain: str) -> bool:
+    try:
+        host = str(URL(str(url)).host or "")
+    except Exception:  # noqa: BLE001
+        host = ""
+    return _domain_allows_host(domain, host)
 
 
 # ---------------------------------------------------------------------------
@@ -338,7 +438,8 @@ def parse_quark_ticket_payload(payload: Mapping[str, Any]) -> Dict[str, Any]:
     """解析 getServiceTicketByQrcodeToken 的单次轮询结果。
 
     返回 ``{"status": waiting|success|failed, "service_ticket": ..., "message": ...}``。
-    50004002/3/4 按协议视为失败（分别提示失效 / 取消 / 拒绝）。
+    50004001 = 未扫码；50004003 = 已扫码待确认（仍按 waiting 返回，UI 只有
+    stage=waiting 才会继续轮询）；50004002 = 过期；50004004 = 手机端取消。
     """
     data = _as_dict(payload)
     status = _as_int(data.get("status"), -1)
@@ -349,6 +450,27 @@ def parse_quark_ticket_payload(payload: Mapping[str, Any]) -> Dict[str, Any]:
         return {"status": "success", "service_ticket": ticket}
     if status == QUARK_STATUS_WAITING:
         return {"status": "waiting", "message": "等待手机夸克 App 扫码"}
+    if status == QUARK_STATUS_SCANNED:
+        remote = _safe_detail(data.get("message") or data.get("msg") or "", 160)
+        lowered = remote.lower()
+        # 状态码语义在公开实现里有分歧（已扫码待确认 vs 登录失败）；若上游文案
+        # 明确写了失败/取消，就按失败处理，避免白等到二维码过期。
+        if any(token in lowered for token in ("fail", "error", "denied", "canceled", "cancelled")):
+            detail = f"：{remote}" if remote else ""
+            return {
+                "status": "failed",
+                "message": f"夸克扫码登录失败（status={status}{detail}）",
+            }
+        if any(token in remote for token in ("失败", "取消", "拒绝")):
+            return {
+                "status": "failed",
+                "message": f"夸克扫码登录失败（status={status}：{remote}）",
+            }
+        return {
+            "status": "waiting",
+            "message": "已扫码，请在手机夸克 App 中确认登录",
+            "scanned": True,
+        }
     if status in QUARK_STATUS_FAILED:
         return {"status": "failed", "message": _quark_ticket_failure_message(status)}
     message = _safe_detail(data.get("message") or data.get("msg") or "", 160)
@@ -357,11 +479,82 @@ def parse_quark_ticket_payload(payload: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def _quark_ticket_failure_message(status: int) -> str:
-    if status == 50004002:
+    if status == QUARK_STATUS_EXPIRED:
         return "二维码已失效，请重新获取"
-    if status == 50004003:
+    if status == QUARK_STATUS_CANCELLED:
         return "手机端已取消登录，请重新扫码"
-    return "手机端未确认登录，请重新扫码"
+    return "夸克扫码登录失败，请重新扫码"
+
+
+_QUARK_AUTH_FAILURE_CODE_RE = re.compile(r"(?i)^auth[_-]?error\b|invalid.*ticket")
+
+
+def _quark_account_failure(payload: Mapping[str, Any]) -> str:
+    """判断 account/info 是否明确失败。
+
+    现网无效 service_ticket 返回 HTTP 200：``{"success": false, "data": null,
+    "code": "AUTH_ERROR:50051", "msg": "Invalid service ticket"}`` 且会下发一个
+    无关的 ``ctoken``。只看 Cookie 非空会把这种失败误判为登录成功。
+    返回空串表示没有明确失败。
+    """
+    data = _as_dict(payload)
+    if not data:
+        return ""
+    success = data.get("success")
+    code_text = str(data.get("code") or data.get("error_code") or "").strip()
+    message = _safe_detail(
+        data.get("msg") or data.get("message") or data.get("error_description") or "", 160
+    )
+    failed = success is False
+    if code_text and _QUARK_AUTH_FAILURE_CODE_RE.search(code_text):
+        failed = True
+    if not failed:
+        status = data.get("status")
+        if status is not None:
+            try:
+                numeric_status = int(str(status).strip())
+            except (TypeError, ValueError):
+                numeric_status = None
+            if numeric_status is not None and numeric_status not in (0, 200, 2000000):
+                failed = True
+            elif numeric_status is None and str(status).strip().lower() in {
+                "error",
+                "fail",
+                "failed",
+                "failure",
+            }:
+                failed = True
+    if not failed:
+        return ""
+    detail = f"：{message}" if message else ""
+    code_part = f"code={_safe_detail(code_text, 80)}" if code_text else "account/info"
+    return f"夸克登录票据无效或已过期（{code_part}{detail}）"
+
+
+def _has_quark_puus(cookie: str) -> bool:
+    return bool(re.search(r"(?i)(?:^|;\s*)__puus\s*=", str(cookie or "")))
+
+
+def _has_quark_auth_cookie(cookie: str) -> bool:
+    return bool(re.search(r"(?i)(?:^|;\s*)__pu(?:u)?s\s*=", str(cookie or "")))
+
+
+def _quark_config_ok(payload: Mapping[str, Any]) -> bool:
+    """drive-pc /config 响应是否成功（兼容 status/code/success 三种信封）。"""
+    data = _as_dict(payload)
+    if not data:
+        return False
+    if data.get("success") is False:
+        return False
+    status = data.get("status")
+    if status is not None:
+        status_text = str(status).strip().lower()
+        if status_text not in {"ok", "success"} and _as_int(status, -1) not in (0, 200):
+            return False
+    code = data.get("code")
+    if code is not None and str(code).strip().lower() not in {"", "0", "200", "ok"}:
+        return False
+    return bool(_as_dict(data.get("data"))) or data.get("success") is True or status is not None
 
 
 def _extract_quark_account(payload: Mapping[str, Any]) -> str:
@@ -370,7 +563,16 @@ def _extract_quark_account(payload: Mapping[str, Any]) -> str:
     candidates: list[Any] = []
     for source in (data.get("data"), data.get("result"), data):
         source_dict = _as_dict(source)
-        for key in ("nickname", "nick_name", "user_name", "userName", "name", "account"):
+        for key in (
+            "nickname",
+            "nick_name",
+            "user_name",
+            "userName",
+            "name",
+            "account",
+            "user_id",
+            "uid",
+        ):
             candidates.append(source_dict.get(key))
         for nested in ("user", "member", "profile", "base"):
             nested_dict = _as_dict(source_dict.get(nested))
@@ -407,6 +609,7 @@ class QuarkQrSession:
         self._account = ""
         self._credentials: Dict[str, str] = {}
         self._started = False
+        self._transient_failures = 0
 
     @property
     def started(self) -> bool:
@@ -456,6 +659,16 @@ class QuarkQrSession:
         self._qr_svg = ""
         self._expires_at = 0
         self._request_id = uuid.uuid4().hex
+        self._transient_failures = 0
+
+    def _note_transient_failure(self, message: str) -> Optional[Dict[str, Any]]:
+        """网络抖动/5xx 时保留二维码；连续失败达到上限才交给 _fail 终止。"""
+        self._transient_failures += 1
+        if self._transient_failures >= QR_MAX_TRANSIENT_POLL_FAILURES:
+            return None
+        self._stage = "waiting"
+        self._message = _safe_detail(message, 200)
+        return self.snapshot()
 
     def _fail(self, message: str) -> Dict[str, Any]:
         self._stage = "failed"
@@ -466,6 +679,9 @@ class QuarkQrSession:
     async def start(self) -> Dict[str, Any]:
         if self._started:
             return self.snapshot()
+        self._credentials = {}
+        self._account = ""
+        self._transient_failures = 0
         self._stage = "starting"
         self._message = "正在获取夸克二维码"
         try:
@@ -512,6 +728,7 @@ class QuarkQrSession:
             self._message = "二维码已过期，请重新获取"
             self._reset_terminal()
             return self.snapshot()
+        transient = False
         try:
             http = self._ensure_http()
             params = {
@@ -523,26 +740,38 @@ class QuarkQrSession:
             status, payload, text = await http.request_json(
                 "GET", QUARK_TICKET_URL, params=params, headers=_quark_headers()
             )
+            if status >= 500:
+                transient = True
+                raise QrLoginError(f"夸克扫码状态接口暂时不可用（{_header_text(status, text)}）")
             if status >= 400:
                 raise QrLoginError(f"夸克扫码状态接口失败（{_header_text(status, text)}）")
             result = parse_quark_ticket_payload(payload)
         except Exception as exc:  # noqa: BLE001
             _LOGGER.warning("Quark QR poll failed: %s", _failure_detail(exc))
+            if transient or isinstance(exc, (aiohttp.ClientError, asyncio.TimeoutError, OSError)):
+                snapshot = self._note_transient_failure("网络波动，正在重试扫码状态…")
+                if snapshot is not None:
+                    return snapshot
             await self._close_http()
             return self._fail(f"夸克扫码轮询失败：{_failure_detail(exc)}")
         if result.get("status") == "waiting":
+            self._transient_failures = 0
             self._stage = "waiting"
             self._message = str(result.get("message") or "等待手机夸克 App 扫码")
             return self.snapshot()
         if result.get("status") != "success":
             await self._close_http()
             return self._fail(str(result.get("message") or "夸克扫码登录失败"))
+        self._transient_failures = 0
         try:
             credentials = await self._complete_login(str(result.get("service_ticket") or ""))
         except Exception as exc:  # noqa: BLE001
             _LOGGER.warning("Quark QR login exchange failed: %s", _failure_detail(exc))
             await self._close_http()
             return self._fail(f"夸克扫码已确认，但换取登录态失败：{_failure_detail(exc)}")
+        if not str(credentials.get("cookie") or "").strip():
+            await self._close_http()
+            return self._fail("夸克扫码已确认，但未取得有效登录 Cookie，请重新扫码")
         self._credentials = credentials
         self._account = str(credentials.get("user_account") or "")
         self._stage = "success"
@@ -550,11 +779,42 @@ class QuarkQrSession:
         self._reset_terminal()
         return self.snapshot()
 
+    async def _login_get(
+        self,
+        http: Any,
+        url: str,
+        *,
+        params: Optional[Mapping[str, Any]] = None,
+        label: str = "",
+    ) -> Tuple[int, Dict[str, Any], str]:
+        """换票流程里的非关键 GET：失败只记日志，不中断主流程。"""
+        try:
+            status, payload, text = await http.request_json(
+                "GET", url, params=params, headers=_quark_headers()
+            )
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.info("Quark QR step %s failed: %s", label or "get", _failure_detail(exc, 120))
+            return 0, {}, ""
+        if status >= 400:
+            _LOGGER.info("Quark QR step %s HTTP %s", label or "get", status)
+        return status, payload, text
+
     async def _complete_login(self, service_ticket: str) -> Dict[str, str]:
         ticket = str(service_ticket or "").strip()
         if not ticket:
             raise QrLoginError("service_ticket 为空")
         http = self._ensure_http()
+
+        # 1) 换票前先访问账号站首页，保持与扫码同一会话的 Cookie 连续
+        #    （对齐 openlist-quark-scan 实测流程：uop/ → pan/ → account/info）。
+        for url, params, label in (
+            (QUARK_UOP_HOME_URL, None, "uop_home"),
+            (QUARK_HOME_URL, None, "pan_home"),
+        ):
+            await self._login_get(http, url, params=params, label=label)
+
+        # 2) 用一次性 service_ticket 换登录 Cookie；现网失败也是 HTTP 200 +
+        #    success=false，必须显式判断，不能只看 Cookie 非空。
         status, payload, text = await http.request_json(
             "GET",
             QUARK_ACCOUNT_URL,
@@ -563,11 +823,53 @@ class QuarkQrSession:
         )
         if status >= 400:
             raise QrLoginError(f"夸克登录信息接口失败（{_header_text(status, text)}）")
-        cookie = str(http.cookie_header(QUARK_REFERER) or "").strip()
-        if not cookie:
-            raise QrLoginError("夸克登录接口未下发 Cookie")
+        failure = _quark_account_failure(payload)
+        if failure:
+            raise QrLoginError(failure)
         account = _extract_quark_account(payload)
-        _LOGGER.info("Quark QR cookie captured bytes=%s account=%s", len(cookie), bool(account))
+
+        # 3) 补齐业务 Cookie：只调 account/info 往往拿不到 __puus。现网实测需要
+        #    account/user_login_method_info + drive-pc /auth/pc/flush，最后用
+        #    drive-pc /config 验一次 Cookie 真的能过业务接口。
+        await self._login_get(
+            http,
+            QUARK_LOGIN_METHOD_URL,
+            params={"fr": "pc", "platform": "pc"},
+            label="login_method",
+        )
+        await self._login_get(
+            http,
+            QUARK_DRIVE_FLUSH_URL,
+            params={"pr": "ucpro", "fr": "pc", "uc_param_str": ""},
+            label="drive_flush",
+        )
+        cookie = str(http.quark_cookie_header() or "").strip()
+        if not _has_quark_auth_cookie(cookie):
+            raise QrLoginError("夸克登录未返回登录 Cookie（缺少 __pus/__puus），请重试")
+
+        try:
+            cfg_status, cfg_payload, cfg_text = await http.request_json(
+                "GET",
+                QUARK_DRIVE_CONFIG_URL,
+                params={"pr": "ucpro", "fr": "pc", "uc_param_str": ""},
+                headers=_quark_headers(),
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise QrLoginError(f"夸克登录 Cookie 校验失败：{_failure_detail(exc, 160)}") from exc
+        if cfg_status >= 400:
+            raise QrLoginError(f"夸克登录 Cookie 校验失败（{_header_text(cfg_status, cfg_text)}）")
+        if not _quark_config_ok(cfg_payload):
+            raise QrLoginError("夸克登录 Cookie 校验未通过（drive-pc config），请重新扫码")
+
+        cookie = str(http.quark_cookie_header() or "").strip()
+        if not _has_quark_puus(cookie):
+            raise QrLoginError("夸克登录未获取到 __puus（Cookie 不完整），请重新扫码")
+        _LOGGER.info(
+            "Quark QR cookie captured bytes=%s puus=%s account=%s",
+            len(cookie),
+            _has_quark_puus(cookie),
+            bool(account),
+        )
         return {"cookie": cookie, "user_account": account}
 
     async def cancel(self) -> Dict[str, Any]:
@@ -640,10 +942,14 @@ def parse_xunlei_token_payload(payload: Mapping[str, Any]) -> Dict[str, Any]:
         access_token = str(source.get("access_token") or "").strip()
         if access_token:
             refresh_token = str(source.get("refresh_token") or "").strip()
+            expires_raw = source.get("expires_in")
+            if expires_raw is None:
+                expires_raw = data.get("expires_in")
             return {
                 "status": "success",
                 "access_token": access_token,
                 "refresh_token": refresh_token,
+                "expires_in": max(0, _as_int(expires_raw, 0)),
                 "user_account": _extract_xunlei_account(source),
             }
     error = str(
@@ -722,6 +1028,8 @@ class XunleiQrSession:
         self._account = ""
         self._credentials: Dict[str, str] = {}
         self._started = False
+        self._transient_failures = 0
+        self._slow_until = 0.0
 
     @property
     def started(self) -> bool:
@@ -768,6 +1076,16 @@ class XunleiQrSession:
         self._device_code = ""
         self._qr_svg = ""
         self._expires_at = 0
+        self._transient_failures = 0
+        self._slow_until = 0.0
+
+    def _note_transient_failure(self, message: str) -> Optional[Dict[str, Any]]:
+        self._transient_failures += 1
+        if self._transient_failures >= QR_MAX_TRANSIENT_POLL_FAILURES:
+            return None
+        self._stage = "waiting"
+        self._message = _safe_detail(message, 200)
+        return self.snapshot()
 
     def _fail(self, message: str) -> Dict[str, Any]:
         self._stage = "failed"
@@ -778,6 +1096,10 @@ class XunleiQrSession:
     async def start(self) -> Dict[str, Any]:
         if self._started:
             return self.snapshot()
+        self._credentials = {}
+        self._account = ""
+        self._transient_failures = 0
+        self._slow_until = 0.0
         self._stage = "starting"
         self._message = "正在获取迅雷二维码"
         try:
@@ -824,6 +1146,11 @@ class XunleiQrSession:
             self._message = "二维码已过期，请重新获取"
             self._reset_terminal()
             return self.snapshot()
+        # RFC 8628：收到 slow_down 后至少等 5 秒再轮询，避免继续打爆上游。
+        if self._now() < self._slow_until:
+            self._stage = "waiting"
+            return self.snapshot()
+        transient = False
         try:
             http = self._ensure_http()
             status, payload, text = await http.request_json(
@@ -836,6 +1163,9 @@ class XunleiQrSession:
                 },
                 headers=_xunlei_headers(),
             )
+            if status >= 500:
+                transient = True
+                raise QrLoginError(f"迅雷扫码状态接口暂时不可用（{_header_text(status, text)}）")
             result = parse_xunlei_token_payload(payload)
             # HTTP 4xx 只有在协议未识别出已知 error 时才当网络/接口错误；
             # authorization_pending 等 RFC 错误通常也以 400 返回，必须继续等待。
@@ -848,19 +1178,28 @@ class XunleiQrSession:
                     }
         except Exception as exc:  # noqa: BLE001
             _LOGGER.warning("Xunlei QR poll failed: %s", _failure_detail(exc))
+            if transient or isinstance(exc, (aiohttp.ClientError, asyncio.TimeoutError, OSError)):
+                snapshot = self._note_transient_failure("网络波动，正在重试扫码状态…")
+                if snapshot is not None:
+                    return snapshot
             await self._close_http()
             return self._fail(f"迅雷扫码轮询失败：{_failure_detail(exc)}")
         status_name = str(result.get("status") or "failed")
         if status_name in {"waiting", "slow_down"}:
+            self._transient_failures = 0
+            if status_name == "slow_down":
+                self._slow_until = self._now() + 5.0
             self._stage = "waiting"
             self._message = str(result.get("message") or "等待手机迅雷 App 扫码")
             return self.snapshot()
         if status_name == "success":
+            self._transient_failures = 0
             try:
                 self._credentials = await self._complete_login(
                     str(result.get("access_token") or ""),
                     str(result.get("refresh_token") or ""),
                     str(result.get("user_account") or ""),
+                    expires_in=max(0, _as_int(result.get("expires_in"), 0)),
                 )
             except Exception as exc:  # noqa: BLE001
                 _LOGGER.warning("Xunlei QR login exchange failed: %s", _failure_detail(exc))
@@ -886,8 +1225,8 @@ class XunleiQrSession:
         return self._fail(message)
 
     async def _complete_login(
-        self, access_token: str, refresh_token: str, user_account: str = ""
-    ) -> Dict[str, str]:
+        self, access_token: str, refresh_token: str, user_account: str = "", expires_in: int = 0
+    ) -> Dict[str, Any]:
         token = str(access_token or "").strip()
         if not token:
             raise QrLoginError("access_token 为空")
@@ -898,17 +1237,24 @@ class XunleiQrSession:
         account = str(user_account or "").strip()
         if not account:
             account = await self._fetch_profile_account(token)
+        if not account:
+            # 账号中心 access_token 是 JWT，user_id/sub 可作昵称缺省值（不校验签名）。
+            account = xunlei_authorization_user_id(f"Bearer {token}")
         _LOGGER.info(
             "Xunlei QR token captured token_len=%s refresh=%s account=%s",
             len(token),
             bool(refresh_token),
             bool(account),
         )
-        return {
+        credentials: Dict[str, Any] = {
             "authorization": f"Bearer {token}",
             "refresh_token": str(refresh_token or "").strip(),
             "user_account": account,
         }
+        if int(expires_in or 0) > 0:
+            # 供 login_flow 写 store.expires_at；上游没给 expires_in 时不伪造该字段。
+            credentials["expires_at"] = int(time.time()) + int(expires_in)
+        return credentials
 
     async def _fetch_profile_account(self, access_token: str) -> str:
         """尽力获取昵称；失败/超时返回空串（不影响扫码登录本身）。"""

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import csv
 import json
 from types import SimpleNamespace
@@ -492,7 +493,7 @@ def test_create_xunlei_tasks_uses_download_headers_and_compacts_ctx(tmp_path, mo
         "_cookie": "xlly=demo-cookie",
     }
 
-    async def _fake_fetch(fetch_ctx, file_id, file_name=""):
+    async def _fake_fetch(fetch_ctx, file_id, file_name="", **kwargs):
         assert fetch_ctx["_authorization"] == "Bearer demo-auth"
         assert fetch_ctx["_cookie"] == "xlly=demo-cookie"
         assert file_id == "f1"
@@ -535,7 +536,7 @@ def test_fetch_xunlei_direct_url_wraps_error_with_code_stage(tmp_path, monkeypat
     service = _service(tmp_path)
     service.store.xunlei_login.authorization = XUNLEI_AUTHORIZATION
 
-    async def _fake_fetch(share_ctx, file_id, file_name=""):
+    async def _fake_fetch(share_ctx, file_id, file_name="", **kwargs):
         assert share_ctx["_authorization"] == "Bearer demo-xunlei-auth"
         raise XunleiApiError("forbidden", code=403, status=403, stage="auth")
 
@@ -552,7 +553,7 @@ def test_fetch_xunlei_direct_url_wraps_error_with_code_stage(tmp_path, monkeypat
 def test_fetch_xunlei_direct_url_works_without_login(tmp_path, monkeypatch) -> None:
     service = _service(tmp_path)
 
-    async def _fake_fetch(share_ctx, file_id, file_name=""):
+    async def _fake_fetch(share_ctx, file_id, file_name="", **kwargs):
         assert share_ctx["_authorization"] == ""
         assert share_ctx["_cookie"] == ""
         return "https://dl.example/public"
@@ -775,3 +776,439 @@ def test_get_diagnostics_includes_xunlei_login_flag_only(tmp_path, monkeypatch) 
     assert "demo-xunlei-auth" not in dumped
     assert "demo-cookie" not in dumped
     assert "secret-token" not in dumped
+
+
+# ---------------------------------------------------------------------------
+# 7) 扫码 refresh_token 接线：resolve/fetch/readd 回写 store 与 compact 语义
+# ---------------------------------------------------------------------------
+
+
+def test_build_install_plan_xunlei_passes_refresh_token_and_persists_rotation(tmp_path, monkeypatch) -> None:
+    service = _service(tmp_path)
+    service.store.xunlei_login.authorization = "Bearer old-auth"
+    service.store.xunlei_login.refresh_token = "RT-OLD"
+    service.catalog = SimpleNamespace(
+        entries=[_xunlei_entry()],
+        get_by_game_id=lambda game_id: _xunlei_entry() if str(game_id) == "x1" else None,
+    )
+    captured = {}
+
+    async def _fake_resolve(share_url, authorization="", cookie="", *, device_id="", refresh_token="", **kwargs):
+        captured["refresh_token"] = refresh_token
+        captured["authorization"] = authorization
+        resolved = ResolvedShare(
+            share_code="VNabc123def456",
+            share_id="VNabc123def456",
+            pwd="4f2a",
+            files=[ResolvedFile(file_id="f1", name="XunleiGame.7z", size=100, is_folder=False)],
+        )
+        ctx = {
+            "provider": "xunlei",
+            "share_id": "VNabc123def456",
+            "files": [{"file_id": "f1", "name": "XunleiGame.7z", "size": 100, "is_folder": False}],
+            "_authorization": "Bearer new-auth",
+            "_cookie": "",
+            "_refresh_token": "RT-NEW",
+            "expires_at": 1800000000,
+            "_credentials_updated": {
+                "authorization": "Bearer new-auth",
+                "refresh_token": "RT-NEW",
+                "expires_at": 1800000000,
+                "user_id": "u-9",
+            },
+        }
+        return resolved, ctx
+
+    monkeypatch.setattr(install_flow, "resolve_xunlei_share", _fake_resolve)
+    plan = asyncio.run(service._build_install_plan(game_id="x1"))
+    assert captured["refresh_token"] == "RT-OLD"
+    assert captured["authorization"] == "Bearer old-auth"
+    assert plan["provider"] == "xunlei"
+    state = service.store.xunlei_login
+    assert state.authorization == "Bearer new-auth"
+    assert state.refresh_token == "RT-NEW"
+    assert state.expires_at == 1800000000
+    assert state.user_account == "u-9"
+    assert "refresh_token" not in plan["share_ctx"]
+    assert plan["share_ctx"]["expires_at"] == 1800000000
+    assert "authorization" not in {key for key in plan["share_ctx"] if not str(key).startswith("_")}
+    # 计划返回给调用方时仍含运行时私有键；任务持久化前须 compact，不能落私钥。
+    compacted = service._compact_share_ctx(plan["share_ctx"])
+    dumped = json.dumps(compacted, ensure_ascii=False)
+    assert "new-auth" not in dumped
+    assert "refresh_token" not in compacted
+    assert compacted["expires_at"] == 1800000000
+    reloaded = TianyiStateStore(str(tmp_path / "state.json"))
+    reloaded.load()
+    assert reloaded.xunlei_login.refresh_token == "RT-NEW"
+    assert reloaded.xunlei_login.expires_at == 1800000000
+
+
+def test_fetch_xunlei_direct_url_persists_refreshed_credentials_even_on_error(tmp_path, monkeypatch) -> None:
+    service = _service(tmp_path)
+    service.store.xunlei_login.authorization = "Bearer old-auth"
+    service.store.xunlei_login.refresh_token = "RT-OLD"
+    seen = {}
+
+    async def _fake_fetch(share_ctx, file_id, file_name="", *, on_credentials_refreshed=None, **kwargs):
+        seen["refresh_token"] = share_ctx.get("_refresh_token")
+        assert on_credentials_refreshed is not None
+        on_credentials_refreshed(
+            {
+                "authorization": "Bearer new-auth",
+                "refresh_token": "RT-NEW",
+                "expires_at": 1800000001,
+                "user_id": "u-9",
+            }
+        )
+        raise XunleiApiError("转存失败", code=500, stage="restore")
+
+    monkeypatch.setattr(install_flow, "fetch_xunlei_download_url", _fake_fetch)
+    share_ctx = {"provider": "xunlei"}
+    with pytest.raises(TianyiApiError):
+        asyncio.run(service._fetch_xunlei_direct_url(share_ctx, "f1", "XunleiGame.7z"))
+    assert seen["refresh_token"] == "RT-OLD"
+    state = service.store.xunlei_login
+    assert state.authorization == "Bearer new-auth"
+    assert state.refresh_token == "RT-NEW"
+    assert state.expires_at == 1800000001
+    assert "refresh_token" not in share_ctx
+    assert share_ctx["expires_at"] == 1800000001
+    assert "_authorization" not in share_ctx
+    reloaded = TianyiStateStore(str(tmp_path / "state.json"))
+    reloaded.load()
+    assert reloaded.xunlei_login.authorization == "Bearer new-auth"
+    assert reloaded.xunlei_login.refresh_token == "RT-NEW"
+
+
+def test_readd_xunlei_task_persists_refreshed_credentials(tmp_path, monkeypatch) -> None:
+    service = _service(tmp_path)
+    service.store.xunlei_login.authorization = "Bearer old-auth"
+    service.store.xunlei_login.refresh_token = "RT-OLD"
+    captured = {}
+
+    class _FakeAria2:
+        async def replace_uri(self, gid, url):
+            captured["replace"] = (gid, url)
+
+        async def add_uri(self, **kwargs):
+            captured["add"] = kwargs
+            return "gid-new"
+
+    service.aria2 = _FakeAria2()
+
+    async def _fake_fetch(share_ctx, file_id, file_name="", *, on_credentials_refreshed=None, **kwargs):
+        assert share_ctx["_refresh_token"] == "RT-OLD"
+        assert on_credentials_refreshed is not None
+        on_credentials_refreshed(
+            {
+                "authorization": "Bearer new-auth",
+                "refresh_token": "RT-NEW",
+                "expires_at": 1800000002,
+                "user_id": "u-9",
+            }
+        )
+        return "https://dl.example/readd"
+
+    monkeypatch.setattr(install_flow, "fetch_xunlei_download_url", _fake_fetch)
+    task = _xunlei_task()
+    ok = asyncio.run(service._readd_task_download(task, consume_attempt=False))
+    assert ok is True
+    assert captured["replace"] == ("gid1", "https://dl.example/readd")
+    assert service.store.xunlei_login.authorization == "Bearer new-auth"
+    assert service.store.xunlei_login.refresh_token == "RT-NEW"
+    assert "refresh_token" not in task.share_ctx
+    assert task.share_ctx["expires_at"] == 1800000002
+    assert "new-auth" not in json.dumps(task.share_ctx, ensure_ascii=False)
+
+
+def test_compact_share_ctx_drops_refresh_secret_keeps_expiry_metadata(tmp_path) -> None:
+    service = _service(tmp_path)
+    ctx = {
+        "provider": "xunlei",
+        "share_id": "VNabc123def456",
+        "refresh_token": "RT-KEEP",
+        "expires_at": 1800000000,
+        "_authorization": "Bearer SECRET-AUTH",
+        "_cookie": "SECRET-COOKIE",
+        "_refresh_token": "RT-KEEP",
+        "_credentials_updated": {"authorization": "Bearer SECRET-AUTH", "refresh_token": "RT-KEEP"},
+        "files": [
+            {
+                "file_id": "f1",
+                "name": "Game.7z",
+                "download_url": "https://dl.example/signed",
+                "restored_fid": "own-1",
+                "_authorization": "Bearer SECRET-AUTH",
+            }
+        ],
+    }
+    compacted = service._compact_share_ctx(ctx)
+    # refresh_token 是长期凭据，不能随任务落盘（旧任务旧 refresh 不得覆盖当前 store）。
+    assert "refresh_token" not in compacted
+    assert "RT-KEEP" not in json.dumps(compacted, ensure_ascii=False)
+    assert compacted["expires_at"] == 1800000000
+    assert compacted["files"][0]["restored_fid"] == "own-1"
+    dumped = json.dumps(compacted, ensure_ascii=False)
+    assert "SECRET-AUTH" not in dumped
+    assert "SECRET-COOKIE" not in dumped
+    assert "download_url" not in dumped
+    assert "_authorization" not in compacted
+    assert "_credentials_updated" not in compacted
+
+
+def test_prepare_and_start_install_redact_private_share_ctx(tmp_path, monkeypatch) -> None:
+    """prepare/start 的 RPC 返回不得携带分享 Cookie/Authorization/直链。"""
+    service = _service(tmp_path)
+    service._lock = asyncio.Lock()
+    service._refresh_lock = asyncio.Lock()
+
+    def _make_plan():
+        return {
+            "game_id": "x1",
+            "game_title": "Xunlei Game",
+            "provider": "xunlei",
+            "can_install": True,
+            "download_dir": str(tmp_path / "dl"),
+            "install_dir": str(tmp_path / "in"),
+            "files": [
+                {
+                    "file_id": "f1",
+                    "name": "Game.7z",
+                    "size": 10,
+                    "is_folder": False,
+                    "path": "XunleiGame/Game.7z",
+                }
+            ],
+            "share_ctx": {
+                "provider": "xunlei",
+                "share_id": "VNabc123def456",
+                "refresh_token": "RT-KEEP",
+                "expires_at": 1800000000,
+                "restored_fids": {"f1": "own-1"},
+                "_authorization": "Bearer SECRET-AUTH",
+                "_cookie": "SECRET-COOKIE",
+                "_refresh_token": "RT-KEEP",
+                "_credentials_updated": {"authorization": "Bearer SECRET-AUTH"},
+                "files": [
+                    {
+                        "file_id": "f1",
+                        "name": "Game.7z",
+                        "is_folder": False,
+                        "restored_fid": "own-1",
+                        "download_url": "https://dl.example/signed",
+                        "_authorization": "Bearer SECRET-AUTH",
+                    }
+                ],
+            },
+        }
+
+    async def _fake_build(**kwargs):
+        return copy.deepcopy(_make_plan())
+
+    async def _fake_create(**kwargs):
+        return []
+
+    async def _fake_refresh(**kwargs):
+        return []
+
+    monkeypatch.setattr(service, "_build_install_plan", _fake_build)
+    monkeypatch.setattr(service, "_create_tasks_from_plan", _fake_create)
+    monkeypatch.setattr(service, "refresh_tasks", _fake_refresh)
+
+    prepared = asyncio.run(service.prepare_install(game_id="x1"))
+    started = asyncio.run(service.start_install(game_id="x1"))
+    for result in (prepared, started):
+        dumped = json.dumps(result, ensure_ascii=False)
+        assert "SECRET-AUTH" not in dumped
+        assert "SECRET-COOKIE" not in dumped
+        assert "RT-KEEP" not in dumped
+        assert "https://dl.example/signed" not in dumped
+        plan_data = result.get("plan") if isinstance(result.get("plan"), dict) else result
+        ctx = plan_data["share_ctx"]
+        assert "refresh_token" not in ctx
+        assert ctx["expires_at"] == 1800000000
+        assert ctx["restored_fids"] == {"f1": "own-1"}
+        assert ctx["files"][0]["restored_fid"] == "own-1"
+        assert "_authorization" not in ctx
+        assert "_cookie" not in ctx
+        assert "_credentials_updated" not in ctx
+        assert "_refresh_token" not in ctx
+        assert "download_url" not in ctx["files"][0]
+    # 内部 build_plan 的原始返回值仍应保留完整上下文（start_install 建任务要用）。
+    raw = asyncio.run(service._build_install_plan(game_id="x1"))
+    assert raw["share_ctx"]["_authorization"] == "Bearer SECRET-AUTH"
+
+
+# ---------------------------------------------------------------------------
+# 8) refresh_token 生命周期（P1：手动换凭据 / 登出后旧任务重试 / 并发快照）
+# ---------------------------------------------------------------------------
+
+
+def test_manual_save_clears_old_xunlei_refresh_and_health_does_not_use_it(tmp_path, monkeypatch) -> None:
+    service = _service(tmp_path)
+    state = service.store.xunlei_login
+    state.authorization = "Bearer old-auth"
+    state.refresh_token = "RT-OLD"
+    state.expires_at = 1800000000
+    state.updated_at = 100
+
+    asyncio.run(service.save_xunlei_credentials(authorization="Bearer manual-new"))
+    assert state.authorization == "Bearer manual-new"
+    assert state.refresh_token == ""
+    assert state.expires_at == 0
+
+    async def _forbidden_refresh(*args, **kwargs):
+        raise AssertionError("手动保存新凭据后不应再用旧 refresh_token 刷新")
+
+    seen = {}
+
+    async def _healthy(authorization, cookie):
+        seen["authorization"] = authorization
+        return {"ok": True, "stage": "ok", "message": "ok", "user": "manual-user", "error": ""}
+
+    monkeypatch.setattr(login_flow, "refresh_xunlei_access_token", _forbidden_refresh)
+    monkeypatch.setattr(login_flow, "check_xunlei_health", _healthy)
+    health = asyncio.run(service.check_xunlei_login_health())
+    assert health["ok"] is True
+    assert seen["authorization"] == "Bearer manual-new"
+    assert state.authorization == "Bearer manual-new"
+    assert state.refresh_token == ""
+    reloaded = TianyiStateStore(str(tmp_path / "state.json"))
+    reloaded.load()
+    assert reloaded.xunlei_login.refresh_token == ""
+    assert reloaded.xunlei_login.expires_at == 0
+
+
+def test_manual_credential_change_prevents_old_task_refresh_override(tmp_path, monkeypatch) -> None:
+    """手动保存新凭据后，旧任务 share_ctx 里的旧 refresh_token 不得再去刷并覆盖 store。"""
+    service = _service(tmp_path)
+    state = service.store.xunlei_login
+    state.authorization = "Bearer old-auth"
+    state.refresh_token = "RT-OLD"
+    state.expires_at = 1800000000
+    state.updated_at = 100
+    asyncio.run(service.save_xunlei_credentials(authorization="Bearer manual-new"))
+    captured = {}
+
+    class _FakeAria2:
+        async def replace_uri(self, gid, url):
+            captured["replace"] = (gid, url)
+
+        async def add_uri(self, **kwargs):
+            captured["add"] = kwargs
+            return "gid-new"
+
+    service.aria2 = _FakeAria2()
+    seen = {}
+
+    async def _fake_fetch(share_ctx, file_id, file_name="", *, on_credentials_refreshed=None, **kwargs):
+        seen["refresh_token"] = share_ctx.get("_refresh_token")
+        seen["authorization"] = share_ctx.get("_authorization")
+        if seen["refresh_token"]:
+            # 旧逻辑会拿任务里的旧 refresh 刷出旧账号并回写，这里模拟其破坏性结果。
+            on_credentials_refreshed(
+                {
+                    "authorization": "Bearer OLD-ACCOUNT-REFRESHED",
+                    "refresh_token": "RT-ROTATED-OLD",
+                    "expires_at": 1800000999,
+                }
+            )
+        return "https://dl.example/manual-ok"
+
+    monkeypatch.setattr(install_flow, "fetch_xunlei_download_url", _fake_fetch)
+    old_ctx = {
+        "provider": "xunlei",
+        "share_id": "VNabc123def456",
+        "refresh_token": "RT-OLD",
+        "files": [{"file_id": "f1", "name": "XunleiGame.7z", "is_folder": False}],
+    }
+    task = _xunlei_task(share_ctx=old_ctx)
+    ok = asyncio.run(service._readd_task_download(task, consume_attempt=False))
+    assert ok is True
+    assert seen["refresh_token"] == ""
+    assert seen["authorization"] == "Bearer manual-new"
+    assert state.authorization == "Bearer manual-new"
+    assert state.refresh_token == ""
+    assert state.expires_at == 0
+    assert "OLD-ACCOUNT-REFRESHED" not in json.dumps(state.__dict__, ensure_ascii=False)
+
+
+def test_logged_out_retry_does_not_resurrect_old_xunlei_refresh(tmp_path, monkeypatch) -> None:
+    """登出（clear）后重试旧任务：不得用任务里残留的旧 refresh_token 复活已登出账号。"""
+    service = _service(tmp_path)
+    state = service.store.xunlei_login
+    state.authorization = "Bearer old-auth"
+    state.refresh_token = "RT-OLD"
+    state.expires_at = 1800000000
+    state.updated_at = 100
+    asyncio.run(service.clear_xunlei_login())
+    assert state.authorization == ""
+    assert state.refresh_token == ""
+    assert state.expires_at == 0
+    seen = {}
+
+    async def _fake_fetch(share_ctx, file_id, file_name="", *, on_credentials_refreshed=None, **kwargs):
+        seen["refresh_token"] = share_ctx.get("_refresh_token")
+        seen["authorization"] = share_ctx.get("_authorization")
+        if seen["refresh_token"]:
+            on_credentials_refreshed(
+                {
+                    "authorization": "Bearer RESURRECTED",
+                    "refresh_token": "RT-RESURRECTED",
+                    "expires_at": 1800001111,
+                }
+            )
+            return "https://dl.example/resurrected"
+        raise XunleiApiError("需要登录", code=401, status=401, stage="auth")
+
+    monkeypatch.setattr(install_flow, "fetch_xunlei_download_url", _fake_fetch)
+    old_ctx = {
+        "provider": "xunlei",
+        "share_id": "VNabc123def456",
+        "refresh_token": "RT-OLD",
+        "files": [{"file_id": "f1", "name": "XunleiGame.7z", "is_folder": False}],
+    }
+    task = _xunlei_task(share_ctx=old_ctx)
+    ok = asyncio.run(service._readd_task_download(task, consume_attempt=False))
+    assert ok is False
+    assert seen["refresh_token"] == ""
+    assert seen["authorization"] == ""
+    assert state.authorization == ""
+    assert state.refresh_token == ""
+    assert state.logged_in is False
+
+
+def test_inflight_xunlei_refresh_discarded_if_store_changed(tmp_path, monkeypatch) -> None:
+    """刷新进行中用户手动换凭据：旧账号的刷新结果必须丢弃。"""
+    service = _service(tmp_path)
+    state = service.store.xunlei_login
+    state.authorization = "Bearer old-auth"
+    state.refresh_token = "RT-OLD"
+    state.expires_at = 1800000000
+    state.updated_at = 100
+    seen = {}
+
+    async def _fake_fetch(share_ctx, file_id, file_name="", *, on_credentials_refreshed=None, **kwargs):
+        # 模拟取链 await 期间用户手动保存了新凭据。
+        await service.save_xunlei_credentials(authorization="Bearer user-new")
+        seen["during_fetch_authorization"] = state.authorization
+        on_credentials_refreshed(
+            {
+                "authorization": "Bearer OLD-ACCOUNT-REFRESHED",
+                "refresh_token": "RT-OLD-ROTATED",
+                "expires_at": 1800000222,
+            }
+        )
+        return "https://dl.example/still-ok"
+
+    monkeypatch.setattr(install_flow, "fetch_xunlei_download_url", _fake_fetch)
+    share_ctx = {"provider": "xunlei"}
+    url = asyncio.run(service._fetch_xunlei_direct_url(share_ctx, "f1", "XunleiGame.7z"))
+    assert url == "https://dl.example/still-ok"
+    assert seen["during_fetch_authorization"] == "Bearer user-new"
+    assert state.authorization == "Bearer user-new"
+    assert state.refresh_token == ""
+    assert state.expires_at == 0
+    assert "expires_at" not in share_ctx
+    assert "OLD-ACCOUNT-REFRESHED" not in json.dumps(state.__dict__, ensure_ascii=False)

@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-import asyncio, contextlib, json, re, ssl, time
+import asyncio, contextlib, json, os, re, ssl, time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import AsyncIterator, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
@@ -330,14 +330,29 @@ async def request_text(
         if owns_session and active is not None:
             await active.close()
 
-def map_files_from_payload(payload: object) -> List[Dict[str, object]]:
+def map_files_from_payload(payload: object, *, folder_path: str = "") -> List[Dict[str, object]]:
     """从 listShareDir 响应中提取文件列表（对齐 JS mapFilesFromPayload）。
 
     返回规范化 dict：``file_id`` / ``file_name`` / ``size`` / ``is_folder`` / ``direct_url``。
     行内 id 支持 ``id`` / ``fileId``，名称支持 ``name`` / ``fileName``（缺省 ``file-<id>``），
     大小接受字符串并下限 0，文件夹判定 ``1`` / ``true``；``direct_url`` 仅在行内自带
     ``fileDownloadUrl`` / ``downloadUrl`` 时填充，否则为空串。
+
+    现网 listShareDir 把子目录单独放在 ``fileListAO.folderList``（行内没有 ``isFolder``
+    字段）；这里与 ``fileList`` 一并收进结果并标记 ``is_folder=True``，否则目录分享
+    的整层子目录会丢失。
+
+    ``folder_path`` 非空（递归列子目录）时，额外带 ``path`` / ``folder_path`` 相对路径
+    字段；顶层条目保持旧的 5 字段结构，与 JS 信封兼容。
     """
+    base_folder = str(folder_path or "").replace("\\", "/").strip("/")
+
+    def _attach_path(entry: Dict[str, object]) -> Dict[str, object]:
+        if base_folder:
+            entry["path"] = f"{base_folder}/{entry['file_name']}"
+            entry["folder_path"] = base_folder
+        return entry
+
     files: List[Dict[str, object]] = []
     for row in get_deep_array(payload, ("fileList", "files", "rows", "list")):
         if not isinstance(row, dict):
@@ -350,13 +365,27 @@ def map_files_from_payload(payload: object) -> List[Dict[str, object]]:
         if size_value is _MISSING or size_value is None:
             size_value = _lookup(row, "fileSize")
         folder_value = _lookup(row, "isFolder")
-        files.append({
+        files.append(_attach_path({
             "file_id": file_id,
             "file_name": str(name_value) if name_value is not None else f"file-{file_id}",
             "size": max(0, _as_int(None if size_value is _MISSING else size_value, 0)),
             "is_folder": _to_folder_flag(None if folder_value is _MISSING else folder_value),
             "direct_url": _extract_direct_url(row),
-        })
+        }))
+    for row in get_deep_array(payload, ("folderList",)):
+        if not isinstance(row, dict):
+            continue
+        folder_id = str(_first_truthy(row, ("id", "fileId", "folderId")) or "").strip()
+        if not folder_id:
+            continue
+        name_value = _first_truthy(row, ("name", "fileName"))
+        files.append(_attach_path({
+            "file_id": folder_id,
+            "file_name": str(name_value) if name_value is not None else f"folder-{folder_id}",
+            "size": 0,
+            "is_folder": True,
+            "direct_url": "",
+        }))
     return files
 
 def _payload_object(payload: object) -> object:
@@ -420,6 +449,7 @@ async def _resolve_with_session(
     cookie: str,
     *,
     session: Optional[aiohttp.ClientSession],
+    target_name: str = "",
 ) -> Dict[str, object]:
     """在给定 aiohttp 会话上执行 JS 版同序兜底链，返回规范化结果。"""
     no_cache = str(_now_ms())
@@ -481,9 +511,12 @@ async def _resolve_with_session(
         )
 
     # 4) listShareDir 拉文件清单：文件夹/单文件使用不同请求画像（对齐 JS 版）。
+    # 注意：文件夹分享的列表必须用 root_file_id（info.fileId）作 fileId/shareDirFileId；
+    # 现网误用 shareId 会返回 400 FileNotFound（"checkShareFileReadRight() ... file not found"）。
+    list_root_id = root_file_id or share_id
     if is_folder:
-        list_params = dict(noCache=no_cache, pageNum="1", pageSize="60", fileId=share_id,
-                           shareDirFileId=share_id, isFolder="true", shareId=share_id, shareMode="1",
+        list_params = dict(noCache=no_cache, pageNum="1", pageSize="60", fileId=list_root_id,
+                           shareDirFileId=list_root_id, isFolder="true", shareId=share_id, shareMode="1",
                            iconOption="5", orderBy="lastOpTime", descending="true", accessCode=link.pwd)
     else:
         list_params = dict(noCache=no_cache, fileId=root_file_id or share_id, shareMode="1",
@@ -497,7 +530,7 @@ async def _resolve_with_session(
                     ok=200 <= list_status < 400, resp=list_resp, status=list_status, share_id=share_id)
 
     files = map_files_from_payload(list_payload)
-    if not files and root_file_id:
+    if not files and root_file_id and not is_folder:
         files.append({
             "file_id": str(root_file_id),
             "file_name": get_deep_string(info_payload, ("name", "fileName")) or "single-file",
@@ -505,6 +538,146 @@ async def _resolve_with_session(
             "is_folder": False,
             "direct_url": _extract_direct_url(info_payload),
         })
+
+    # 4a) 根目录分页：folderList 同样按 60 条/页返回（如 PS3 根目录有 180 个 CHxxx），
+    # 目标目录可能在第 2/3 页；只拉第 1 页会漏掉 target 并把无关目录全部扫描。
+    if is_folder:
+        root_page = 2
+        root_page_one_count = len(files)
+        while root_page <= 10 and root_page_one_count >= 60:
+            root_params = dict(list_params)
+            root_params["pageNum"] = str(root_page)
+            try:
+                root_resp = await _request_step(
+                    attempts,
+                    _build_query_url(LIST_SHARE_DIR_ENDPOINT, root_params),
+                    cookie,
+                    session=session,
+                    extra_headers={"Sign-Type": "1"},
+                )
+            except ShareResolveError as exc:
+                _append_attempt(
+                    attempts, step="list_share_dir_page_py", endpoint=LIST_SHARE_DIR_ENDPOINT,
+                    ok=False, status=0, message=str(exc), share_id=share_id,
+                )
+                break
+            root_payload = _payload_object(root_resp.get("payload"))
+            root_status = _as_int(root_resp.get("status"), 0)
+            _append_attempt(
+                attempts, step="list_share_dir_page_py", endpoint=LIST_SHARE_DIR_ENDPOINT,
+                ok=200 <= root_status < 400, resp=root_resp, status=root_status,
+                share_id=share_id,
+            )
+            root_items = map_files_from_payload(root_payload)
+            if not root_items:
+                break
+            known_ids = {str(item.get("file_id", "") or "") for item in files}
+            fresh_items = [
+                item for item in root_items
+                if str(item.get("file_id", "") or "") not in known_ids
+            ]
+            if not fresh_items:
+                break
+            files.extend(fresh_items)
+            if len(root_items) < 60:
+                break
+            root_page += 1
+
+    # 4b) 文件夹分享递归：folderList 只是首层，需按目录 id 继续 listShareDir。
+    # 目标为目录名时（如 PS3 openpath=CH097）只展开该目录及其后代；否则按 BFS
+    # 有界展开（<=24 个目录、每目录 <=10 页），找不到目标就返回已扫描部分。
+    wanted = os.path.basename(str(target_name or "").replace("\\", "/")).strip().lower()
+    folder_queue = [item for item in files if bool(item.get("is_folder", False))]
+    seen_ids = {str(item.get("file_id", "") or "") for item in files}
+    target_folder = next(
+        (
+            item
+            for item in folder_queue
+            if wanted and str(item.get("file_name", "")).strip().lower() == wanted
+        ),
+        None,
+    )
+    if target_folder is not None:
+        folder_queue = [target_folder]
+    leaf_hit = any(
+        not bool(item.get("is_folder", False))
+        and wanted
+        and str(item.get("file_name", "")).strip().lower() == wanted
+        for item in files
+    )
+    listed_folders = 0
+    while folder_queue and listed_folders < 24 and (target_folder is not None or not leaf_hit):
+        folder = folder_queue.pop(0)
+        folder_id = str(folder.get("file_id", "") or "").strip()
+        if not folder_id:
+            continue
+        listed_folders += 1
+        page_num = 1
+        while page_num <= 10:
+            folder_params = {
+                "noCache": no_cache,
+                "pageNum": str(page_num),
+                "pageSize": "60",
+                "fileId": folder_id,
+                "shareDirFileId": folder_id,
+                "isFolder": "true",
+                "shareId": share_id,
+                "shareMode": "1",
+                "iconOption": "5",
+                "orderBy": "lastOpTime",
+                "descending": "true",
+                "accessCode": link.pwd,
+            }
+            try:
+                folder_resp = await _request_step(
+                    attempts,
+                    _build_query_url(LIST_SHARE_DIR_ENDPOINT, folder_params),
+                    cookie,
+                    session=session,
+                    extra_headers={"Sign-Type": "1"},
+                )
+            except ShareResolveError as exc:
+                _append_attempt(
+                    attempts, step="list_folder_py", endpoint=LIST_SHARE_DIR_ENDPOINT,
+                    ok=False, status=0, message=str(exc), share_id=share_id,
+                )
+                break
+            folder_payload = _payload_object(folder_resp.get("payload"))
+            folder_status = _as_int(folder_resp.get("status"), 0)
+            _append_attempt(
+                attempts, step="list_folder_py", endpoint=LIST_SHARE_DIR_ENDPOINT,
+                ok=200 <= folder_status < 400, resp=folder_resp, status=folder_status,
+                share_id=share_id,
+            )
+            folder_rel = (
+                str(folder.get("path", "") or "").strip("/")
+                or str(folder.get("file_name", "") or "").strip().strip("/")
+            )
+            children = map_files_from_payload(folder_payload, folder_path=folder_rel)
+            if not children:
+                break
+            added = 0
+            for child in children:
+                child_id = str(child.get("file_id", "") or "").strip()
+                if not child_id or child_id in seen_ids:
+                    continue
+                seen_ids.add(child_id)
+                files.append(child)
+                added += 1
+                if bool(child.get("is_folder", False)):
+                    if wanted and str(child.get("file_name", "")).strip().lower() == wanted:
+                        target_folder = child
+                        folder_queue = [child]
+                    else:
+                        folder_queue.append(child)
+                elif wanted and str(child.get("file_name", "")).strip().lower() == wanted:
+                    leaf_hit = True
+            if leaf_hit and target_folder is None:
+                break
+            if added == 0 or len(children) < 60:
+                break
+            page_num += 1
+
     primary: Mapping[str, object] = files[0] if files else {
         "file_id": str(root_file_id or share_id), "file_name": "", "size": 0,
         "is_folder": False, "direct_url": "",
@@ -521,7 +694,8 @@ async def _resolve_with_session(
         "files": files,
         "diagnostics": {"attempts": attempts, "share_id_source": share_id_source or "info_payload",
                         "check_payload_keys": _payload_keys(check_payload),
-                        "info_payload_keys": _payload_keys(info_payload)},
+                        "info_payload_keys": _payload_keys(info_payload),
+                        "folders_listed": listed_folders},
     }
 
 async def resolve_share(
@@ -530,6 +704,7 @@ async def resolve_share(
     *,
     timeout: float = DEFAULT_TIMEOUT,
     session: Optional[aiohttp.ClientSession] = None,
+    target_name: str = "",
 ) -> Dict[str, object]:
     """解析天翼分享链接，返回规范化 dict；失败抛 :class:`ShareResolveError`。
 
@@ -553,9 +728,13 @@ async def resolve_share(
         raise ShareResolveError("cookie 为空", code="cookie_empty")
     link = parse_share_url(raw_url)
     if session is not None:
-        return await _resolve_with_session(raw_url, link, cookie_text, session=session)
+        return await _resolve_with_session(
+            raw_url, link, cookie_text, session=session, target_name=target_name
+        )
     async with _open_session(timeout) as own_session:
-        return await _resolve_with_session(raw_url, link, cookie_text, session=own_session)
+        return await _resolve_with_session(
+            raw_url, link, cookie_text, session=own_session, target_name=target_name
+        )
 
 async def resolve_share_result(
     share_url: str,
@@ -563,6 +742,7 @@ async def resolve_share_result(
     *,
     timeout: float = DEFAULT_TIMEOUT,
     session: Optional[aiohttp.ClientSession] = None,
+    target_name: str = "",
 ) -> Dict[str, object]:
     """JS 兼容信封：不抛异常，返回 ``{ok, data|error, diagnostics}``。
 
@@ -573,17 +753,31 @@ async def resolve_share_result(
     ``{"ok": false, "error": code, "message": ..., "diagnostics": ...}``。
     """
     try:
-        data = await resolve_share(share_url, cookie, timeout=timeout, session=session)
+        data = await resolve_share(
+            share_url, cookie, timeout=timeout, session=session, target_name=target_name
+        )
     except ShareResolveError as exc:
         return {"ok": False, "error": exc.code, "message": str(exc), "diagnostics": dict(exc.diagnostics)}
     except Exception as exc:  # 兜底：内部异常也不冒泡，避免变成进程崩溃
         return {"ok": False, "error": "share_resolver_exception",
                 "message": f"{type(exc).__name__}: {exc}", "diagnostics": {}}
-    files: List[Dict[str, object]] = [
-        {"file_id": str(item.get("file_id", "") or ""), "name": str(item.get("file_name", "") or ""),
-         "size": _as_int(item.get("size"), 0), "is_folder": bool(item.get("is_folder", False))}
-        for item in (data.get("files") or []) if isinstance(item, dict)
-    ]
+    files: List[Dict[str, object]] = []
+    for item in (data.get("files") or []):
+        if not isinstance(item, dict):
+            continue
+        entry: Dict[str, object] = {
+            "file_id": str(item.get("file_id", "") or ""),
+            "name": str(item.get("file_name", "") or ""),
+            "size": _as_int(item.get("size"), 0),
+            "is_folder": bool(item.get("is_folder", False)),
+        }
+        path_text = str(item.get("path", "") or "").strip()
+        folder_text = str(item.get("folder_path", "") or "").strip()
+        if path_text:
+            entry["path"] = path_text
+        if folder_text:
+            entry["folder_path"] = folder_text
+        files.append(entry)
     diagnostics = data.get("diagnostics")
     return {
         "ok": True,

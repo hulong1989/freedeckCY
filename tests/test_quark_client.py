@@ -162,7 +162,9 @@ def test_constants_match_quark_public_api() -> None:
     module = _load_module()
     assert module.QUARK_REFERER == "https://pan.quark.cn/"
     assert "Chrome/" in module.QUARK_UA
-    assert "quark" not in module.QUARK_UA.lower()
+    # file/download 按 UA 分档：必须用官方 PC 客户端 UA，网页 UA 会被当游客档（大文件 23018）。
+    assert "quark-cloud-drive/" in module.QUARK_UA
+    assert "Electron/" in module.QUARK_UA
     assert module.QUARK_HOSTS["drive"] == "https://drive-pc.quark.cn"
     assert module.QUARK_HOSTS["share"] == "https://drive-h.quark.cn"
     assert module.QUARK_HOSTS["web"] == "https://pan.quark.cn"
@@ -562,24 +564,60 @@ def _share_handler(
     return handler
 
 
-def test_resolve_quark_share_paginates_detail(monkeypatch) -> None:
+def test_resolve_quark_share_paginates_detail_and_expands_folders(monkeypatch) -> None:
     module = _load_module()
     calls: List[Dict[str, Any]] = []
-    page1 = {
-        "status": 200,
-        "code": 0,
-        "data": {"list": [_file_entry("f1", "Game.7z"), _file_entry("d1", "extras", folder=True, size=0)]},
-        "metadata": {"_total": 3, "_page": 1},
-    }
-    page2 = {
-        "status": 200,
-        "code": 0,
-        "data": {
-            "list": [_file_entry("f2", "readme.txt", size=12)],
+    pages = {
+        ("0", "1"): {
+            "status": 200,
+            "code": 0,
+            "data": {
+                "list": [
+                    _file_entry("f1", "Game.7z"),
+                    _file_entry("d1", "extras", folder=True, size=0),
+                ]
+            },
+            "metadata": {"_total": 3, "_page": 1},
+        },
+        ("0", "2"): {
+            "status": 200,
+            "code": 0,
+            "data": {"list": [_file_entry("f2", "readme.txt", size=12)]},
             "metadata": {"_total": 3},
         },
+        ("d1", "1"): {
+            "status": 200,
+            "code": 0,
+            "data": {
+                "list": [
+                    _file_entry("f3", "note.txt", size=5),
+                    _file_entry("d2", "inner", folder=True, size=0),
+                ]
+            },
+            "metadata": {"_total": 2},
+        },
+        ("d2", "1"): {
+            "status": 200,
+            "code": 0,
+            "data": {"list": [_file_entry("f4", "deep.bin", size=7)]},
+            "metadata": {"_total": 1},
+        },
     }
-    _install_fake_api(monkeypatch, module, _share_handler(calls, detail_pages=[page1, page2]))
+
+    def handler(call: Dict[str, Any]) -> Dict[str, Any]:
+        calls.append(call)
+        path = _path(call)
+        if path.endswith("/share/sharepage/token"):
+            return {"status": 200, "code": 0, "data": {"stoken": "st-1", "title": "Demo Share"}}
+        if path.endswith("/share/sharepage/detail"):
+            parent = str(call["params"].get("pdir_fid") or "0")
+            page = str(call["params"].get("_page") or "1")
+            if (parent, page) in pages:
+                return pages[(parent, page)]
+            return {"status": 200, "code": 0, "data": {"list": []}}
+        raise AssertionError(f"unexpected path: {path}")
+
+    _install_fake_api(monkeypatch, module, handler)
 
     resolved, share_ctx = _run(
         module.resolve_quark_share(
@@ -592,12 +630,26 @@ def test_resolve_quark_share_paginates_detail(monkeypatch) -> None:
     assert resolved.share_code == "abc123def456"
     assert resolved.share_id == "abc123def456"
     assert resolved.pwd == "4f2a"
-    assert [item.file_id for item in resolved.files] == ["f1", "d1", "f2"]
-    assert [item.name for item in resolved.files] == ["Game.7z", "extras", "readme.txt"]
-    assert [item.is_folder for item in resolved.files] == [False, True, False]
+    # 根目录分页 + 递归展开：folder 条目保留，后代 file 追加在后。
+    assert [item.file_id for item in resolved.files] == ["f1", "d1", "f2", "f3", "d2", "f4"]
+    assert [item.is_folder for item in resolved.files] == [False, True, False, False, True, False]
+    by_id = {item.file_id: item for item in resolved.files}
+    assert by_id["d1"].path == "extras"
+    assert by_id["d1"].folder_path == ""
+    assert by_id["f3"].name == "note.txt"
+    assert by_id["f3"].path == "extras/note.txt"
+    assert by_id["f3"].folder_path == "extras/"
+    assert by_id["d2"].path == "extras/inner"
+    assert by_id["f4"].path == "extras/inner/deep.bin"
+    assert by_id["f4"].folder_path == "extras/inner/"
     assert resolved.diagnostics["provider"] == "quark"
     assert resolved.diagnostics["title"] == "Demo Share"
-    assert resolved.diagnostics["pages"] == 2
+    assert resolved.diagnostics["pages"] == 4
+    assert resolved.diagnostics["entries"] == 6
+    assert resolved.diagnostics["files"] == 4
+    assert resolved.diagnostics["folders"] == 2
+    assert resolved.diagnostics["recursive"] is True
+    assert resolved.diagnostics["truncated"] is False
 
     assert share_ctx["provider"] == "quark"
     assert share_ctx["pwd_id"] == "abc123def456"
@@ -607,17 +659,101 @@ def test_resolve_quark_share_paginates_detail(monkeypatch) -> None:
     assert share_ctx["save_dir_name"] == "freedeckCY"
     assert share_ctx["saved_fids"] == {}
     assert share_ctx["files"][0]["share_fid_token"] == "tok-f1"
+    assert share_ctx["files"][3]["share_fid_token"] == "tok-f3"
+    assert share_ctx["total"] == 6
 
     # token 请求体、detail query 与分页参数都要正确。
     assert calls[0]["method"] == "POST"
     assert calls[0]["json"] == {"pwd_id": "abc123def456", "passcode": "4f2a", "support_visit_limit_private_share": True}
     detail_calls = [call for call in calls if _path(call).endswith("/share/sharepage/detail")]
-    assert len(detail_calls) == 2
+    assert len(detail_calls) == 4
     assert detail_calls[0]["params"]["stoken"] == "st-1"
     assert detail_calls[0]["params"]["pdir_fid"] == "0"
     assert detail_calls[0]["params"]["_size"] == "2"
     assert detail_calls[0]["params"]["_page"] == "1"
     assert detail_calls[1]["params"]["_page"] == "2"
+    assert [call["params"]["pdir_fid"] for call in detail_calls] == ["0", "0", "d1", "d2"]
+    for call in detail_calls:
+        assert call["params"]["stoken"] == "st-1"
+
+
+def test_resolve_quark_share_expands_root_folder_only_share(monkeypatch) -> None:
+    """现网大量分享根目录只有一个 folder：必须展开，否则下载前就报「不支持文件夹」。"""
+    module = _load_module()
+    calls: List[Dict[str, Any]] = []
+
+    def handler(call: Dict[str, Any]) -> Dict[str, Any]:
+        calls.append(call)
+        path = _path(call)
+        if path.endswith("/share/sharepage/token"):
+            return {"status": 200, "code": 0, "data": {"stoken": "st-1", "title": "Sakura Wars"}}
+        if path.endswith("/share/sharepage/detail"):
+            if str(call["params"].get("pdir_fid") or "0") == "0":
+                return {
+                    "status": 200,
+                    "code": 0,
+                    "data": {"list": [_file_entry("root-folder", "Sakura Wars", folder=True, size=0)]},
+                    "metadata": {"_total": 1},
+                }
+            return {
+                "status": 200,
+                "code": 0,
+                "data": {
+                    "list": [
+                        _file_entry("part1", "Sakura Wars.part01.rar", size=100),
+                        _file_entry("part2", "Sakura Wars.part02.rar", size=200),
+                    ]
+                },
+                "metadata": {"_total": 2},
+            }
+        raise AssertionError(path)
+
+    _install_fake_api(monkeypatch, module, handler)
+    resolved, share_ctx = _run(module.resolve_quark_share("https://pan.quark.cn/s/abc123def456", "__pus=x"))
+
+    assert [item.file_id for item in resolved.files] == ["root-folder", "part1", "part2"]
+    assert [item.is_folder for item in resolved.files] == [True, False, False]
+    files_only = [item for item in resolved.files if not item.is_folder]
+    assert [item.name for item in files_only] == ["Sakura Wars.part01.rar", "Sakura Wars.part02.rar"]
+    assert files_only[0].path == "Sakura Wars/Sakura Wars.part01.rar"
+    assert files_only[0].folder_path == "Sakura Wars/"
+    assert share_ctx["files"][1]["fid"] == "part1"
+    assert share_ctx["files"][1]["share_fid_token"] == "tok-part1"
+    # 子文件 detail 请求使用 root-folder 作为 pdir_fid
+    detail_parents = [
+        call["params"]["pdir_fid"] for call in calls if _path(call).endswith("/share/sharepage/detail")
+    ]
+    assert detail_parents == ["0", "root-folder"]
+
+
+def test_resolve_quark_share_respects_max_files_limit(monkeypatch) -> None:
+    module = _load_module()
+
+    def handler(call: Dict[str, Any]) -> Dict[str, Any]:
+        path = _path(call)
+        if path.endswith("/share/sharepage/token"):
+            return {"status": 200, "code": 0, "data": {"stoken": "st-1"}}
+        if str(call["params"].get("pdir_fid") or "0") == "0":
+            return {
+                "status": 200,
+                "code": 0,
+                "data": {"list": [_file_entry("d1", "big", folder=True, size=0)]},
+                "metadata": {"_total": 1},
+            }
+        return {
+            "status": 200,
+            "code": 0,
+            "data": {"list": [_file_entry("c1", "a.bin"), _file_entry("c2", "b.bin")]},
+            "metadata": {"_total": 2},
+        }
+
+    _install_fake_api(monkeypatch, module, handler)
+    resolved, share_ctx = _run(
+        module.resolve_quark_share("https://pan.quark.cn/s/abc123def456", max_files=2)
+    )
+    assert [item.file_id for item in resolved.files] == ["d1", "c1"]
+    assert resolved.diagnostics["truncated"] is True
+    assert share_ctx["truncated"] is True
 
 
 def test_resolve_quark_share_empty_list_raises(monkeypatch) -> None:
@@ -711,10 +847,109 @@ def test_resolve_quark_share_applies_rotated_cookie(monkeypatch) -> None:
         raise AssertionError(path)
 
     _install_fake_api(monkeypatch, module, handler)
-    resolved, _ = _run(module.resolve_quark_share("https://pan.quark.cn/s/abc123def456", "__puus=old-puus"))
+    resolved, share_ctx = _run(
+        module.resolve_quark_share("https://pan.quark.cn/s/abc123def456", "__puus=old-puus")
+    )
     assert resolved.share_code == "abc123def456"
     assert len(calls) == 2
     assert "__puus=old-puus" in calls[0]["cookie"]
+    # 轮换后的新 Cookie 留在内存 ctx，供同一次安装的 fetch 继续使用（不会落盘）。
+    assert "__puus=rotated-puus" in share_ctx["_cookie"]
+    assert share_ctx["_credentials_updated"] == {"cookie": share_ctx["_cookie"]}
+    assert resolved.diagnostics["cookie_rotated"] is True
+
+
+def test_fetch_quark_download_url_prefers_rotated_cookie_from_ctx(monkeypatch) -> None:
+    """解析阶段轮换的 __puus 必须带进转存/取链，否则 store 里的旧 Cookie 会 401。"""
+    module = _load_module()
+    calls: List[Dict[str, Any]] = []
+
+    def handler(call: Dict[str, Any]) -> Dict[str, Any]:
+        calls.append(call)
+        path = _path(call)
+        if path.endswith("/share/sharepage/save"):
+            assert "__puus=rotated-new" in call["cookie"]
+            return {"status": 200, "code": 0, "data": {"task_id": "task-1"}}
+        if path.endswith("/task"):
+            return {
+                "status": 200,
+                "code": 0,
+                "data": {"status": 2, "save_as": {"save_as_top_fids": ["saved-1"]}},
+            }
+        if path.endswith("/file/download"):
+            assert "__puus=rotated-new" in call["cookie"]
+            return {"status": 200, "code": 0, "data": [{"fid": "saved-1", "download_url": "https://dl.example/r"}]}
+        raise AssertionError(f"unexpected path: {path}")
+
+    _install_fake_api(monkeypatch, module, handler)
+    share_ctx = _make_share_ctx(save_dir_fid="dir-1")
+    share_ctx["_cookie"] = "__pus=seed; __puus=rotated-new"
+    url = _run(
+        module.fetch_quark_download_url(
+            "__pus=seed; __puus=store-old", share_ctx, "f1", "Game.7z"
+        )
+    )
+    assert url == "https://dl.example/r"
+    assert calls and all("__puus=rotated-new" in call["cookie"] for call in calls)
+    assert share_ctx["saved_fids"] == {"f1": "saved-1"}
+
+
+def test_fetch_quark_download_url_save_tries_drive_pc_first(monkeypatch) -> None:
+    """转存走 drive-pc 优先（quark-auto-save / ym-pan 口径），不再先打 drive-h。"""
+    module = _load_module()
+    calls: List[Dict[str, Any]] = []
+
+    def handler(call: Dict[str, Any]) -> Dict[str, Any]:
+        calls.append(call)
+        path = _path(call)
+        if path.endswith("/file/sort"):
+            return {"status": 200, "code": 0, "data": {"list": []}}
+        if path.endswith("/file"):
+            return {"status": 200, "code": 0, "data": {"fid": "dir-1"}}
+        if path.endswith("/share/sharepage/save"):
+            return {"status": 200, "code": 0, "data": {"task_id": "task-1"}}
+        if path.endswith("/task"):
+            return {"status": 200, "code": 0, "data": {"status": 2, "save_as": {"save_as_top_fids": ["saved-1"]}}}
+        if path.endswith("/file/download"):
+            return {"status": 200, "code": 0, "data": [{"fid": "saved-1", "download_url": "https://dl.example/d"}]}
+        raise AssertionError(f"unexpected path: {path}")
+
+    _install_fake_api(monkeypatch, module, handler)
+    url = _run(module.fetch_quark_download_url("cookie-1", _make_share_ctx(), "f1"))
+    assert url == "https://dl.example/d"
+    save_call = next(call for call in calls if _path(call).endswith("/share/sharepage/save"))
+    assert _host(save_call) == "drive-pc.quark.cn"
+    # 后续任务轮询/取链也必须留在 drive-pc
+    assert _host(next(call for call in calls if _path(call).endswith("/task"))) == "drive-pc.quark.cn"
+    assert _host(next(call for call in calls if _path(call).endswith("/file/download"))) == "drive-pc.quark.cn"
+
+
+def test_fetch_quark_download_url_save_falls_back_when_drive_pc_404(monkeypatch) -> None:
+    module = _load_module()
+    calls: List[Dict[str, Any]] = []
+
+    def handler(call: Dict[str, Any]) -> Dict[str, Any]:
+        calls.append(call)
+        path = _path(call)
+        if path.endswith("/share/sharepage/save"):
+            if _host(call) == "drive-pc.quark.cn":
+                return module.QuarkApiError("not found", code=404, stage="http")
+            return {"status": 200, "code": 0, "data": {"task_id": "task-1"}}
+        if path.endswith("/task"):
+            return {"status": 200, "code": 0, "data": {"status": 2, "save_as": {"save_as_top_fids": ["saved-1"]}}}
+        if path.endswith("/file/download"):
+            return {"status": 200, "code": 0, "data": [{"fid": "saved-1", "download_url": "https://dl.example/fb"}]}
+        raise AssertionError(f"unexpected path: {path}")
+
+    _install_fake_api(monkeypatch, module, handler)
+    url = _run(
+        module.fetch_quark_download_url(
+            "cookie-1", _make_share_ctx(save_dir_fid="dir-1"), "f1"
+        )
+    )
+    assert url == "https://dl.example/fb"
+    save_hosts = [_host(call) for call in calls if _path(call).endswith("/share/sharepage/save")]
+    assert save_hosts == ["drive-pc.quark.cn", "drive-h.quark.cn"]
 
 
 # ---------------------------------------------------------------------------

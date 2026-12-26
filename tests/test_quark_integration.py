@@ -712,3 +712,125 @@ def test_provider_error_detail_extracts_quark_fields() -> None:
     assert detail["provider"] == "quark"
     assert detail["code"] == 41012
     assert detail["stage"] == "save"
+
+
+# ---------------------------------------------------------------------------
+# 6) 夸克 Cookie 轮换回写：fetch / resolve / readd 路径
+# ---------------------------------------------------------------------------
+
+
+def test_fetch_quark_direct_url_persists_rotated_cookie(tmp_path, monkeypatch) -> None:
+    service = _service(tmp_path)
+    service.store.quark_login.cookie = QUARK_COOKIE
+    rotated = "__puus=rotated-puus; __pus=rotated-pus; __uid=1000"
+
+    async def _fake_fetch(cookie, share_ctx, file_id, file_name=""):
+        assert cookie == QUARK_COOKIE
+        assert file_id == "f1"
+        share_ctx["_credentials_updated"] = {"cookie": rotated}
+        return "https://dl.quark.example/rot"
+
+    monkeypatch.setattr(install_flow, "fetch_quark_download_url", _fake_fetch)
+    share_ctx = {"provider": "quark", "files": [{"fid": "f1"}]}
+    url = asyncio.run(service._fetch_quark_direct_url(share_ctx, "f1", "QuarkGame.7z"))
+    assert url == "https://dl.quark.example/rot"
+    state = service.store.quark_login
+    assert state.cookie == rotated
+    assert state.logged_in is True
+    reloaded = TianyiStateStore(str(tmp_path / "state.json"))
+    reloaded.load()
+    assert reloaded.quark_login.cookie == rotated
+
+
+def test_fetch_quark_direct_url_persists_rotated_cookie_on_error(tmp_path, monkeypatch) -> None:
+    service = _service(tmp_path)
+    service.store.quark_login.cookie = QUARK_COOKIE
+    rotated = "__puus=rotated-on-error; __pus=rotated-pus"
+
+    async def _fake_fetch(cookie, share_ctx, file_id, file_name=""):
+        share_ctx["_credentials_updated"] = {"cookie": rotated}
+        raise QuarkApiError("forbidden", code=403, stage="auth")
+
+    monkeypatch.setattr(install_flow, "fetch_quark_download_url", _fake_fetch)
+    share_ctx = {"provider": "quark", "files": [{"fid": "f1"}]}
+    with pytest.raises(TianyiApiError):
+        asyncio.run(service._fetch_quark_direct_url(share_ctx, "f1", "QuarkGame.7z"))
+    assert service.store.quark_login.cookie == rotated
+    reloaded = TianyiStateStore(str(tmp_path / "state.json"))
+    reloaded.load()
+    assert reloaded.quark_login.cookie == rotated
+
+
+def test_readd_quark_task_persists_rotated_cookie(tmp_path, monkeypatch) -> None:
+    service = _service(tmp_path)
+    service.store.quark_login.cookie = QUARK_COOKIE
+    rotated = "__puus=rotated-readd; __pus=rotated-readd; __uid=1000"
+    captured = {}
+
+    class _FakeAria2:
+        async def replace_uri(self, gid, url):
+            captured["replace"] = (gid, url)
+
+        async def update_request_headers(self, gid, headers):
+            captured["headers"] = list(headers)
+
+        async def add_uri(self, **kwargs):
+            captured["add"] = kwargs
+            return "gid-new"
+
+    service.aria2 = _FakeAria2()
+
+    async def _fake_fetch(cookie, share_ctx, file_id, file_name=""):
+        assert cookie == QUARK_COOKIE
+        share_ctx["_credentials_updated"] = {"cookie": rotated}
+        return "https://dl.quark.example/readd-rot"
+
+    monkeypatch.setattr(install_flow, "fetch_quark_download_url", _fake_fetch)
+    task = _quark_task()
+    ok = asyncio.run(service._readd_task_download(task, consume_attempt=False))
+    assert ok is True
+    assert captured["replace"] == ("gid1", "https://dl.quark.example/readd-rot")
+    # fetch 期间 Cookie 已轮换并写回 store；changeUri 的 header 必须用新 Cookie。
+    assert any("rotated-readd" in header for header in captured["headers"] if header.startswith("Cookie:"))
+    assert service.store.quark_login.cookie == rotated
+    assert service.store.quark_login.logged_in is True
+    reloaded = TianyiStateStore(str(tmp_path / "state.json"))
+    reloaded.load()
+    assert reloaded.quark_login.cookie == rotated
+
+
+def test_build_install_plan_quark_persists_resolve_rotated_cookie(tmp_path, monkeypatch) -> None:
+    service = _service(tmp_path)
+    service.store.quark_login.cookie = QUARK_COOKIE
+    service.catalog = SimpleNamespace(
+        entries=[_quark_entry()],
+        get_by_game_id=lambda game_id: _quark_entry() if str(game_id) == "q1" else None,
+    )
+    rotated = "__puus=rotated-resolve; __pus=rotated-resolve; __uid=1000"
+
+    async def _fake_resolve(share_url, cookie):
+        assert cookie == QUARK_COOKIE
+        resolved = ResolvedShare(
+            share_code="abc123def456",
+            share_id="abc123def456",
+            pwd="9a8b",
+            files=[ResolvedFile(file_id="f1", name="QuarkGame.7z", size=100, is_folder=False)],
+        )
+        ctx = {
+            "provider": "quark",
+            "pwd_id": "abc123def456",
+            "stoken": "st-1",
+            "files": [{"fid": "f1", "file_name": "QuarkGame.7z", "is_folder": False}],
+            "_cookie": rotated,
+            "_credentials_updated": {"cookie": rotated},
+        }
+        return resolved, ctx
+
+    monkeypatch.setattr(install_flow, "resolve_quark_share", _fake_resolve)
+    plan = asyncio.run(service._build_install_plan(game_id="q1"))
+    assert plan["provider"] == "quark"
+    assert service.store.quark_login.cookie == rotated
+    assert plan["share_ctx"]["_cookie"] == rotated
+    reloaded = TianyiStateStore(str(tmp_path / "state.json"))
+    reloaded.load()
+    assert reloaded.quark_login.cookie == rotated

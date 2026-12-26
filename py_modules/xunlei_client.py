@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
@@ -25,8 +26,8 @@ import os
 import re
 import ssl
 import time
-from typing import Any, Dict, List, Mapping, Optional, Tuple
-from urllib.parse import parse_qs, unquote, urlparse
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import aiohttp
 
@@ -43,6 +44,10 @@ XUNLEI_CLIENT_REV = "2026-12-11.1"
 # 云盘 API 根地址与账号体系（验证码）地址。
 XUNLEI_API_BASE = "https://api-pan.xunlei.com/drive/v1"
 XUNLEI_CAPTCHA_API = "https://xluser-ssl.xunlei.com/v1/shield/captcha/init"
+XUNLEI_TOKEN_URL = "https://xluser-ssl.xunlei.com/v1/auth/token"
+# 账号中心扫码专用 client（无 secret）：设备码发码、刷新 token 必须用同一个 client。
+# qr_login.XUNLEI_QR_CLIENT_ID 引用本常量，避免两处漂移。
+XUNLEI_AUTH_CLIENT_ID = "XW5SkOhLDjnOZP7J"
 # 网页端使用的客户端凭据；captcha_sign 必须与它保持一致。
 XUNLEI_CLIENT_ID = "Xqp0kJBXWhwaTpB6"
 XUNLEI_CLIENT_VERSION = "1.92.89"
@@ -59,6 +64,7 @@ XUNLEI_DOWNLOAD_REFERER = XUNLEI_REFERER
 
 XUNLEI_SHARE_ACTION = "get:/drive/v1/share"
 XUNLEI_FILES_ACTION = "get:/drive/v1/files"
+XUNLEI_RESTORE_ACTION = "post:/drive/v1/share/restore"
 
 # captcha_sign 的 MD5 盐链（顺序敏感，逐字对齐网页端）。
 XUNLEI_CAPTCHA_SALTS: Tuple[str, ...] = (
@@ -92,9 +98,17 @@ _RETRY_BACKOFF = 0.4
 _RETRYABLE_HTTP_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
 
 # 账号/登录态失效业务码（10/16/4121/4122 为 token 过期，401/403 为 HTTP 未授权）。
-XUNLEI_AUTH_ERROR_CODES = frozenset({10, 16, 401, 403, 4121, 4122})
+# 4126 = refresh_token 无效/已过期（/v1/auth/token 实测）。
+XUNLEI_AUTH_ERROR_CODES = frozenset({10, 16, 401, 403, 4121, 4122, 4126})
 # captcha token 失效/缺失。
 XUNLEI_CAPTCHA_ERROR_CODES = frozenset({9})
+
+# 转存任务轮询（/share/restore 流）。
+_RESTORE_MAX_POLLS = 30
+_RESTORE_POLL_INTERVAL = 1.0
+_RESTORE_COMPLETE_STATUS = frozenset({"RESTORE_COMPLETE", "PHASE_TYPE_COMPLETE", "COMPLETE", "SUCCESS"})
+_RESTORE_ERROR_STATUS = frozenset({"RESTORE_ERROR", "PHASE_TYPE_ERROR", "ERROR", "FAILED"})
+_CREDENTIALS_UPDATED_KEY = "_credentials_updated"
 
 _XUNLEI_SHARE_HOSTS = frozenset({"pan.xunlei.com", "www.pan.xunlei.com"})
 _SHARE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -105,7 +119,11 @@ _STAGE_RULES: Tuple[Tuple[str, str], ...] = (
     ("/shield/captcha/init", "captcha"),
     ("/share/file_info", "file_info"),
     ("/share/detail", "share_detail"),
+    ("/share/restore", "restore"),
+    ("/tasks/", "restore"),
+    ("/settings", "restore"),
     ("/share", "share"),
+    ("/drive/v1/files/", "download"),
     ("/drive/v1/files", "files"),
 )
 
@@ -123,6 +141,7 @@ _ERROR_HINTS: Dict[int, str] = {
     403: "访问被拒绝，可能需要登录；请填写 Authorization/Cookie 后重试",
     4121: "登录凭证已过期，请重新填写 Authorization/Cookie",
     4122: "登录凭证已过期，请重新填写 Authorization/Cookie",
+    4126: "refresh_token 已失效，请重新扫码登录",
 }
 
 
@@ -190,7 +209,7 @@ def is_xunlei_auth_error(exc: BaseException) -> bool:
     """判断异常是否为登录态失效（供安装链路决定是否提示重新填写凭据）。"""
     if not isinstance(exc, XunleiApiError):
         return False
-    if exc.stage in {"auth", "login"}:
+    if exc.stage in {"auth", "login", "refresh"}:
         return True
     if exc.status in {401, 403}:
         return True
@@ -221,6 +240,9 @@ def _stage_from_url(url: str) -> str:
     path = _url_path(url)
     for keyword, stage in _STAGE_RULES:
         if path == keyword or path.endswith(keyword):
+            return stage
+        if keyword.endswith("/") and keyword in path:
+            # 带路径参数的接口（/tasks/{id}、/files/{id}）用包含匹配。
             return stage
     return "api"
 
@@ -389,6 +411,62 @@ def normalize_authorization(raw: str) -> str:
     if re.match(r"^(Bearer|Basic|Digest|Token)\s+\S", value, flags=re.IGNORECASE):
         return value
     return "Bearer " + value
+
+
+def xunlei_authorization_user_id(authorization: str) -> str:
+    """从迅雷 Bearer access_token 的 JWT payload 里读 user_id（仅作同号判断提示）。
+
+    只做 base64url 解码，不校验签名；解不出返回空串。
+    """
+    raw = normalize_authorization(authorization)
+    token = raw[7:].strip() if raw.lower().startswith("bearer ") else raw
+    parts = token.split(".")
+    if len(parts) < 2:
+        return ""
+    segment = parts[1].strip()
+    if not segment:
+        return ""
+    try:
+        padded = segment + "=" * (-len(segment) % 4)
+        data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except Exception:  # noqa: BLE001 - 仅用于优化同号直查，失败无副作用
+        return ""
+    if not isinstance(data, Mapping):
+        return ""
+    for key in ("user_id", "sub", "uid", "userId"):
+        value = str(data.get(key) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def xunlei_login_state_snapshot(state: Any) -> Dict[str, Any]:
+    """XunleiLoginState 的凭据快照（刷新回写前的并发修改检测）。
+
+    手动保存/清除/重新扫码会改 authorization / refresh_token / cookie / updated_at；
+    异步刷新结果只有在快照仍一致时才能写回，否则丢弃旧账号的刷新结果。
+    """
+
+    def _read(name: str, default: Any) -> Any:
+        if isinstance(state, Mapping):
+            return state.get(name, default)
+        return getattr(state, name, default)
+
+    try:
+        expires_at = int(_read("expires_at", 0) or 0)
+    except (TypeError, ValueError):
+        expires_at = 0
+    try:
+        updated_at = int(_read("updated_at", 0) or 0)
+    except (TypeError, ValueError):
+        updated_at = 0
+    return {
+        "authorization": str(_read("authorization", "") or ""),
+        "cookie": str(_read("cookie", "") or ""),
+        "refresh_token": str(_read("refresh_token", "") or ""),
+        "expires_at": expires_at,
+        "updated_at": updated_at,
+    }
 
 
 def xunlei_headers(
@@ -680,6 +758,26 @@ async def _request_json(
                 "message_head": _short_text(_extract_error_message(payload)),
             },
         )
+    if status_code >= 400 and isinstance(payload, Mapping) and _payload_has_error(payload):
+        # 迅雷业务错误常以 HTTP 400 + JSON error/error_code 返回（例如 refresh
+        # 无效是 400 + error=invalid_grant, error_code=4126）。保留业务码/文案，
+        # 不要退化成只有 status=400 的泛化错误。
+        error_code = _payload_error_code(payload)
+        error_message = _extract_error_message(payload)
+        raise XunleiApiError(
+            _describe_xunlei_error(error_code, error_message),
+            code=error_code if error_code is not None else status_code,
+            status=status_code,
+            stage=stage,
+            diagnostics={
+                "stage": stage,
+                "status": status_code,
+                "url": _url_path(request_url),
+                "code": error_code,
+                "message": _short_text(error_message),
+                "payload_keys": sorted(str(key) for key in payload.keys())[:12],
+            },
+        )
     if status_code >= 400:
         raise XunleiApiError(
             f"迅雷网盘请求失败 status={status_code}",
@@ -779,6 +877,105 @@ async def _create_captcha_token(
             },
         )
     return token
+
+
+async def refresh_xunlei_access_token(
+    refresh_token: str,
+    *,
+    device_id: str = "",
+    user_agent: str = XUNLEI_UA,
+    timeout: Optional[float] = None,
+) -> Dict[str, Any]:
+    """用扫码得到的 refresh_token 换新 access_token（并在服务端轮换后回传新 refresh）。
+
+    现网协议（与扫码同一账号中心 client，无 secret）::
+
+        POST https://xluser-ssl.xunlei.com/v1/auth/token
+        {"client_id": "XW5SkOhLDjnOZP7J", "grant_type": "refresh_token",
+         "refresh_token": "..."}
+
+    响应为 ``{"data": {"access_token": ..., "refresh_token": ..., "expires_in": ...}}``
+    （也兼容顶层字段）。refresh_token 会轮换：调用方必须把返回的
+    ``refresh_token`` 写回 store；失败抛 :class:`XunleiApiError`（stage=refresh，
+    ``is_xunlei_auth_error`` 为 True，应提示重新扫码）。
+
+    返回键：``authorization``（Bearer ...）、``refresh_token``、``expires_in``、
+    ``expires_at``（Unix 秒，未知为 0）、``refreshed_at``、``user_id``、``rotated``。
+    """
+    token = str(refresh_token or "").strip()
+    if not token:
+        raise XunleiApiError("迅雷 refresh_token 为空，请重新扫码登录", stage="refresh")
+    headers: Dict[str, str] = {
+        "Accept": "application/json, text/plain, */*",
+        "Content-Type": "application/json",
+        "User-Agent": str(user_agent or XUNLEI_UA),
+        "Origin": "https://pan.xunlei.com",
+        "Referer": "https://pan.xunlei.com/",
+    }
+    did = str(device_id or "").strip()
+    if did:
+        headers["X-Device-Id"] = did
+    body = {
+        "client_id": XUNLEI_AUTH_CLIENT_ID,
+        "grant_type": "refresh_token",
+        "refresh_token": token,
+    }
+    try:
+        payload = await _request_json(
+            "POST", XUNLEI_TOKEN_URL, headers=headers, json_body=body, timeout=timeout
+        )
+    except XunleiApiError as exc:
+        raise XunleiApiError(
+            f"迅雷 access_token 刷新失败（refresh_token 可能已过期，请重新扫码登录）：{exc}",
+            code=exc.code,
+            status=exc.status,
+            stage="refresh",
+            diagnostics={
+                "stage": "refresh",
+                "status": exc.status,
+                "code": exc.code,
+                "upstream_stage": exc.stage,
+            },
+        ) from exc
+
+    source: Mapping[str, Any] = payload
+    nested = payload.get("data") if isinstance(payload, Mapping) else None
+    if isinstance(nested, Mapping):
+        source = nested
+    access_token = str(source.get("access_token") or payload.get("access_token") or "").strip()
+    if access_token.lower().startswith("bearer "):
+        access_token = access_token[7:].strip()
+    if not access_token:
+        raise XunleiApiError(
+            "迅雷刷新响应缺少 access_token，请重新扫码登录",
+            stage="refresh",
+            diagnostics={
+                "stage": "refresh",
+                "payload_keys": sorted(str(key) for key in payload.keys())[:12]
+                if isinstance(payload, Mapping)
+                else [],
+            },
+        )
+    new_refresh = str(
+        source.get("refresh_token") or payload.get("refresh_token") or ""
+    ).strip() or token
+    expires_in = _coerce_code(source.get("expires_in") or payload.get("expires_in")) or 0
+    expires_in = max(0, int(expires_in))
+    now = int(time.time())
+    user_id = str(
+        source.get("user_id") or source.get("sub") or payload.get("user_id") or ""
+    ).strip()
+    if not user_id:
+        user_id = xunlei_authorization_user_id(f"Bearer {access_token}")
+    return {
+        "authorization": f"Bearer {access_token}",
+        "refresh_token": new_refresh,
+        "expires_in": expires_in,
+        "expires_at": (now + expires_in) if expires_in else 0,
+        "refreshed_at": now,
+        "user_id": user_id,
+        "rotated": new_refresh != token,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -927,6 +1124,491 @@ def _inline_download_url(item: Any) -> str:
     return ""
 
 
+def _get_share_user_id(data: Any) -> str:
+    """取分享者 user_id（根列表响应 data.user_info.user_id）。"""
+    payload = _unwrap(data)
+    info = payload.get("user_info")
+    if isinstance(info, Mapping):
+        value = str(info.get("user_id") or info.get("id") or "").strip()
+        if value:
+            return value
+    nested = payload.get("share_info")
+    if isinstance(nested, Mapping):
+        value = str(nested.get("user_id") or "").strip()
+        if value:
+            return value
+    return ""
+
+
+_JSON_CONTAINER_KEYS = frozenset(
+    {
+        "data",
+        "params",
+        "task_params",
+        "taskParams",
+        "task",
+        "result",
+        "file_info",
+        "info",
+        "file",
+        "payload",
+        "response",
+        "metadata",
+    }
+)
+
+
+def _parse_json_container(value: Any) -> Any:
+    """把 JSON 字符串形式的嵌套容器解析回 dict/list；非 JSON 子串返回 None。"""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or text[0] not in "{[":
+        return None
+    try:
+        return json.loads(text)
+    except Exception:  # noqa: BLE001 - 非 JSON 字符串不是容器
+        return None
+
+
+def _iter_mapping_nodes(payload: Any) -> List[Mapping[str, Any]]:
+    """把 payload 里可能承载字段的 dict 层级（data/params/task/result...）摊平。
+
+    现网 /share/restore 或 /tasks/{id} 的 ``params`` / ``task_params`` / ``result``
+    可能是 JSON 字符串（如 ``"{\\"trace_file_ids\\": ...}"``），必须解析后继续展开，
+    否则 trace_file_ids 永远取不到、转存任务会一直等超时。
+    """
+    if isinstance(payload, str):
+        parsed_root = _parse_json_container(payload)
+        if parsed_root is not None:
+            payload = parsed_root
+    root = _unwrap(payload)
+    queue: List[Any] = [root]
+    seen: set = set()
+    result: List[Mapping[str, Any]] = []
+    while queue and len(result) < 48:
+        node = queue.pop(0)
+        if isinstance(node, (list, tuple)):
+            for item in node[:24]:
+                if isinstance(item, Mapping):
+                    queue.append(item)
+            continue
+        if not isinstance(node, Mapping):
+            continue
+        marker = id(node)
+        if marker in seen:
+            continue
+        seen.add(marker)
+        result.append(node)
+        for key, nested in node.items():
+            if isinstance(nested, Mapping):
+                queue.append(nested)
+                continue
+            if str(key) not in _JSON_CONTAINER_KEYS:
+                continue
+            if isinstance(nested, (list, tuple)):
+                for item in nested[:24]:
+                    if isinstance(item, Mapping):
+                        queue.append(item)
+            elif isinstance(nested, str):
+                parsed = _parse_json_container(nested)
+                if isinstance(parsed, Mapping):
+                    queue.append(parsed)
+                elif isinstance(parsed, (list, tuple)):
+                    for item in parsed[:24]:
+                        if isinstance(item, Mapping):
+                            queue.append(item)
+    return result
+
+
+def _restore_field(payload: Any, names: Tuple[str, ...]) -> Any:
+    for node in _iter_mapping_nodes(payload):
+        for name in names:
+            value = node.get(name)
+            if value not in (None, "", [], {}):
+                return value
+    return None
+
+
+def _first_restore_file_id(value: Any) -> str:
+    """解析 trace_file_ids 里的单个值（string / list / dict / JSON 字符串）。"""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return ""
+        if text[0] in "{[":
+            try:
+                return _first_restore_file_id(json.loads(text))
+            except Exception:  # noqa: BLE001
+                return ""
+        return text
+    if isinstance(value, (list, tuple)):
+        return _first_restore_file_id(value[0]) if value else ""
+    if isinstance(value, Mapping):
+        for key in ("file_id", "restore_file_id", "id", "fid"):
+            if value.get(key) not in (None, ""):
+                return _first_restore_file_id(value.get(key))
+        if value:
+            return _first_restore_file_id(next(iter(value.values())))
+    return str(value).strip()
+
+
+def _parse_restore_file_map(value: Any) -> Dict[str, str]:
+    """把 ``trace_file_ids``（JSON 字符串或 dict）解析成 {源 fid: 自己盘 fid}。"""
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return {}
+        try:
+            value = json.loads(text)
+        except Exception:  # noqa: BLE001
+            return {}
+    if not isinstance(value, Mapping):
+        return {}
+    result: Dict[str, str] = {}
+    for source_id, raw_restored in value.items():
+        restored = _first_restore_file_id(raw_restored)
+        if restored:
+            result[str(source_id)] = restored
+    return result
+
+
+def _extract_restore_file_map(payload: Any) -> Dict[str, str]:
+    raw = _restore_field(payload, ("trace_file_ids", "restore_file_ids"))
+    return _parse_restore_file_map(raw)
+
+
+def _extract_restore_direct_id(payload: Any) -> str:
+    raw = _restore_field(payload, ("restore_file_id", "file_id"))
+    return _first_restore_file_id(raw)
+
+
+def _extract_restore_task_id(payload: Any) -> str:
+    raw = _restore_field(payload, ("restore_task_id", "task_id", "id"))
+    return str(raw or "").strip()
+
+
+def _extract_restore_status(payload: Any) -> str:
+    raw = _restore_field(payload, ("restore_status", "phase_type", "task_status", "status", "phase"))
+    if isinstance(raw, Mapping):
+        return ""
+    return str(raw or "").strip().upper()
+
+
+def _own_file_info_from_payload(payload: Any) -> Dict[str, Any]:
+    """从 /files/{id} 响应里取文件详情（在 data / file_info / info / file 层级里）。"""
+    for node in _iter_mapping_nodes(payload):
+        for key in ("file_info", "file", "info"):
+            nested = node.get(key)
+            if isinstance(nested, Mapping) and _get_item_id(nested):
+                return dict(nested)
+    node = _unwrap(payload)
+    return dict(node) if isinstance(node, Mapping) else {}
+
+
+async def _fetch_xunlei_own_file_url(
+    file_id: str,
+    *,
+    device_id: str,
+    user_agent: str,
+    authorization: str,
+    cookie: str,
+) -> Tuple[str, Dict[str, Any]]:
+    """取自己网盘内文件的直链：GET /drive/v1/files/{id}?space=&usage=CONSUME。"""
+    target = str(file_id or "").strip()
+    if not target:
+        return "", {}
+    action = f"get:/drive/v1/files/{target}"
+    endpoint = f"{XUNLEI_API_BASE}/files/{quote(target, safe='')}"
+
+    async def _get(params: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+        captcha_token = await _create_captcha_token(
+            device_id, user_agent=user_agent, cookie=cookie, action=action
+        )
+        payload = await _request_json(
+            "GET",
+            endpoint,
+            headers=xunlei_headers(
+                captcha_token=captcha_token,
+                device_id=device_id,
+                authorization=authorization,
+                cookie=cookie,
+                user_agent=user_agent,
+            ),
+            params=params,
+        )
+        return _own_file_info_from_payload(payload)
+
+    info = await _get({"space": "", "usage": "CONSUME"})
+    download_url = _inline_download_url(info)
+    if not download_url:
+        # 少数文件需要再去掉 usage 参数查一次原始详情才带 web_content_link。
+        raw_info = await _get(None)
+        raw_url = _inline_download_url(raw_info)
+        if raw_url:
+            info = raw_info or info
+            download_url = raw_url
+    return download_url, info
+
+
+async def _rename_xunlei_own_file(
+    file_id: str,
+    new_name: str,
+    *,
+    device_id: str,
+    user_agent: str,
+    authorization: str,
+    cookie: str,
+) -> None:
+    """重命名自己网盘内文件（压缩包被云解压挡链时，改名可重新拿到直链）。"""
+    action = f"patch:/drive/v1/files/{file_id}"
+    captcha_token = await _create_captcha_token(
+        device_id, user_agent=user_agent, cookie=cookie, action=action
+    )
+    await _request_json(
+        "PATCH",
+        f"{XUNLEI_API_BASE}/files/{quote(str(file_id), safe='')}",
+        headers=xunlei_headers(
+            captcha_token=captcha_token,
+            device_id=device_id,
+            authorization=authorization,
+            cookie=cookie,
+            user_agent=user_agent,
+        ),
+        json_body={"name": str(new_name), "space": ""},
+    )
+
+
+async def _restore_xunlei_file(
+    *,
+    share_id: str,
+    pass_code_token: str,
+    file_id: str,
+    ancestor_ids: List[str],
+    device_id: str,
+    user_agent: str,
+    authorization: str,
+    cookie: str,
+) -> str:
+    """把分享内单文件转存到自己网盘根目录，返回自己盘里的新 fid。"""
+    # 1) 把转存目标固定为网盘根目录（参考实现在 restore 前先写该设置；失败不阻断）。
+    try:
+        settings_captcha = await _create_captcha_token(
+            device_id, user_agent=user_agent, cookie=cookie, action=XUNLEI_RESTORE_ACTION
+        )
+        await _request_json(
+            "POST",
+            f"{XUNLEI_API_BASE}/settings",
+            headers=xunlei_headers(
+                captcha_token=settings_captcha,
+                device_id=device_id,
+                authorization=authorization,
+                cookie=cookie,
+                user_agent=user_agent,
+            ),
+            json_body={"item": "restore_path", "value": ""},
+        )
+        await _sleep(0.2)
+    except XunleiApiError as exc:
+        _LOGGER.info("迅雷 restore_path 设置失败（忽略）: stage=%s code=%s", exc.stage, exc.code)
+
+    # 2) 提交转存。
+    restore_captcha = await _create_captcha_token(
+        device_id, user_agent=user_agent, cookie=cookie, action=XUNLEI_RESTORE_ACTION
+    )
+    payload = await _request_json(
+        "POST",
+        f"{XUNLEI_API_BASE}/share/restore",
+        headers=xunlei_headers(
+            captcha_token=restore_captcha,
+            device_id=device_id,
+            authorization=authorization,
+            cookie=cookie,
+            user_agent=user_agent,
+        ),
+        json_body={
+            "parent_id": "",
+            "share_id": share_id,
+            "pass_code_token": pass_code_token,
+            "ancestor_ids": list(ancestor_ids or []),
+            "file_ids": [file_id],
+            "specify_parent_id": True,
+        },
+    )
+    unwrapped_restore = _unwrap(payload)
+    if isinstance(unwrapped_restore, Mapping) and str(unwrapped_restore.get("error") or "").strip():
+        raise XunleiApiError(
+            f"迅雷转存失败：{_short_text(_extract_error_message(unwrapped_restore), 160)}",
+            stage="restore",
+            diagnostics={"stage": "restore", "share_id": share_id, "file_id": file_id},
+        )
+    file_map = _extract_restore_file_map(payload)
+    own_id = file_map.get(file_id) or _extract_restore_direct_id(payload)
+    status = _extract_restore_status(payload)
+    task_id = _extract_restore_task_id(payload)
+    if status in _RESTORE_ERROR_STATUS:
+        raise XunleiApiError(
+            f"迅雷转存失败：{_extract_error_message(payload) or '上游任务失败'}",
+            stage="restore",
+            diagnostics={"stage": "restore", "share_id": share_id, "file_id": file_id},
+        )
+
+    # 3) 上游返回任务时轮询到完成/拿到映射（有的实现立即给 trace_file_ids）。
+    if task_id and (not own_id or status not in _RESTORE_COMPLETE_STATUS):
+        task_headers = xunlei_headers(
+            device_id=device_id,
+            authorization=authorization,
+            cookie=cookie,
+            user_agent=user_agent,
+        )
+        task_url = f"{XUNLEI_API_BASE}/tasks/{quote(str(task_id), safe='')}"
+        last_status = status
+        for index in range(max(1, int(_RESTORE_MAX_POLLS))):
+            await _sleep(_RESTORE_POLL_INTERVAL)
+            task_payload = await _request_json("GET", task_url, headers=task_headers)
+            file_map.update(_extract_restore_file_map(task_payload))
+            own_id = own_id or file_map.get(file_id) or _extract_restore_direct_id(task_payload)
+            task_status = _extract_restore_status(task_payload)
+            if task_status:
+                last_status = task_status
+            if last_status in _RESTORE_ERROR_STATUS:
+                raise XunleiApiError(
+                    f"迅雷转存任务失败：{_extract_error_message(task_payload) or '上游任务失败'}",
+                    stage="restore",
+                    diagnostics={
+                        "stage": "restore",
+                        "share_id": share_id,
+                        "file_id": file_id,
+                        "task_id": str(task_id),
+                    },
+                )
+            if own_id and last_status in _RESTORE_COMPLETE_STATUS:
+                break
+            if own_id and not task_status:
+                break
+        else:
+            if not own_id:
+                raise XunleiApiError(
+                    "迅雷转存任务超时：未取得转存后的文件 ID，请稍后重试",
+                    stage="restore",
+                    diagnostics={
+                        "stage": "restore",
+                        "share_id": share_id,
+                        "file_id": file_id,
+                        "task_id": str(task_id),
+                        "status": last_status,
+                    },
+                )
+
+    if not own_id:
+        raise XunleiApiError(
+            "迅雷转存没有返回新文件 ID（可能分享者就是当前账号，或上游改版）；请稍后重试",
+            stage="restore",
+            diagnostics={
+                "stage": "restore",
+                "share_id": share_id,
+                "file_id": file_id,
+                "task_id": str(task_id),
+                "status": status,
+            },
+        )
+    _LOGGER.info("迅雷转存完成: share_id=%s file_id=%s restored_id=%s", share_id, file_id, own_id)
+    return own_id
+
+
+async def _transfer_xunlei_file_and_get_url(
+    *,
+    share_id: str,
+    pass_code_token: str,
+    entry: Mapping[str, Any],
+    file_id: str,
+    display_name: str,
+    device_id: str,
+    user_agent: str,
+    authorization: str,
+    cookie: str,
+    share_ctx: Dict[str, Any],
+) -> Tuple[str, Dict[str, Any]]:
+    """登录态下取分享文件直链：同号直查 / 异号转存 → 取自己盘文件详情直链。"""
+    own_user = xunlei_authorization_user_id(authorization)
+    sharer = str(share_ctx.get("sharer_id") or entry.get("user_id") or "").strip()
+    restored_id = str(entry.get("restored_fid") or "").strip()
+    if not restored_id:
+        if own_user and sharer and own_user == sharer:
+            restored_id = file_id
+        else:
+            ancestor_ids = entry.get("ancestor_ids")
+            if not isinstance(ancestor_ids, list):
+                folder_id = str(entry.get("folder_id") or "").strip()
+                ancestor_ids = [folder_id] if folder_id else []
+            restored_id = await _restore_xunlei_file(
+                share_id=share_id,
+                pass_code_token=pass_code_token,
+                file_id=file_id,
+                ancestor_ids=[str(item) for item in ancestor_ids if str(item or "").strip()],
+                device_id=device_id,
+                user_agent=user_agent,
+                authorization=authorization,
+                cookie=cookie,
+            )
+            if isinstance(entry, dict):
+                entry["restored_fid"] = restored_id
+            restored = share_ctx.get("restored_fids")
+            if not isinstance(restored, dict):
+                restored = {}
+                share_ctx["restored_fids"] = restored
+            restored[file_id] = restored_id
+
+    download_url, info = await _fetch_xunlei_own_file_url(
+        restored_id,
+        device_id=device_id,
+        user_agent=user_agent,
+        authorization=authorization,
+        cookie=cookie,
+    )
+    if not download_url and re.search(r"\.(?:zip|7z|rar)$", display_name, flags=re.IGNORECASE):
+        # 压缩包详情可能被云解压功能挡链：改名一次后再查（参考实测实现）。
+        suffix = f"{int.from_bytes(os.urandom(2), 'big') % 1000:03d}"
+        renamed = f"{display_name}.{suffix}"
+        try:
+            await _rename_xunlei_own_file(
+                restored_id,
+                renamed,
+                device_id=device_id,
+                user_agent=user_agent,
+                authorization=authorization,
+                cookie=cookie,
+            )
+            await _sleep(1.0)
+            download_url, info = await _fetch_xunlei_own_file_url(
+                restored_id,
+                device_id=device_id,
+                user_agent=user_agent,
+                authorization=authorization,
+                cookie=cookie,
+            )
+            if download_url and isinstance(entry, dict):
+                entry["name"] = renamed
+        except XunleiApiError as exc:
+            _LOGGER.info("迅雷压缩包改名取链失败: stage=%s code=%s", exc.stage, exc.code)
+
+    if not download_url:
+        raise XunleiApiError(
+            f"迅雷已把「{display_name}」转存到你的网盘，但文件详情仍未返回下载直链"
+            "（可能需要在迅雷 App 中打开确认，或稍后重试）。",
+            stage="download",
+            diagnostics={
+                "stage": "download",
+                "file_id": file_id,
+                "restored_fid": restored_id,
+                "file_name": display_name,
+            },
+        )
+    return download_url, info
+
+
 # ---------------------------------------------------------------------------
 # 分享列表 / 目录递归
 # ---------------------------------------------------------------------------
@@ -1003,13 +1685,14 @@ async def _collect_share_entries(
     entries: List[Dict[str, Any]] = []
     pass_code_token = ""
     title = "迅雷网盘分享"
+    sharer_id = ""
     pages_total = 0
     file_count = 0
     seen_folders: set = set()
     # BFS：保持与网页端一致的层级顺序，同时避免深目录递归爆栈。
-    queue: List[Tuple[str, str]] = [("", "")]
+    queue: List[Tuple[str, str, List[str]]] = [("", "", [])]
     while queue:
-        parent_id, folder_path = queue.pop(0)
+        parent_id, folder_path, ancestors = queue.pop(0)
         page_token = ""
         folder_pages = 0
         while folder_pages < max(1, int(max_pages)):
@@ -1030,6 +1713,7 @@ async def _collect_share_entries(
             pages_total += 1
             pass_code_token = _get_pass_code_token(response) or pass_code_token
             title = _get_share_title(response, title)
+            sharer_id = sharer_id or _get_share_user_id(response)
             items = _get_share_files(response)
             for item in items:
                 item_id = _get_item_id(item)
@@ -1037,6 +1721,9 @@ async def _collect_share_entries(
                     continue
                 name = _get_item_name(item)
                 folder = _is_folder_item(item)
+                item_user_id = str(item.get("user_id") or "").strip()
+                if item_user_id and not sharer_id:
+                    sharer_id = item_user_id
                 entry: Dict[str, Any] = {
                     "file_id": item_id,
                     "name": name,
@@ -1045,7 +1732,10 @@ async def _collect_share_entries(
                     "folder_id": parent_id,
                     "folder_path": folder_path,
                     "path": f"{folder_path}{name}",
+                    "ancestor_ids": list(ancestors),
                 }
+                if item_user_id:
+                    entry["user_id"] = item_user_id
                 inline_url = _inline_download_url(item)
                 if inline_url:
                     entry["download_url"] = inline_url
@@ -1054,7 +1744,7 @@ async def _collect_share_entries(
                     if item_id in seen_folders:
                         continue
                     seen_folders.add(item_id)
-                    queue.append((item_id, f"{folder_path}{name}/"))
+                    queue.append((item_id, f"{folder_path}{name}/", [*ancestors, item_id]))
                 else:
                     file_count += 1
                     if file_count > SHARE_MAX_FILES:
@@ -1076,6 +1766,7 @@ async def _collect_share_entries(
         "pass_code_token": pass_code_token,
         "title": title,
         "pages": pages_total,
+        "sharer_id": sharer_id,
     }
 
 
@@ -1093,6 +1784,7 @@ async def resolve_xunlei_share(
     user_agent: str = XUNLEI_UA,
     max_pages: int = SHARE_MAX_PAGES_PER_FOLDER,
     page_size: int = SHARE_PAGE_SIZE,
+    refresh_token: str = "",
 ) -> Tuple[ResolvedShare, Dict[str, Any]]:
     """解析迅雷分享链接，返回 (ResolvedShare, share_ctx)。
 
@@ -1109,6 +1801,28 @@ async def resolve_xunlei_share(
     effective_ua = str(user_agent or XUNLEI_UA)
     effective_page_size = max(1, min(int(page_size or SHARE_PAGE_SIZE), 200))
     effective_max_pages = max(1, min(int(max_pages or SHARE_MAX_PAGES_PER_FOLDER), SHARE_MAX_PAGES_PER_FOLDER))
+    effective_refresh = str(refresh_token or "").strip()
+    credentials_updated: Dict[str, Any] = {}
+    refresh_failed = False
+    if effective_refresh:
+        # 扫码得到的 refresh_token 优先换新 access_token（与解析同 client，无需 secret）。
+        # 刷新失败不阻断：继续用现有 Authorization 尝试；真 401 时再走匿名兜底。
+        try:
+            refreshed = await refresh_xunlei_access_token(
+                effective_refresh, device_id=effective_device_id, user_agent=effective_ua
+            )
+        except XunleiApiError as exc:
+            refresh_failed = True
+            _LOGGER.info("迅雷 refresh_token 刷新失败（继续用现有 Authorization）: %s", exc)
+        else:
+            normalized_auth = str(refreshed.get("authorization") or "").strip() or normalized_auth
+            effective_refresh = str(refreshed.get("refresh_token") or effective_refresh).strip()
+            credentials_updated = {
+                "authorization": refreshed["authorization"],
+                "refresh_token": refreshed["refresh_token"],
+                "expires_at": refreshed["expires_at"],
+                "user_id": refreshed["user_id"],
+            }
     has_credentials = bool(normalized_auth or normalized_cookie)
 
     async def _run_once(*, use_credentials: bool = True) -> Dict[str, Any]:
@@ -1189,6 +1903,8 @@ async def resolve_xunlei_share(
         "has_authorization": bool(normalized_auth),
         "has_cookie": bool(normalized_cookie),
         "auth_fallback_anonymous": anonymous_fallback,
+        "token_refreshed": bool(credentials_updated),
+        "refresh_failed": refresh_failed,
     }
     resolved = ResolvedShare(
         share_code=share_id,
@@ -1206,13 +1922,22 @@ async def resolve_xunlei_share(
         "share_url": canonical_share_url(share_id, pass_code),
         "title": title,
         "device_id": effective_device_id,
+        "sharer_id": str(collected.get("sharer_id") or ""),
         "pages": int(collected.get("pages") or 0),
         "files": entries,
         # 私有键：只用于本次进程内继续取直链；任务持久化时 `_compact_share_ctx` 会丢弃 `_` 前缀键。
         # 已降级为匿名解析时不再保留可能失效的凭据，避免后续 file_info 再次 401。
         "_authorization": "" if anonymous_fallback else normalized_auth,
         "_cookie": "" if anonymous_fallback else normalized_cookie,
+        "_refresh_token": effective_refresh,
     }
+    # 可持久化元数据只留 expires_at（access_token 到期时间）；refresh_token 是能换
+    # access_token 的长期凭据，只留在 store，不写进任务 share_ctx（避免旧任务复活
+    # 已登出/已更换的账号）。`_authorization`/`_cookie` 等私有键也在 compact 时丢弃。
+    if credentials_updated.get("expires_at"):
+        share_ctx["expires_at"] = int(credentials_updated["expires_at"])
+    if credentials_updated:
+        share_ctx[_CREDENTIALS_UPDATED_KEY] = credentials_updated
     _LOGGER.info(
         "迅雷分享解析完成: share_id=%s files=%s folders=%s pages=%s auth=%s",
         share_id,
@@ -1236,11 +1961,18 @@ async def fetch_xunlei_download_url(
     file_name: str = "",
     device_id: str = "",
     user_agent: str = XUNLEI_UA,
+    refresh_token: str = "",
+    on_credentials_refreshed: Optional[Callable[[Dict[str, Any]], Any]] = None,
 ) -> str:
     """获取分享内单文件的可下载直链。
 
     - 分享列表里已经带 web_content_link/links 时直接复用（不额外请求）；
-    - 否则调用 GET /share/file_info 取直链；
+    - 否则调用 GET /share/file_info 取直链（公开分享可匿名）；
+    - 登录态下 file_info 没给直链时走转存：同号直查 / 异号 ``share/restore`` →
+      自己的 ``/files/{id}?usage=CONSUME`` 取链（压缩包无链时改名后再查）；
+    - 传入 ``refresh_token``（或 ``share_ctx["_refresh_token"]``）时先刷新 access_token，
+      轮换后的新凭据放在 ``share_ctx["_credentials_updated"]`` 并可通过
+      ``on_credentials_refreshed`` 回调交给调用方写 store；
     - 失败抛 XunleiApiError（401/403 -> is_xunlei_auth_error 为 True，上层提示填写凭据）。
     """
     if not isinstance(share_ctx, dict):
@@ -1290,6 +2022,47 @@ async def fetch_xunlei_download_url(
     effective_cookie = normalize_cookie(share_ctx.get("_cookie") or "")
     effective_device = resolve_device_id(device_id or str(share_ctx.get("device_id") or ""))
     effective_ua = str(user_agent or XUNLEI_UA)
+    effective_refresh = str(refresh_token or share_ctx.get("_refresh_token") or "").strip()
+
+    async def _publish_credentials(updated: Mapping[str, Any]) -> None:
+        updates = {
+            "authorization": str(updated.get("authorization") or ""),
+            "refresh_token": str(updated.get("refresh_token") or ""),
+            "expires_at": int(updated.get("expires_at") or 0),
+            "user_id": str(updated.get("user_id") or ""),
+        }
+        share_ctx[_CREDENTIALS_UPDATED_KEY] = dict(updates)
+        # 只留 expires_at 元数据；refresh_token 仅经回调写回 store，不再进任务
+        # share_ctx（旧任务的旧 refresh 不应覆盖当前登录账号）。
+        if updates["expires_at"]:
+            share_ctx["expires_at"] = updates["expires_at"]
+        if on_credentials_refreshed is None:
+            return
+        try:
+            result = on_credentials_refreshed(dict(updates))
+            if asyncio.iscoroutine(result):
+                await result
+        except Exception as exc:  # noqa: BLE001 - 回调失败不影响取链
+            _LOGGER.warning("迅雷凭据刷新回调失败: %s", _short_text(exc, 120))
+
+    if effective_refresh:
+        # 扫码得到的 refresh_token 会轮换：先刷新再请求，避免 access_token 过期后 401。
+        # 刷新失败（网络抖动）时继续尝试现有 Authorization，真 401 再走匿名兜底。
+        try:
+            refreshed = await refresh_xunlei_access_token(
+                effective_refresh, device_id=effective_device, user_agent=effective_ua
+            )
+        except XunleiApiError as exc:
+            _LOGGER.info("迅雷 refresh_token 刷新失败（继续用现有 Authorization）: %s", exc)
+            share_ctx["_refresh_failed"] = True
+        else:
+            effective_auth = str(refreshed.get("authorization") or "").strip() or effective_auth
+            effective_refresh = str(refreshed.get("refresh_token") or effective_refresh).strip()
+            share_ctx["_authorization"] = effective_auth
+            share_ctx["_refresh_token"] = effective_refresh
+            share_ctx.pop("_refresh_failed", None)
+            await _publish_credentials(refreshed)
+
     params: Dict[str, Any] = {
         "share_id": share_id,
         "file_id": target,
@@ -1322,6 +2095,7 @@ async def fetch_xunlei_download_url(
             params=params,
         )
 
+    anonymous_file_info = False
     try:
         payload = await _file_info_once()
     except XunleiApiError as exc:
@@ -1330,6 +2104,7 @@ async def fetch_xunlei_download_url(
             raise
         try:
             payload = await _file_info_once(use_credentials=False)
+            anonymous_file_info = True
         except XunleiApiError:
             raise exc
     payload_unwrapped = _unwrap(payload)
@@ -1340,6 +2115,23 @@ async def fetch_xunlei_download_url(
             info = nested
             break
     download_url = _inline_download_url(info)
+    used_transfer = False
+    if not download_url and effective_auth and not anonymous_file_info:
+        # 普通分享的 file_info 只给元数据；需要把文件转存到自己网盘后取链
+        # （同号分享可直接按 file_id 查自己盘文件详情）。
+        download_url, info = await _transfer_xunlei_file_and_get_url(
+            share_id=share_id,
+            pass_code_token=str(share_ctx.get("pass_code_token") or ""),
+            entry=entry,
+            file_id=target,
+            display_name=display_name,
+            device_id=effective_device,
+            user_agent=effective_ua,
+            authorization=effective_auth,
+            cookie=effective_cookie,
+            share_ctx=share_ctx,
+        )
+        used_transfer = True
     if not download_url:
         raise XunleiApiError(
             f"文件「{display_name}」没有返回可下载地址：该分享可能需要登录/转存后才能获取直链。"
@@ -1356,6 +2148,8 @@ async def fetch_xunlei_download_url(
     info_size = _get_item_size(info)
     if info_size > 0:
         entry["size"] = info_size
+    if used_transfer:
+        entry["transferred"] = True
     return download_url
 
 
@@ -1455,6 +2249,8 @@ async def check_xunlei_health(
 __all__ = [
     "XUNLEI_API_BASE",
     "XUNLEI_CAPTCHA_API",
+    "XUNLEI_TOKEN_URL",
+    "XUNLEI_AUTH_CLIENT_ID",
     "XUNLEI_CLIENT_ID",
     "XUNLEI_CLIENT_VERSION",
     "XUNLEI_PACKAGE_NAME",
@@ -1475,11 +2271,13 @@ __all__ = [
     "resolve_device_id",
     "normalize_cookie",
     "normalize_authorization",
+    "xunlei_authorization_user_id",
     "xunlei_headers",
     "headers",
     "md5_hex",
     "captcha_sign",
     "captcha_payload",
+    "refresh_xunlei_access_token",
     "resolve_xunlei_share",
     "fetch_xunlei_download_url",
     "check_xunlei_health",

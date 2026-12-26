@@ -38,6 +38,7 @@ ARIA2_DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/126.0.6478.183 Safari/537.36"
 )
+ARIA2_DEFAULT_REFERER = "https://cloud.189.cn/"
 ARIA2_MAX_TRIES = "10"
 ARIA2_RETRY_WAIT = "5"
 ARIA2_CONNECT_TIMEOUT = "10"
@@ -91,6 +92,57 @@ def _is_pid_alive(pid: int) -> bool:
 def _now_ts() -> int:
     """返回当前秒级时间戳。"""
     return int(time.time())
+
+
+def _sanitize_header_value(value: Any) -> str:
+    """把 header 值压成单行，避免 Cookie/Referer 里的换行被 aria2 当成新 header。"""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    cleaned = "".join(
+        " " if (ord(ch) < 0x20 or ord(ch) == 0x7F) else ch
+        for ch in raw
+    )
+    return " ".join(cleaned.split())
+
+
+def _sanitize_cookie_header(value: Any) -> str:
+    """把多行粘贴的 Cookie 归一成单行 ``a=b; c=d``，不保留任何 CR/LF。"""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    parts: List[str] = []
+    for line in raw.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        piece = _sanitize_header_value(line.strip().strip(";").strip())
+        if piece:
+            parts.append(piece)
+    return "; ".join(parts)
+
+
+def build_download_headers(
+    *,
+    cookie: str = "",
+    referer: str = "",
+    user_agent: str = "",
+) -> List[str]:
+    """构造 aria2 ``header`` 选项：清洗控制字符、补默认 UA/Referer、空 Cookie 不发送。"""
+    header_map: Dict[str, str] = {
+        "User-Agent": _sanitize_header_value(user_agent) or ARIA2_DEFAULT_USER_AGENT,
+        "Referer": _sanitize_header_value(referer) or ARIA2_DEFAULT_REFERER,
+    }
+    cookie_text = _sanitize_cookie_header(cookie)
+    if cookie_text:
+        header_map["Cookie"] = cookie_text
+    return [f"{key}: {value}" for key, value in header_map.items()]
+
+
+def _header_option_list(value: Any) -> List[str]:
+    """把 aria2.getOption 返回的 header 值归一成字符串列表。"""
+    if isinstance(value, (list, tuple)):
+        return [str(item).strip() for item in value if str(item).strip()]
+    if isinstance(value, str) and value.strip():
+        return [value.strip()]
+    return []
 
 
 class Aria2Manager:
@@ -495,16 +547,16 @@ class Aria2Manager:
     ) -> str:
         """创建下载任务并返回 gid。"""
         split = max(1, min(64, int(split)))
+        url = str(direct_url or "").strip()
+        if not url.lower().startswith(("http://", "https://")):
+            raise Aria2Error("直链格式无效（仅支持 http/https）")
         await self.ensure_running()
 
-        header_map: Dict[str, str] = {
-            "User-Agent": str(user_agent or "").strip() or ARIA2_DEFAULT_USER_AGENT,
-            "Referer": str(referer or "").strip() or "https://cloud.189.cn/",
-        }
-        cookie_text = str(cookie or "").strip()
-        if cookie_text:
-            header_map["Cookie"] = cookie_text
-        headers = [f"{key}: {value}" for key, value in header_map.items()]
+        headers = build_download_headers(
+            cookie=cookie,
+            referer=referer,
+            user_agent=user_agent,
+        )
 
         options = {
             "dir": download_dir,
@@ -522,7 +574,7 @@ class Aria2Manager:
             "max-tries": ARIA2_MAX_TRIES,
             "max-file-not-found": ARIA2_MAX_TRIES,
         }
-        result = await self._rpc_call("aria2.addUri", [[direct_url], options])
+        result = await self._rpc_call("aria2.addUri", [[url], options])
         gid = str(result or "").strip()
         if not gid:
             raise Aria2Error("aria2.addUri 返回空 gid")
@@ -543,11 +595,36 @@ class Aria2Manager:
     async def replace_uri(self, gid: str, direct_url: str) -> None:
         """原地替换直链（用于直链过期/换线路），保留 gid 与已下载进度。"""
         url = str(direct_url or "").strip()
-        if not url:
-            raise Aria2Error("replace_uri 直链为空")
+        if not url.lower().startswith(("http://", "https://")):
+            raise Aria2Error("replace_uri 直链为空或格式无效（仅支持 http/https）")
         uris = await self.get_uris(gid)
         # fileIndex 从 1 开始，单文件下载通常为 1。
         await self._rpc_call("aria2.changeUri", [gid, 1, uris, [url], 0])
+
+    async def update_request_headers(self, gid: str, headers: List[str]) -> bool:
+        """更新已有下载的请求头；``changeUri`` 只换 URL，不会刷新 Cookie/UA/Referer。
+
+        重新登录后原地换链必须同时刷新 header，否则 aria2 仍带着旧 Cookie
+        请求新直链，表现为重试后依然 403。只在 header 确实变化时才调用
+        ``changeOption``（该调用会让 aria2 重启当前连接，但保留已下载进度）。
+        """
+        target = str(gid or "").strip()
+        if not target:
+            raise Aria2Error("update_request_headers 需要有效 gid")
+        normalized = _header_option_list(headers)
+        if not normalized:
+            raise Aria2Error("update_request_headers header 为空")
+        current: Any = None
+        try:
+            current = await self._rpc_call("aria2.getOption", [target])
+        except Exception:
+            current = None
+        if isinstance(current, dict):
+            existing = _header_option_list(current.get("header"))
+            if existing and sorted(existing) == sorted(normalized):
+                return False
+        await self._rpc_call("aria2.changeOption", [target, {"header": normalized}])
+        return True
 
     async def tell_status(self, gid: str) -> Dict[str, Any]:
         """查询任务状态。"""

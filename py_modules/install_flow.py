@@ -14,8 +14,8 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import os
-import re
 import shutil
 import time
 import uuid
@@ -29,7 +29,17 @@ from baidu_openapi_client import (
     is_baidu_openapi_auth_error,
     resolve_baidu_openapi_share_url,
 )
-from emulator_manager import emulator_name_for_platform, emulator_status, get_spec
+from download_selection import (
+    expand_quark_folder_entries as _expand_quark_folder_entries,
+    pick_emulator_file_without_openpath as _pick_emulator_file_without_openpath,
+    resolved_item_rel_path as _resolved_item_rel_path,
+    safe_download_file_name as _safe_download_file_name,
+    safe_download_relative_path as _safe_download_relative_path,
+    select_plan_files,
+    plan_truncation_warnings as _plan_truncation_warnings,
+    public_share_ctx as _public_share_ctx,
+)
+from emulator_manager import emulator_name_for_platform, emulator_status
 from quark_client import (
     QUARK_REFERER,
     QUARK_UA,
@@ -46,12 +56,14 @@ from xunlei_client import (
     normalize_authorization,
     normalize_cookie,
     resolve_xunlei_share,
+    xunlei_login_state_snapshot,
 )
 from service_common import (
     _describe_exception,
     _dir_size_bytes,
     _disk_free_bytes,
     _format_size_bytes,
+    _is_within_dir,
     _is_terminal,
     _now_wall_ts,
     _redact_text,
@@ -60,8 +72,13 @@ from service_common import (
     _task_to_view,
 )
 from steam_shortcuts import find_compatdata_dirs, remove_tianyi_shortcut, resolve_tianyi_shortcut_sync
-from tianyi_client import TianyiApiError, fetch_access_token, fetch_download_url, resolve_share
-from tianyi_store import TianyiInstalledGame, TianyiTaskRecord
+from tianyi_client import (
+    TianyiApiError,
+    fetch_access_token,
+    fetch_download_url,
+    resolve_share,
+)
+from tianyi_store import TianyiInstalledGame, TianyiTaskRecord, has_baidu_bduss_cookie
 
 # 安装收尾异常的后台自动重试上限：退避重试到上限后转为终态失败（避免永久重试刷日志）。
 # 用户修复目录/空间后仍可在任务上手动“重试”，会重新获得重试次数。
@@ -74,40 +91,84 @@ PREFLIGHT_MIN_FREE_BYTES = 512 * 1024 * 1024
 BATCH_INSTALL_MAX_GAMES = 20
 
 
-def _pick_emulator_file_without_openpath(files: Sequence[Any], platform: str, game_title: str) -> Optional[Any]:
-    """openpath 缺失时，从分享文件列表中挑选最可能的目标 ROM/压缩包。"""
-    spec = get_spec(platform)
-    rom_exts = tuple(str(item).lower() for item in (getattr(spec, "rom_extensions", ()) or ()))
-    archive_exts = (".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz", ".tar.bz2", ".tar.xz")
-    title_tokens = {
-        token
-        for token in re.split(r"[^0-9a-z\u4e00-\u9fff]+", str(game_title or "").lower())
-        if token
-    }
+_SUPPORTED_DOWNLOAD_PROVIDERS = frozenset({"tianyi", "baidu", "baidu_openapi", "quark", "xunlei"})
 
-    def _candidate_rank(file_item: Any) -> tuple:
-        name = os.path.basename(str(getattr(file_item, "name", "") or "").replace("\\", "/"))
-        lower = name.lower()
-        if any(lower.endswith(ext) for ext in rom_exts):
-            group = 0
-        elif any(lower.endswith(ext) for ext in archive_exts):
-            group = 1
-        else:
-            group = 2
-        title_hits = sum(1 for token in title_tokens if token in lower)
-        return (group, -title_hits, -max(0, int(getattr(file_item, "size", 0) or 0)), lower)
 
-    files_only = [item for item in files if not getattr(item, "is_folder", False)]
-    graded = [
-        (rank, item)
-        for item in files_only
-        for rank in (_candidate_rank(item),)
-        if rank[0] < 2
-    ]
-    pool = [item for _rank, item in sorted(graded, key=lambda entry: entry[0])]
-    if not pool and len(files_only) == 1:
-        pool = files_only
-    return pool[0] if pool else None
+def _normalize_download_provider(value: Any) -> str:
+    """规范化安装计划/任务里的 provider；旧数据缺省按 tianyi 处理。"""
+    return str(value or "tianyi").strip().lower() or "tianyi"
+
+
+def _quarantine_stale_target_file(path: str, *, reason: str = "stale") -> str:
+    """把下载目录里遗留的同名文件与控制文件改名隔离，返回备份路径。
+
+    aria2 新任务以 ``continue=true`` + ``allow-overwrite=true`` 运行时，会把已存在
+    的同名文件当成“已下载前缀”续传（见 aria2 RequestGroup::loadAndOpenFile）：
+    旧安装包同大小会被直接判完成、更小时会把旧包前缀和新包拼接成损坏归档。
+    因此新建下载计划前必须挪走目标位置遗留文件；备份保留，不直接删除。
+    """
+    target = str(path or "").strip()
+    if not target or not os.path.lexists(target):
+        return ""
+    if os.path.isdir(target) and not os.path.islink(target):
+        raise TianyiApiError(f"下载目录中存在同名文件夹，无法写入文件：{target}")
+    stamp = int(_now_wall_ts())
+    backup = f"{target}.freedeckcy-{reason}-{stamp}"
+    counter = 1
+    while os.path.lexists(backup):
+        backup = f"{target}.freedeckcy-{reason}-{stamp}-{counter}"
+        counter += 1
+    try:
+        os.replace(target, backup)
+    except Exception as exc:
+        raise TianyiApiError(f"无法隔离下载目录中的同名旧文件：{target}（{exc}）") from exc
+    sidecar = f"{target}.aria2"
+    if os.path.lexists(sidecar):
+        try:
+            os.replace(sidecar, f"{backup}.aria2")
+        except Exception as exc:
+            config.logger.warning("隔离旧 aria2 控制文件失败 %s: %s", sidecar, exc)
+    config.logger.info("已隔离同名旧下载文件 %s -> %s", target, backup)
+    return backup
+
+
+def _restore_quarantined_target(original: str, backup: str) -> bool:
+    """建任务回滚：目标仍不存在或为空文件时，把隔离的旧文件/控制文件恢复回去。
+
+    若 aria2 已经在目标写入了非空新数据，则保留新数据、不覆盖（旧备份仍留在旁边）。
+    """
+    target = str(original or "").strip()
+    saved = str(backup or "").strip()
+    if not target or not saved or not os.path.lexists(saved):
+        return False
+    restore = not os.path.lexists(target)
+    if not restore:
+        try:
+            restore = os.path.isfile(target) and os.path.getsize(target) == 0
+        except Exception:
+            restore = False
+    if not restore:
+        return False
+    try:
+        os.replace(saved, target)
+    except Exception as exc:
+        config.logger.warning("恢复被隔离的旧下载文件失败 %s -> %s: %s", saved, target, exc)
+        return False
+    saved_sidecar = f"{saved}.aria2"
+    target_sidecar = f"{target}.aria2"
+    if os.path.lexists(saved_sidecar):
+        try:
+            os.replace(saved_sidecar, target_sidecar)
+        except Exception as exc:
+            config.logger.warning("恢复旧 aria2 控制文件失败 %s: %s", target_sidecar, exc)
+    elif os.path.lexists(target_sidecar):
+        # 旧文件本来没有控制文件：清掉失败任务新建的空/残留控制文件。
+        try:
+            os.remove(target_sidecar)
+        except Exception:
+            pass
+    config.logger.info("已恢复被隔离的旧下载文件 %s", target)
+    return True
 
 
 class InstallFlowMixin:
@@ -343,13 +404,16 @@ class InstallFlowMixin:
         install_dir: Optional[str] = None,
     ) -> Dict[str, Any]:
         """生成安装前确认数据（不创建任务）。"""
-        return await self._build_install_plan(
+        plan = await self._build_install_plan(
             game_id=game_id,
             share_url=share_url,
             file_ids=file_ids,
             download_dir=download_dir,
             install_dir=install_dir,
         )
+        # 只对 RPC 返回值脱敏：去掉 share_ctx 里的 Cookie/Authorization 私钥与直链；
+        # 内部 _build_install_plan/start_install 仍用完整上下文建任务。
+        return self._plan_for_rpc(plan)
 
     async def start_install(
         self,
@@ -394,7 +458,7 @@ class InstallFlowMixin:
                 if active_existing:
                     # 双击/双入口重复安装：复用正在下载的任务，避免两个 aria2 写同一文件。
                     return {
-                        "plan": plan,
+                        "plan": self._plan_for_rpc(plan),
                         "tasks": [_task_to_view(task) for task in active_existing],
                         "reused": True,
                     }
@@ -408,7 +472,7 @@ class InstallFlowMixin:
             created_ids = {task.task_id for task in created}
             created_view = [_task_to_view(task) for task in self.store.tasks if task.task_id in created_ids]
             return {
-                "plan": plan,
+                "plan": self._plan_for_rpc(plan),
                 "tasks": created_view,
             }
 
@@ -578,7 +642,9 @@ class InstallFlowMixin:
 
         rom_target = ""
         if emulator:
-            rom_target = os.path.basename(str(open_path or "").replace("\\", "/")).strip()
+            # openpath 可能带尾斜杠（目录目标）：先去掉尾斜杠再取基名，否则会被当成空。
+            open_path_norm = str(open_path or "").replace("\\", "/").strip().strip("/")
+            rom_target = os.path.basename(open_path_norm).strip()
             if not rom_target:
                 # 目录条目可能缺少 openpath：先允许解析分享，稍后从文件列表自动挑选 ROM/压缩包。
                 pass
@@ -588,7 +654,7 @@ class InstallFlowMixin:
         share_ctx: Dict[str, Any] = {}
         if provider == "baidu":
             baidu_cookie = str(self.store.baidu_login.cookie or "").strip()
-            if "BDUSS=" in baidu_cookie.upper():
+            if has_baidu_bduss_cookie(baidu_cookie):
                 provider = "baidu"
             elif self.store.baidu_openapi.configured:
                 provider = "baidu_openapi"
@@ -637,6 +703,8 @@ class InstallFlowMixin:
                 if exc.code is not None:
                     diagnostics.setdefault("code", exc.code)
                 raise TianyiApiError(f"夸克网盘解析失败：{exc}", diagnostics=diagnostics) from exc
+            # 解析阶段若 __puus 被轮换，立刻写回 store，避免后续建任务/重试拿到旧 Cookie。
+            await self._persist_quark_cookie_update(share_ctx)
         elif provider == "xunlei":
             # 迅雷公开分享无需登录即可解析；Authorization/Cookie 是可选凭据，遇到 401/403 才需要。
             xunlei_authorization = normalize_authorization(
@@ -654,12 +722,15 @@ class InstallFlowMixin:
                     if candidate:
                         xunlei_device_id = candidate
                         break
+            xunlei_refresh_token = str(self.store.xunlei_login.refresh_token or "").strip()
+            xunlei_credential_snapshot = xunlei_login_state_snapshot(self.store.xunlei_login)
             try:
                 resolved, share_ctx = await resolve_xunlei_share(
                     share_url,
                     xunlei_authorization,
                     xunlei_cookie,
                     device_id=xunlei_device_id,
+                    refresh_token=xunlei_refresh_token,
                 )
             except XunleiApiError as exc:
                 diagnostics = dict(getattr(exc, "diagnostics", {}) or {})
@@ -673,6 +744,12 @@ class InstallFlowMixin:
                         diagnostics=diagnostics,
                     ) from exc
                 raise TianyiApiError(f"迅雷网盘解析失败：{exc}", diagnostics=diagnostics) from exc
+            # refresh_token 会轮换：解析前刷新成功的结果要立刻写回 store（含 expires_at）。
+            await self._persist_xunlei_credential_updates(
+                share_ctx.get("_credentials_updated") if isinstance(share_ctx, dict) else None,
+                share_ctx=share_ctx if isinstance(share_ctx, dict) else None,
+                expected_snapshot=xunlei_credential_snapshot,
+            )
         else:
             try:
                 await self._ensure_baidu_openapi_access_token()
@@ -681,57 +758,38 @@ class InstallFlowMixin:
                 diagnostics = dict(getattr(exc, "diagnostics", {}) or {})
                 diagnostics.setdefault("stage", "baidu_resolve_share")
                 raise TianyiApiError(f"百度网盘解析失败：{exc}", diagnostics=diagnostics) from exc
-        if emulator and not rom_target:
-            # 兼容目录里 openpath 缺失/为空的模拟器资源：在解析出的文件列表中自动挑选。
-            chosen = _pick_emulator_file_without_openpath(resolved.files, platform, game_title)
-            if chosen is None:
-                sample = "、".join(
-                    os.path.basename(str(getattr(item, "name", "") or ""))
-                    for item in resolved.files
-                    if not getattr(item, "is_folder", False)
-                )[:300]
-                raise TianyiApiError(
-                    "资源缺少 ROM 文件名（openpath），且分享中无法自动识别 ROM/压缩包"
-                    + (f"；已扫描：{sample}" if sample else "")
-                )
-            chosen_name = str(getattr(chosen, "name", "") or "").replace("\\", "/")
-            open_path = chosen_name
-            rom_target = os.path.basename(chosen_name)
+        # 文件夹分享：新版解析器返回 folder 条目 + 递归叶子（path/folder_path）；
+        # 旧版/回退解析器只有 folder 时用夸克 walker 幂等兜底展开，再统一按平台/openpath 选取。
+        available_files: List[Any] = list(resolved.files)
+        if (
+            not any(not bool(getattr(item, "is_folder", False)) for item in available_files)
+            and any(bool(getattr(item, "is_folder", False)) for item in available_files)
+        ):
+            await _expand_quark_folder_entries(
+                provider,
+                share_ctx,
+                resolved,
+                str(self.store.quark_login.cookie or "").strip(),
+            )
+            available_files = list(resolved.files)
+
+        had_open_path = bool(open_path)
+        files, open_path, rom_target = select_plan_files(
+            available_files,
+            emulator=bool(emulator),
+            rom_target=rom_target,
+            open_path=open_path,
+            file_ids=file_ids,
+            platform=platform,
+            game_title=game_title,
+        )
+        if emulator and not had_open_path and open_path:
             config.logger.info(
                 "openpath 缺失，自动选择模拟器资源: game=%s platform=%s file=%s",
                 game_id,
                 platform,
-                chosen_name,
+                open_path,
             )
-
-        if emulator:
-            target_key = os.path.basename(rom_target).lower()
-            matched = [
-                file_item
-                for file_item in resolved.files
-                if not file_item.is_folder
-                and os.path.basename(str(file_item.name or "")).lower() == target_key
-            ]
-            if not matched:
-                sample = "、".join(
-                    str(file_item.name or "")
-                    for file_item in resolved.files
-                    if not file_item.is_folder
-                )[:300]
-                raise TianyiApiError(
-                    f"分享中没有找到 ROM「{rom_target}」，可能资源包已更新。"
-                    + (f" 已扫描示例：{sample}" if sample else "")
-                )
-            files = matched[:1]
-        else:
-            selected = {str(v).strip() for v in (file_ids or []) if str(v).strip()}
-            files = [
-                file_item
-                for file_item in resolved.files
-                if not file_item.is_folder and (not selected or file_item.file_id in selected)
-            ]
-        if not files:
-            raise TianyiApiError("未找到可下载文件，可能所选条目是目录")
 
         required_download_bytes = sum(max(0, int(file_item.size or 0)) for file_item in files)
         required_install_bytes = required_download_bytes
@@ -751,15 +809,18 @@ class InstallFlowMixin:
 
         plan_files: List[Dict[str, Any]] = []
         for file_item in files:
-            plan_files.append(
-                {
-                    "file_id": str(file_item.file_id or ""),
-                    "name": str(file_item.name or ""),
-                    "size": max(0, int(file_item.size or 0)),
-                    "is_folder": bool(file_item.is_folder),
-                }
-            )
+            plan_file: Dict[str, Any] = {
+                "file_id": str(file_item.file_id or ""),
+                "name": str(file_item.name or ""),
+                "size": max(0, int(file_item.size or 0)),
+                "is_folder": bool(file_item.is_folder),
+            }
+            relative_path = _resolved_item_rel_path(file_item)
+            if relative_path:
+                plan_file["path"] = relative_path
+            plan_files.append(plan_file)
 
+        plan_warnings = _plan_truncation_warnings(share_ctx, resolved)
         return {
             "game_id": game_id,
             "game_title": game_title,
@@ -796,6 +857,7 @@ class InstallFlowMixin:
             "can_install": can_install,
             "file_count": len(plan_files),
             "files": plan_files,
+            "warnings": plan_warnings,
         }
 
     def _compact_share_ctx(self, share_ctx: Dict[str, Any]) -> Dict[str, Any]:
@@ -807,7 +869,10 @@ class InstallFlowMixin:
         if not isinstance(share_ctx, dict):
             return {}
 
-        dropped_keys = {"files", "dlink", "download_url"}
+        dropped_keys = {"files", "dlink", "download_url", "refresh_token", "access_token"}
+        # `_authorization` / `_cookie` / `_refresh_token` / `_credentials_updated` 等
+        # 私有键（`_` 前缀）一律不落盘；refresh_token/access_token 也不进任务
+        # （旧任务的旧 refresh 不得覆盖当前 store 登录态）；仅 expires_at 时间戳保留。
         result = {
             key: value
             for key, value in share_ctx.items()
@@ -840,9 +905,118 @@ class InstallFlowMixin:
         """兼容旧调用：百度 share_ctx 压缩，等价于通用 ``_compact_share_ctx``。"""
         return self._compact_share_ctx(share_ctx)
 
+    def _plan_for_rpc(self, plan: Any) -> Dict[str, Any]:
+        """复制安装计划并脱敏 ``share_ctx``，供 prepare/start 的 RPC 返回使用。
+
+        UI 只需要 files/大小/目录/can_install 等字段；share_ctx 改用严格白名单
+        （``_public_share_ctx``）：bdstoken / stoken / pass_code_token / randsk /
+        sekey / refresh_token / 各类 Cookie/Authorization 与直链一律不外发。
+        内部任务持久化仍走 ``_compact_share_ctx``，保留重试取链所需上下文。
+        """
+        if not isinstance(plan, dict):
+            return {}
+        safe = dict(plan)
+        share_ctx = plan.get("share_ctx")
+        if isinstance(share_ctx, dict):
+            safe["share_ctx"] = _public_share_ctx(share_ctx)
+        return safe
+
+    async def _persist_quark_cookie_update(self, share_ctx: Any) -> bool:
+        """把夸克接口响应里轮换的 Cookie 写回 store。
+
+        `fetch_quark_download_url`/`resolve_quark_share` 会把轮换后的完整 Cookie 放在
+        `share_ctx["_credentials_updated"]["cookie"]`（仅内存）。不写回 store 的话，
+        下一次解析/换链仍用旧 `__puus`，会 401；改 cookie 同时刷新 `logged_in` 判定。
+        """
+        if not isinstance(share_ctx, dict):
+            return False
+        updated = share_ctx.get("_credentials_updated")
+        cookie = ""
+        if isinstance(updated, dict):
+            cookie = str(updated.get("cookie") or "").strip()
+        if not cookie:
+            cookie = str(share_ctx.get("_cookie") or "").strip()
+        state = self.store.quark_login
+        if not cookie or cookie == str(state.cookie or "").strip():
+            return False
+        lowered = cookie.lower()
+        if "__pus=" not in lowered and "__puus=" not in lowered:
+            return False
+        state.cookie = cookie
+        state.updated_at = _now_wall_ts()
+        try:
+            await asyncio.to_thread(self.store.save)
+        except Exception as exc:  # noqa: BLE001 - 回写失败不阻断已经拿到的下载链
+            config.logger.warning(
+                "夸克 Cookie 轮换写回失败: %s", _redact_text(str(exc))[:200]
+            )
+            return False
+        self._invalidate_panel_cache(all_data=True)
+        config.logger.info("夸克 Cookie 已轮换并写回 store len=%s", len(cookie))
+        return True
+
+    async def _persist_xunlei_credential_updates(
+        self,
+        updates: Any,
+        *,
+        share_ctx: Any = None,
+        expected_snapshot: Any = None,
+    ) -> bool:
+        """把迅雷刷新后的 authorization/refresh_token/expires_at 写回 store。
+
+        refresh_token 会轮换：刷新成功后即使后续取链失败，也必须回写新值（否则旧
+        refresh 可能已失效）。但写回前必须确认 store 未被用户手动保存/清空/重新扫码
+        改过（expected_snapshot）：否则旧账号的刷新结果会覆盖新登录态、甚至把已登出
+        账号复活。share_ctx 只同步 expires_at 元数据，refresh_token 只留在 store，
+        authorization 绝不写进任务。
+        """
+        if not isinstance(updates, dict):
+            return False
+        state = self.store.xunlei_login
+        if expected_snapshot is not None and xunlei_login_state_snapshot(state) != expected_snapshot:
+            config.logger.info("迅雷凭据在刷新期间已被修改，丢弃旧刷新结果（不回写 store/share_ctx）")
+            return False
+        auth = normalize_authorization(str(updates.get("authorization") or ""))
+        refresh = str(updates.get("refresh_token") or "").strip()
+        expires_at = max(0, _safe_int(updates.get("expires_at"), 0))
+        user_id = str(updates.get("user_id") or "").strip()
+        changed = False
+        if auth and auth != str(state.authorization or ""):
+            state.authorization = auth
+            changed = True
+        if refresh and refresh != str(state.refresh_token or ""):
+            state.refresh_token = refresh
+            changed = True
+        if expires_at and expires_at != int(getattr(state, "expires_at", 0) or 0):
+            state.expires_at = expires_at
+            changed = True
+        if user_id and not str(state.user_account or "").strip():
+            state.user_account = user_id
+            changed = True
+        if isinstance(share_ctx, dict):
+            if expires_at:
+                share_ctx["expires_at"] = expires_at
+        if not changed:
+            return False
+        state.updated_at = _now_wall_ts()
+        try:
+            await asyncio.to_thread(self.store.save)
+        except Exception as exc:  # noqa: BLE001 - 内存里的新凭据仍可继续用
+            config.logger.warning(
+                "迅雷刷新凭据写回失败: %s", _redact_text(str(exc))[:200]
+            )
+            return False
+        self._invalidate_panel_cache(all_data=True)
+        config.logger.info(
+            "迅雷刷新凭据已写回 store token_rotated=%s expires_at=%s",
+            bool(refresh),
+            expires_at,
+        )
+        return True
+
     async def _fetch_baidu_web_direct_url(self, share_ctx: Dict[str, Any], file_id: str, file_name: str = "") -> str:
         cookie = str(self.store.baidu_login.cookie or "").strip()
-        if "BDUSS=" not in cookie.upper():
+        if not has_baidu_bduss_cookie(cookie):
             raise BaiduApiError("未登录百度网盘，请先扫码登录", diagnostics={"stage": "login"})
         return await fetch_baidu_download_url(cookie, share_ctx, file_id, file_name=file_name)
 
@@ -881,15 +1055,36 @@ class InstallFlowMixin:
             if exc.code is not None:
                 diagnostics.setdefault("code", exc.code)
             raise TianyiApiError(f"夸克网盘直链获取失败：{exc}", diagnostics=diagnostics) from exc
+        finally:
+            # Cookie 轮换可能发生在失败前（例如转存时 __puus 已更新但后续校验失败），
+            # 所以 finally 里无论成败都回写。_readd_task_download 也走本方法，同样覆盖。
+            await self._persist_quark_cookie_update(share_ctx)
 
     async def _fetch_xunlei_direct_url(self, share_ctx: Dict[str, Any], file_id: str, file_name: str = "") -> str:
         """获取迅雷直链（公开分享可匿名；私有凭据从登录态注入，不持久化到任务里）。"""
         login_state = self.store.xunlei_login
+        # 记录刷新前的 store 凭据快照：异步取链期间若用户手动换凭据/登出/重新扫码，
+        # finally 里的旧刷新结果必须丢弃，不能覆盖新登录态。
+        credential_snapshot = xunlei_login_state_snapshot(login_state)
         ctx = dict(share_ctx) if isinstance(share_ctx, dict) else {}
         ctx["_authorization"] = normalize_authorization(str(login_state.authorization or ""))
         ctx["_cookie"] = normalize_cookie(str(login_state.cookie or ""))
+        # 只用 store 当前的 refresh_token。任务 share_ctx 里可能残留旧账号/登出前的
+        # refresh_token，绝不能拿它回退刷新并写回（会覆盖新凭据或复活已登出账号）。
+        ctx["_refresh_token"] = str(login_state.refresh_token or "").strip()
+        credential_updates: Dict[str, Any] = {}
+
+        def _capture_credentials(updated: Any) -> None:
+            if isinstance(updated, dict):
+                credential_updates.update(updated)
+
         try:
-            return await fetch_xunlei_download_url(ctx, file_id, file_name=file_name)
+            return await fetch_xunlei_download_url(
+                ctx,
+                file_id,
+                file_name=file_name,
+                on_credentials_refreshed=_capture_credentials,
+            )
         except XunleiApiError as exc:
             diagnostics = dict(getattr(exc, "diagnostics", {}) or {})
             diagnostics.setdefault("stage", exc.stage or "xunlei_direct_url")
@@ -902,12 +1097,23 @@ class InstallFlowMixin:
                 else ""
             )
             raise TianyiApiError(f"迅雷网盘直链获取失败：{exc}{hint}", diagnostics=diagnostics) from exc
+        finally:
+            # refresh_token 会轮换：刷新成功即写回（即便取链随后失败）；同时把
+            # refresh_token/expires_at 元数据同步进 share_ctx（不写 authorization）。
+            if credential_updates:
+                await self._persist_xunlei_credential_updates(
+                    credential_updates,
+                    share_ctx=share_ctx if isinstance(share_ctx, dict) else None,
+                    expected_snapshot=credential_snapshot,
+                )
 
     async def _create_tasks_from_plan(self, *, plan: Dict[str, Any], split: int) -> List[TianyiTaskRecord]:
         """根据安装计划创建 aria2 下载任务。"""
         await self.aria2.ensure_running()
         await self.apply_saved_download_speed_limit()
-        provider = str(plan.get("provider", "tianyi") or "tianyi").strip()
+        provider = _normalize_download_provider(plan.get("provider"))
+        if provider not in _SUPPORTED_DOWNLOAD_PROVIDERS:
+            raise TianyiApiError(f"不支持的网盘来源：{provider}")
         share_ctx = plan.get("share_ctx") if isinstance(plan.get("share_ctx"), dict) else {}
         share_url = str(plan.get("share_url", "") or "").strip()
         access_token = ""
@@ -927,62 +1133,125 @@ class InstallFlowMixin:
             for item in list(plan.get("files", []))
             if isinstance(item, dict) and str(item.get("file_id", "")).strip()
         ]
+
+        # 同一文件路径不能同时被别的活动/待安装任务使用，否则两个 aria2 任务会写同一文件。
+        protected_paths: Dict[str, str] = {}
+        for existing in list(getattr(self.store, "tasks", []) or []):
+            existing_status = str(getattr(existing, "status", "") or "")
+            if _is_terminal(existing_status) and not (
+                existing_status == "complete"
+                and not bool(getattr(existing, "post_processed", False))
+            ):
+                continue
+            try:
+                existing_path = self._task_local_path(existing)
+            except Exception:
+                existing_path = ""
+            if existing_path:
+                protected_paths[existing_path] = str(getattr(existing, "task_id", "") or "")
+
+        prepared_files: List[Dict[str, Any]] = []
+        seen_paths: Dict[str, str] = {}
+        for file_item in plan_files:
+            file_id = str(file_item.get("file_id", "")).strip()
+            # 分享侧路径不可信：逐段清洗并拒绝越界；文件夹分享保留相对子目录，
+            # 这样不同子目录的同名文件不会互相覆盖，多分卷/多碟的目录分组也能保留。
+            safe_name = _safe_download_file_name(file_item.get("name"), file_id)
+            raw_relative = str(
+                file_item.get("path", "") or file_item.get("relative_path", "") or ""
+            ).strip()
+            safe_relative = _safe_download_relative_path(
+                file_item.get("name"), file_id, raw_relative
+            )
+            local_path = os.path.join(target_dir, *safe_relative.split("/"))
+            if not _is_within_dir(local_path, target_dir):
+                # sanitizer 已清洗过路径；这里再做一次 realpath 越界兜底（回退单层安全文件名）。
+                safe_name = _safe_download_file_name(file_item.get("name"), file_id)
+                safe_relative = safe_name
+                local_path = os.path.join(target_dir, safe_name)
+                if not _is_within_dir(local_path, target_dir):
+                    raise TianyiApiError(
+                        f"非法的下载文件路径：{file_item.get('path') or file_item.get('name')!r}"
+                    )
+            path_key = os.path.realpath(local_path)
+            if path_key in seen_paths:
+                raise TianyiApiError(
+                    f"安装计划包含同名文件「{safe_relative}」，请分开安装或重命名资源后重试"
+                )
+            if path_key in protected_paths:
+                raise TianyiApiError(
+                    f"已有下载/安装任务正在使用同名文件「{safe_relative}」，请先完成或移除该任务后重试"
+                )
+            seen_paths[path_key] = file_id
+            prepared_files.append(
+                {
+                    "file_id": file_id,
+                    "name": safe_name,
+                    "out_name": safe_relative,
+                    "size": max(0, _safe_int(file_item.get("size"), 0)),
+                    "local_path": local_path,
+                }
+            )
+
         # 同一安装计划（尤其是分卷/多包）共用一个 group_id：全部下载完成后才一起安装。
-        group_id = uuid.uuid4().hex if plan_files else ""
-        group_total = len(plan_files)
+        group_id = uuid.uuid4().hex if prepared_files else ""
+        group_total = len(prepared_files)
 
         created: List[TianyiTaskRecord] = []
+        quarantined: List[tuple] = []
         try:
-            for file_item in plan_files:
-                file_id = str(file_item.get("file_id", "")).strip()
-                name = str(file_item.get("name", "")).strip() or f"file-{file_id}"
+            for file_item in prepared_files:
+                file_id = str(file_item["file_id"])
+                name = str(file_item["name"])
+                out_name = str(file_item["out_name"])
                 file_size = max(0, _safe_int(file_item.get("size"), 0))
+                local_path = str(file_item["local_path"])
 
                 if provider == "baidu":
                     direct_url = await self._fetch_baidu_web_direct_url(share_ctx, file_id, name)
-                    gid = await self.aria2.add_uri(
-                        direct_url=direct_url,
-                        cookie=str(self.store.baidu_login.cookie or "").strip(),
-                        download_dir=target_dir,
-                        out_name=name,
-                        split=split,
-                        referer="https://pan.baidu.com/disk/home",
-                        user_agent="pan.baidu.com",
-                    )
+                    add_kwargs = {
+                        "direct_url": direct_url,
+                        "cookie": str(self.store.baidu_login.cookie or "").strip(),
+                        "download_dir": target_dir,
+                        "out_name": out_name,
+                        "split": split,
+                        "referer": "https://pan.baidu.com/disk/home",
+                        "user_agent": "pan.baidu.com",
+                    }
                 elif provider == "baidu_openapi":
                     direct_url = await self._fetch_baidu_direct_url(share_ctx, file_id)
-                    gid = await self.aria2.add_uri(
-                        direct_url=direct_url,
-                        cookie="",
-                        download_dir=target_dir,
-                        out_name=name,
-                        split=split,
-                        referer="https://pan.baidu.com/disk/home",
-                        user_agent="pan.baidu.com",
-                    )
+                    add_kwargs = {
+                        "direct_url": direct_url,
+                        "cookie": "",
+                        "download_dir": target_dir,
+                        "out_name": out_name,
+                        "split": split,
+                        "referer": "https://pan.baidu.com/disk/home",
+                        "user_agent": "pan.baidu.com",
+                    }
                 elif provider == "quark":
                     direct_url = await self._fetch_quark_direct_url(share_ctx, file_id, name)
-                    gid = await self.aria2.add_uri(
-                        direct_url=direct_url,
-                        cookie=str(self.store.quark_login.cookie or "").strip(),
-                        download_dir=target_dir,
-                        out_name=name,
-                        split=split,
-                        referer=QUARK_REFERER,
-                        user_agent=QUARK_UA,
-                    )
+                    add_kwargs = {
+                        "direct_url": direct_url,
+                        "cookie": str(self.store.quark_login.cookie or "").strip(),
+                        "download_dir": target_dir,
+                        "out_name": out_name,
+                        "split": split,
+                        "referer": QUARK_REFERER,
+                        "user_agent": QUARK_UA,
+                    }
                 elif provider == "xunlei":
                     direct_url = await self._fetch_xunlei_direct_url(share_ctx, file_id, name)
                     # 迅雷签名 CDN 直链不依赖 Cookie：带网页 UA + Referer 即可下载。
-                    gid = await self.aria2.add_uri(
-                        direct_url=direct_url,
-                        cookie="",
-                        download_dir=target_dir,
-                        out_name=name,
-                        split=split,
-                        referer=XUNLEI_REFERER,
-                        user_agent=XUNLEI_UA,
-                    )
+                    add_kwargs = {
+                        "direct_url": direct_url,
+                        "cookie": "",
+                        "download_dir": target_dir,
+                        "out_name": out_name,
+                        "split": split,
+                        "referer": XUNLEI_REFERER,
+                        "user_agent": XUNLEI_UA,
+                    }
                 else:
                     direct_url = await fetch_download_url(
                         self.store.login.cookie,
@@ -990,13 +1259,20 @@ class InstallFlowMixin:
                         share_id,
                         file_id,
                     )
-                    gid = await self.aria2.add_uri(
-                        direct_url=direct_url,
-                        cookie=self.store.login.cookie,
-                        download_dir=target_dir,
-                        out_name=name,
-                        split=split,
-                    )
+                    add_kwargs = {
+                        "direct_url": direct_url,
+                        "cookie": self.store.login.cookie,
+                        "download_dir": target_dir,
+                        "out_name": out_name,
+                        "split": split,
+                    }
+
+                # 新建下载计划前隔离同名遗留文件：aria2 的 continue=true 会把它们当成
+                # 已下载前缀（旧安装包/旧源半成品），轻则秒完成旧包，重则拼出坏归档。
+                backup_path = _quarantine_stale_target_file(local_path)
+                if backup_path:
+                    quarantined.append((local_path, backup_path))
+                gid = await self.aria2.add_uri(**add_kwargs)
                 now = _now_wall_ts()
                 created.append(
                     TianyiTaskRecord(
@@ -1009,7 +1285,7 @@ class InstallFlowMixin:
                         file_id=file_id,
                         file_name=name,
                         download_dir=target_dir,
-                        local_path=os.path.join(target_dir, name),
+                        local_path=local_path,
                         status="waiting",
                         progress=0.0,
                         speed=0,
@@ -1027,12 +1303,18 @@ class InstallFlowMixin:
                     )
                 )
         except Exception:
-            # 任一分卷/文件失败：回滚已加入 aria2 的任务，避免孤儿下载。
+            # 任一分卷/文件失败：回滚已加入 aria2 的任务，避免孤儿下载；并把本次已隔离
+            # 的旧文件恢复（目标仍不存在/仍是空文件时），不能因为建任务失败把旧包弄丢。
             for _task in created:
                 try:
                     await self.aria2.remove(str(_task.gid or ""))
                 except Exception:
                     pass
+            for _original, _backup in reversed(quarantined):
+                try:
+                    _restore_quarantined_target(_original, _backup)
+                except Exception as exc:
+                    config.logger.warning("回滚恢复旧下载文件失败 %s: %s", _original, exc)
             raise
         return created
 
@@ -1219,6 +1501,15 @@ class InstallFlowMixin:
             attempts = self._record_post_process_failure(task, exc)
             if attempts >= POST_PROCESS_MAX_ATTEMPTS:
                 self._give_up_post_process(task, exc, attempt=attempts)
+                # 自动重试已放弃：尽量回收网盘临时转存文件（失败不影响终态标记）。
+                try:
+                    members = self._install_group_members(task)
+                    await self._cleanup_baidu_transfer_files(members)
+                    await self._cleanup_quark_transfer_files(members)
+                except Exception as cleanup_exc:  # noqa: BLE001 - best effort
+                    config.logger.warning(
+                        "失败收尾清理转存文件异常 task=%s: %s", task_id, cleanup_exc
+                    )
             else:
                 task.install_status = "failed"
                 task.install_message = (

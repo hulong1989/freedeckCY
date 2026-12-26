@@ -103,6 +103,169 @@ def _parse_jsonish(text: str) -> Dict[str, Any]:
     return {}
 
 
+_JS_IDENT_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
+
+
+def _js_literal_to_json(text: str) -> str:
+    """把百度 Passport 实际返回的 JS 对象字面量转成严格 JSON（不执行代码）。
+
+    现网 `qrbdusslogin` 响应的 `data` 键使用单引号（`'data': {...}`），
+    直接 `json.loads` 会失败；旧实现整体替换单引号又会破坏 errInfo.msg 中的
+    撇号。这里按字符扫描：只转换单引号字符串与无引号键，双引号字符串原样保留。
+    """
+    out: list[str] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char == '"':
+            end = index + 1
+            while end < length:
+                if text[end] == "\\":
+                    end += 2
+                    continue
+                if text[end] == '"':
+                    end += 1
+                    break
+                end += 1
+            out.append(text[index:end])
+            index = end
+            continue
+        if char == "'":
+            end = index + 1
+            chunk: list[str] = []
+            while end < length:
+                current = text[end]
+                if current == "\\" and end + 1 < length:
+                    escaped = text[end + 1]
+                    if escaped == "'":
+                        chunk.append("'")
+                    elif escaped == '"':
+                        chunk.append('"')
+                    elif escaped == "/":
+                        chunk.append("/")
+                    elif escaped == "\\":
+                        chunk.append("\\\\")
+                    else:
+                        chunk.append("\\" + escaped)
+                    end += 2
+                    continue
+                if current == "'":
+                    end += 1
+                    break
+                if current == '"':
+                    chunk.append('\\"')
+                elif current == "\n":
+                    chunk.append("\\n")
+                elif current == "\r":
+                    chunk.append("\\r")
+                elif current == "\t":
+                    chunk.append("\\t")
+                elif ord(current) < 0x20:
+                    chunk.append(f"\\u{ord(current):04x}")
+                else:
+                    chunk.append(current)
+                end += 1
+            out.append('"' + "".join(chunk) + '"')
+            index = end
+            continue
+        if char.isalpha() or char in "_$":
+            match = _JS_IDENT_RE.match(text, index)
+            word = match.group(0) if match else char
+            end = match.end() if match else index + 1
+            lookahead = end
+            while lookahead < length and text[lookahead].isspace():
+                lookahead += 1
+            if word in {"true", "false", "null"}:
+                out.append(word)
+            elif word == "undefined":
+                out.append("null")
+            elif lookahead < length and text[lookahead] == ":":
+                out.append(json.dumps(word))
+            else:
+                out.append(word)
+            index = end
+            continue
+        if char in "}]":
+            # 去掉 JS 对象/数组末尾的尾逗号（仅在字符串外处理）。
+            back = len(out) - 1
+            while back >= 0 and not out[back].strip():
+                back -= 1
+            if back >= 0 and out[back] == ",":
+                out[back] = ""
+            out.append(char)
+            index += 1
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
+_LOGIN_OBJECT_FIELDS = ("errInfo", "data", "traceid", "code", "message")
+
+
+def _find_js_object_end(text: str, start: int) -> int:
+    """从 text[start] == '{' 起找平衡的 '}'（跳过字符串内的括号）。"""
+    depth = 0
+    quote = ""
+    index = start
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == "\\":
+                index += 2
+                continue
+            if char == quote:
+                quote = ""
+        elif char in {'"', "'"}:
+            quote = char
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return -1
+
+
+def _parse_jsish_object(text: str) -> Dict[str, Any]:
+    """从 JSONP/赋值前缀中提取最外层对象。
+
+    不能取 `min(find("{"))` 与 `max(rfind("]"))`：前缀里的数组（如
+    `var x=[]; cb({...})`）会让候选从 `[` 开始而解析失败。这里逐个尝试
+    平衡的顶层 `{...}`，优先包含登录响应字段的对象，平手取靠后的那个。
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return {}
+    parsed: list[tuple[int, Dict[str, Any]]] = []
+    index = 0
+    while index < len(raw):
+        start = raw.find("{", index)
+        if start < 0:
+            break
+        end = _find_js_object_end(raw, start)
+        if end < start:
+            index = start + 1
+            continue
+        try:
+            data = json.loads(_js_literal_to_json(raw[start : end + 1]))
+        except Exception:
+            data = None
+        if isinstance(data, dict):
+            score = sum(1 for key in _LOGIN_OBJECT_FIELDS if key in data)
+            parsed.append((score, data))
+        index = end + 1
+    if not parsed:
+        return {}
+    best_score = max(score for score, _ in parsed)
+    for score, data in reversed(parsed):
+        if score == best_score:
+            return data
+    return {}
+
+
 def _build_urllib_opener(context: Optional[ssl.SSLContext], jar: http.cookiejar.CookieJar):
     handlers = [urllib.request.HTTPCookieProcessor(jar)]
     if context is not None:
@@ -116,6 +279,7 @@ def _urllib_fetch(
     *,
     timeout: float = 15.0,
     insecure: bool = False,
+    cookies: Optional[Dict[str, str]] = None,
 ) -> Tuple[str, Dict[str, str]]:
     """urllib 回退：返回 (响应文本, Set-Cookie 收集到的 cookie)。
 
@@ -130,7 +294,15 @@ def _urllib_fetch(
     jar = http.cookiejar.CookieJar()
     context = ssl._create_unverified_context() if insecure else _ssl_context()
     opener = _build_urllib_opener(context, jar)
-    request = urllib.request.Request(request_url, headers=HEADERS)
+    request_headers = dict(HEADERS)
+    cookie_header = "; ".join(
+        f"{str(name or '').strip()}={str(value or '').strip()}"
+        for name, value in (cookies or {}).items()
+        if str(name or "").strip() and str(value or "").strip()
+    )
+    if cookie_header:
+        request_headers["Cookie"] = cookie_header
+    request = urllib.request.Request(request_url, headers=request_headers)
     with opener.open(request, timeout=timeout) as response:
         text = response.read().decode("utf-8", "replace")
     cookies = {cookie.name: cookie.value for cookie in jar}
@@ -142,15 +314,16 @@ def _urllib_get_text(
     params: Optional[Dict[str, Any]] = None,
     *,
     timeout: float = 15.0,
+    cookies: Optional[Dict[str, str]] = None,
 ) -> Tuple[str, Dict[str, str]]:
     """默认按内置 CA 校验；仅显式开关允许证书失败后不校验重试一次。"""
     try:
-        return _urllib_fetch(url, params, timeout=timeout)
+        return _urllib_fetch(url, params, timeout=timeout, cookies=cookies)
     except Exception as exc:
         if not _is_cert_failure(exc) or not baidu_insecure_tls_enabled():
             raise
         _warn_baidu_insecure_tls("百度扫码 urllib 回退")
-        return _urllib_fetch(url, params, timeout=timeout, insecure=True)
+        return _urllib_fetch(url, params, timeout=timeout, insecure=True, cookies=cookies)
 
 
 def _is_cert_failure(exc: BaseException) -> bool:
@@ -359,7 +532,11 @@ async def poll_qr(
     if not text.strip():
         try:
             text, _cookies = await asyncio.to_thread(
-                _urllib_get_text, UNICAST_URL, params, timeout=min(10.0, max(3.0, float(timeout)))
+                _urllib_get_text,
+                UNICAST_URL,
+                params,
+                timeout=min(10.0, max(3.0, float(timeout))),
+                cookies=cookies,
             )
         except Exception as exc:
             detail = last_error or f"{type(exc).__name__}: {_safe_detail(exc, 200)}"
@@ -374,6 +551,9 @@ def _parse_login_payload(text: str) -> Dict[str, Any]:
 
     注意不能像旧实现那样把单引号整体替换成双引号：errInfo.msg 里出现
     apostrophe（如 "it's"）时会把合法 JSON 破坏成解析失败。
+    另外现网响应的 `'data'` 键可能带单引号（非严格 JSON），需要按 JS 字面量
+    做安全转换后再解析，否则成功分支取不到 session/user，失败分支也读不到
+    真实的 errInfo.msg。
     """
     raw = str(text or "").strip()
     if not raw:
@@ -386,22 +566,35 @@ def _parse_login_payload(text: str) -> Dict[str, Any]:
         data = _parse_jsonish(candidate)
         if data:
             return data
+        data = _parse_jsish_object(candidate)
+        if data:
+            return data
     return {}
 
 
 async def _fetch_pan_stoken(bduss: str, cookies: Optional[Dict[str, str]] = None) -> Dict[str, str]:
-    """登录后走 passport auth hop，拿 pan.baidu.com 自己的 STOKEN。"""
+    """登录后走 passport auth hop，拿 pan.baidu.com 自己的 STOKEN。
+
+    aiohttp 不可用（SteamOS/proot 老 TLS 栈）时回退 urllib；回退没有域名
+    过滤能力，但 auth hop 下发的 STOKEN/PTOKEN 仍可用于拼 Cookie Header。
+    """
     params = {
         "return_type": "5",
         "tpl": "netdisk",
         "u": "https://pan.baidu.com/disk/home",
     }
-    jar = aiohttp.CookieJar(unsafe=True)
-    if cookies:
-        jar.update_cookies(cookies)
+    seed_cookies: Dict[str, str] = {}
+    for name, value in (cookies or {}).items():
+        key = str(name or "").strip()
+        text = str(value or "").strip()
+        if key and text:
+            seed_cookies[key] = text
     if bduss:
-        jar.update_cookies({"BDUSS": bduss})
+        seed_cookies["BDUSS"] = str(bduss)
     try:
+        jar = aiohttp.CookieJar(unsafe=True)
+        if seed_cookies:
+            jar.update_cookies(seed_cookies)
         connector = aiohttp.TCPConnector(ssl=_ssl_context())
         async with aiohttp.ClientSession(
             timeout=_timeout(15), cookie_jar=jar, connector=connector
@@ -413,13 +606,32 @@ async def _fetch_pan_stoken(bduss: str, cookies: Optional[Dict[str, str]] = None
             ) as response:
                 await response.text()
             pan_cookies = jar.filter_cookies(URL("https://pan.baidu.com/"))
-            return {
+            result = {
                 str(key): str(getattr(morsel, "value", "") or "")
                 for key, morsel in pan_cookies.items()
                 if str(key or "").strip() and str(getattr(morsel, "value", "") or "").strip()
             }
+            if result.get("STOKEN"):
+                return result
+    except Exception:
+        pass
+    try:
+        _text, raw_cookies = await asyncio.to_thread(
+            _urllib_get_text,
+            "https://passport.baidu.com/v3/login/api/auth/",
+            params,
+            timeout=15,
+            cookies=seed_cookies,
+        )
     except Exception:
         return {}
+    return {
+        str(key): str(value)
+        for key, value in (raw_cookies or {}).items()
+        if str(key or "").strip()
+        and str(value or "").strip()
+        and str(key).upper() in {"STOKEN", "PTOKEN", "STOKEN_BFESS", "BAIDUID", "BAIDUID_BFESS", "BDUSS"}
+    }
 
 
 async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
@@ -445,6 +657,8 @@ async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) ->
     headers = {"User-Agent": UA, "Referer": "https://passport.baidu.com/"}
     text = ""
     last_error = ""
+    login_cookies: Dict[str, str] = {}
+    pan_cookies: Dict[str, str] = {}
     attempts = [True]
     for verify in attempts:
         try:
@@ -461,7 +675,23 @@ async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) ->
                         last_error = f"HTTP {response.status}: {_safe_detail(text, 200)}"
                         text = ""
                         break
-                    login_cookies = {str(cookie.key): str(cookie.value) for cookie in jar}
+                    login_cookies = {
+                        str(cookie.key): str(cookie.value)
+                        for cookie in jar
+                        if str(getattr(cookie, "key", "") or "").strip()
+                    }
+                    try:
+                        # 只保留对 pan.baidu.com 生效的 Cookie；passport 专属的
+                        # STOKEN/UBI/PASSID 不能拼进后续发往网盘的 Cookie Header。
+                        pan_view = jar.filter_cookies(URL("https://pan.baidu.com/"))
+                    except Exception:
+                        pan_view = {}
+                    pan_cookies = {
+                        str(key): str(getattr(morsel, "value", "") or "")
+                        for key, morsel in pan_view.items()
+                        if str(key or "").strip()
+                        and str(getattr(morsel, "value", "") or "").strip()
+                    }
                     break
         except aiohttp.ConnectionTimeoutError as exc:
             raise BaiduQrError("百度登录连接超时（网络不可达），请检查网络后重新扫码") from exc
@@ -475,9 +705,11 @@ async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) ->
             break
     if not text.strip():
         try:
-            text, login_cookies = await asyncio.to_thread(
-                _urllib_get_text, QR_LOGIN_URL, params, timeout=15
+            text, urllib_cookies = await asyncio.to_thread(
+                _urllib_get_text, QR_LOGIN_URL, params, timeout=15, cookies=cookies
             )
+            login_cookies = urllib_cookies if isinstance(urllib_cookies, dict) else {}
+            pan_cookies = {}
         except Exception as exc:
             detail = last_error or f"{type(exc).__name__}: {_safe_detail(exc, 200)}"
             raise BaiduQrError(f"百度登录网络错误: {_safe_detail(detail, 300)}") from exc
@@ -487,34 +719,85 @@ async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) ->
     session_data = data.get("data", {}).get("session") if isinstance(data.get("data"), dict) else {}
     if not isinstance(session_data, dict):
         session_data = {}
-    bduss = str(session_data.get("bduss", "") or "").strip() or str(login_cookies.get("BDUSS", "") or "").strip()
-    stoken = str(session_data.get("stoken", "") or "").strip() or str(login_cookies.get("STOKEN", "") or "").strip()
-    ptoken = str(session_data.get("ptoken", "") or "").strip() or str(login_cookies.get("PTOKEN", "") or "").strip()
+    bduss = (
+        str(session_data.get("bduss", "") or "").strip()
+        or str(pan_cookies.get("BDUSS", "") or "").strip()
+        or str(login_cookies.get("BDUSS", "") or "").strip()
+    )
+    session_stoken = str(session_data.get("stoken", "") or "").strip()
+    session_ptoken = str(session_data.get("ptoken", "") or "").strip()
+    # 优先使用响应 JSON 里的 stoken；Cookie 只在确认对 pan.baidu.com 生效时
+    # 才采信。仅拿到 passport 域的 STOKEN 时不能跳过 auth hop。
+    stoken = session_stoken or str(pan_cookies.get("STOKEN", "") or "").strip()
+    ptoken = session_ptoken or str(pan_cookies.get("PTOKEN", "") or "").strip()
     if not bduss:
         message = ""
         if isinstance(data.get("errInfo"), dict):
             message = _safe_detail(data["errInfo"].get("msg", ""), 200)
-        errno = data.get("errno", "")
+        if not message:
+            message = _safe_detail(data.get("message") or data.get("errmsg") or "", 200)
+        errno = data.get("errno", data.get("code", ""))
         raise BaiduQrError(message or f"百度扫码登录未返回 BDUSS（errno={errno}）")
+    auth_cookies: Dict[str, str] = {}
+    seed: Dict[str, str] = {}
+    for source in (cookies or {}, login_cookies):
+        if not isinstance(source, dict):
+            continue
+        for name, value in source.items():
+            key = str(name or "").strip()
+            item = str(value or "").strip()
+            if not key or not item:
+                continue
+            # 旧的/只属于 passport 域的同名 token 不能喂给 auth hop，
+            # 否则它会被当成本次会话的 STOKEN 带回。
+            if key.upper() in {"STOKEN", "PTOKEN"}:
+                continue
+            seed[key] = item
+    seed["BDUSS"] = bduss
+    # qrbdusslogin 的 data.session.stoken / Set-Cookie 不保证是 pan.baidu.com
+    # 域的 STOKEN（Go 客户端也总是在登录后再走一次 passport auth hop）。因此
+    # 始终尝试 auth hop，拿到 pan 域 STOKEN 时优先采用；失败再回退到 JSON/Cookie。
+    try:
+        # 控制登录总耗时：前端单次 poll 超时 15s，auth hop 不能无限拖住。
+        auth_cookies = await asyncio.wait_for(_fetch_pan_stoken(bduss, seed), timeout=8)
+    except Exception:
+        auth_cookies = {}
+    if auth_cookies:
+        pan_cookies = {**pan_cookies, **auth_cookies}
+        auth_stoken = str(pan_cookies.get("STOKEN", "") or "").strip()
+        auth_ptoken = str(pan_cookies.get("PTOKEN", "") or "").strip()
+        if auth_stoken:
+            stoken = auth_stoken
+        if auth_ptoken:
+            ptoken = auth_ptoken
     if not stoken:
-        pan_cookies = await _fetch_pan_stoken(bduss, cookies)
-        stoken = str(pan_cookies.get("STOKEN", "") or "").strip()
-        if not ptoken:
-            ptoken = str(pan_cookies.get("PTOKEN", "") or "").strip()
+        # auth hop 失败时保留旧行为兜底（例如 Set-Cookie 里带的是 .baidu.com 的 STOKEN，
+        # urllib 回退无法做域名过滤）。
+        stoken = (
+            str(pan_cookies.get("STOKEN", "") or "").strip()
+            or str(login_cookies.get("STOKEN", "") or "").strip()
+        )
+    if not ptoken:
+        ptoken = (
+            str(pan_cookies.get("PTOKEN", "") or "").strip()
+            or str(login_cookies.get("PTOKEN", "") or "").strip()
+        )
     cookie_map: Dict[str, str] = {"BDUSS": bduss}
     if stoken:
         cookie_map["STOKEN"] = stoken
     if ptoken:
         cookie_map["PTOKEN"] = ptoken
     # 保留扫码会话里的 BAIDUID 等 Cookie，降低后续 share/verify 的风控概率。
-    for source in (cookies or {}, login_cookies):
+    # 顺序：登录/auth 后对 pan 生效的 Cookie（最新）→ 登录响应 → getqrcode
+    # 原始 Cookie；只补缺不覆盖已解析出的 BDUSS/STOKEN/PTOKEN。
+    for source in (pan_cookies, login_cookies, cookies or {}):
         if not isinstance(source, dict):
             continue
         for name, value in source.items():
             key = str(name or "").strip()
-            text = str(value or "").strip()
-            if key and text and key not in cookie_map:
-                cookie_map[key] = text
+            item = str(value or "").strip()
+            if key and item and key not in cookie_map:
+                cookie_map[key] = item
     user = data.get("data", {}).get("user") if isinstance(data.get("data"), dict) else {}
     if not isinstance(user, dict):
         user = {}

@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **关于本项目**：FreedeckCY 是 [Freedeck](https://github.com/panyiwei-home/Freedeck) 的衍生分支（fork），
-> 版本号从 **0.1.0** 起步、当前 **0.58.31**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
+> 版本号从 **0.1.0** 起步、当前 **0.58.32**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
 > 与上游的差异（已对齐 / 我们更强 / 不采纳）见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §13。
 >
 > 交流群：见仓库 Issues / Discussions
@@ -18,10 +18,11 @@ FreedeckCY 是面向 **Steam Deck 与 Windows** 的游戏库下载客户端：�
 
 > **品牌说明（v0.58.27）**：用户可见名称统一为 **FreedeckCY**；仓库名/URL、环境变量、数据目录、云存档根、UA、路由、zip 顶层目录与发布包名等技术标识仍为 `freedeckCY`。插件目录仍为 `freedeckCY/`，`plugin.json` 的 `name` 为 `FreedeckCY`；从 ≤v0.58.26 升级见 [CHANGELOG.md](CHANGELOG.md) v0.58.27。
 
-## 最新平台兼容（v0.58.31）
+## 最新平台兼容（v0.58.32）
 
-- **Windows 0.12.37 已发布（2026-12-22）**：正式便携 ZIP + Setup 已上传 Web 清单并建 GitHub Release `win-v0.12.37`；0.12.37 起使用新自签代码签名证书（SHA1 `3FC74293A70316E1D7A603105D063C89F241A148`）。0.12.36 及更早客户端自动更新会拒绝新签名 Setup，需手动下载 0.12.37；0.12.37+ 自动更新恢复。
+- **Windows 0.12.38 已发布（2026-12-26）**：云盘扫码/下载全链路修复 + 重建 cloud-helper（`f5302429…`，修天翼扫码递归 P0 等）；便携 ZIP 124,274,313 B / Setup 90,960,432 B，Web 清单 `win-client/latest` = 0.12.38，GitHub Release `win-v0.12.38`；使用新自签证书（SHA1 `3FC74293A70316E1D7A603105D063C89F241A148`），0.12.37+ 自动更新正常。
 
+- **v0.58.32 网盘扫码登录 + 下载修复**：夸克扫码补 `auth/pc/flush` 与 `__puus`（不再假成功）；百度 `qrbdusslogin` 非严格 JSON 解析修复、bdstoken `/disk/main` 兜底、Cookie/STOKEN 同域与 auth hop；天翼/夸克栏目文件夹分享递归展开（194 条 PS3、Sakura Wars 10 分卷等）；百度 QR 第一次 poll 后二维码消失、天翼桥接页切窗口误杀二维码、Quark/Xunlei 轮询状态机；迅雷 refresh_token / 登录后转存取链；下载换链自动刷新 Cookie/Header、旧包隔离、相对子目录；plan RPC 脱敏；Windows helper 天翼扫码递归 P0 修复（见 Windows CHANGELOG）。
 - **v0.58.31 审计遗留修复**：改「备份包路径」立即作废旧恢复计划 / 检查结果 / 错误并禁用执行（需重新生成）；Mod 区所有 loader（列表 / 加载器 / 依赖 / 游戏更新 / 备份 / 原生 Mod / 配置）统一请求序号 + 挂载 + 游戏 + 安装态守卫，切游戏 / 卸载 / 重装 / 卸载组件后的旧响应不再回填；Mod 配置编辑器新增首屏顶部「关闭」与 Escape 兜底，其它市场 / 配置弹窗统一 `useFdcModalEscape`（ownerDocument + 输入框守卫 + 叠加栈 + cleanup + 忙碌保护）；Steam 工坊本地超时 / 兜底 / 状态文案英文模式补翻译，后端动态中文错误保持原样；同步 Web 1.85.2新增的 `missing_pwd` 健康状态（「缺少提取码」，红色风险源，自动选源会跳过）。
 - **v0.58.30 审计修复**：英文备份恢复确认框不再中英混排；Steam 工坊结果行显示 Mod 标题；修复搜索/清 Key 的旧请求竞态；底部手柄提示（Esc 关闭等）英文模式正确翻译。
 - **Steam 工坊弹窗关闭修复（v0.58.30）**：`SteamWorkshopModal` 根 Focusable 补 `onCancel`（B/返回可关）；header 行末尾增加始终首屏可见的「关闭」按钮；window `keydown` Escape 兜底（输入框内不拦截）；其它独立市场 / 配置弹窗根 Focusable 也补 `onCancel`。
@@ -41,7 +42,7 @@ FreedeckCY 是面向 **Steam Deck 与 Windows** 的游戏库下载客户端：�
 - **维护能力**：目录签名校验、游戏更新检测、客户端/插件自动更新、诊断与备份。
 
 > Web 系统：https://your-freedeckcy-server.example（目录、提交审核、账号、云存档、社区、封面与更新分发）
-> 当前版本：插件 **0.58.31** / Windows **0.12.37** / Web **1.85.4**
+> 当前版本：插件 **0.58.32** / Windows **0.12.38** / Web **1.85.4**
 
 > ⚠️ **免责声明**
 > 本项目从互联网收集游戏资源分享链接，属于**盗版资源分发**，违反云盘服务条款，也涉及版权风险。仓库中的工程补全只做依赖、打包、缺陷修复、文档与测试，**不建议也不认可**在实际设备上部署使用。请支持正版。
@@ -59,7 +60,7 @@ FreedeckCY 是面向 **Steam Deck 与 Windows** 的游戏库下载客户端：�
 
 | | 说明 |
 |---|---|
-| 当前版本 | **0.58.31**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
+| 当前版本 | **0.58.32**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
 | 代码基线 | 从上游 Freedeck 2026-02 的早期版本（0.2）fork；上游已停止维护 |
 | 测试 | **4789 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
 | CI | Python 测试 / UI 构建 / 前端 hooks 作用域检查 / x86_64 与 aarch64 运行时冒烟 |

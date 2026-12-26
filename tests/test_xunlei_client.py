@@ -11,9 +11,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import importlib
 import json
 import logging
+import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
@@ -432,6 +434,28 @@ def test_request_json_http_403_maps_auth_error(monkeypatch) -> None:
         _run(module._request_json("GET", "https://api-pan.xunlei.com/drive/v1/share", headers={}))
     assert excinfo.value.status == 403
     assert excinfo.value.stage == "auth"
+
+
+def test_request_json_http_400_business_error_preserves_code(monkeypatch) -> None:
+    """refresh 无效现网返回 HTTP 400 + JSON error_code=4126；不能退化成泛化 status=400。"""
+    module = _load_module()
+    body = {
+        "error": "invalid_grant",
+        "error_code": 4126,
+        "error_description": "invalidate refresh token illegal base64 data",
+    }
+    _install_http(monkeypatch, module, [(400, json.dumps(body))])
+    with pytest.raises(module.XunleiApiError) as excinfo:
+        _run(
+            module._request_json(
+                "POST", "https://xluser-ssl.xunlei.com/v1/auth/token", headers={}
+            )
+        )
+    error = excinfo.value
+    assert error.code == 4126
+    assert error.status == 400
+    assert "invalidate refresh token" in str(error)
+    assert "refresh_token 已失效" in str(error)
 
 
 def test_request_json_retries_on_5xx_then_success(monkeypatch) -> None:
@@ -1187,6 +1211,558 @@ def test_fetch_propagates_auth_error(monkeypatch) -> None:
     with pytest.raises(module.XunleiApiError) as excinfo:
         _run(module.fetch_xunlei_download_url(_make_ctx(), "f1"))
     assert module.is_xunlei_auth_error(excinfo.value) is True
+
+
+# ---------------------------------------------------------------------------
+# 扫码后的 refresh_token 刷新 + 登录态转存取链
+# ---------------------------------------------------------------------------
+
+
+def _jwt_authorization(payload: Dict[str, Any]) -> str:
+    def _b64(data: Dict[str, Any]) -> str:
+        raw = json.dumps(data, separators=(",", ":")).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+    return f"Bearer {_b64({'alg': 'none', 'typ': 'JWT'})}.{_b64(payload)}.sig"
+
+
+def test_refresh_xunlei_access_token_uses_account_client_and_rotates(monkeypatch) -> None:
+    module = _load_module()
+    calls: List[Dict[str, Any]] = []
+
+    def handler(call):
+        calls.append(call)
+        assert call["method"] == "POST"
+        assert _path(call).endswith("/v1/auth/token")
+        assert call["json_body"] == {
+            "client_id": "XW5SkOhLDjnOZP7J",
+            "grant_type": "refresh_token",
+            "refresh_token": "RT-OLD",
+        }
+        return {
+            "data": {
+                "access_token": "AT-NEW",
+                "refresh_token": "RT-NEW",
+                "expires_in": 7200,
+                "user_id": "42",
+            }
+        }
+
+    _install_api(monkeypatch, module, handler)
+    before = int(time.time())
+    result = _run(module.refresh_xunlei_access_token("RT-OLD", device_id=DEVICE))
+    after = int(time.time())
+    assert result["authorization"] == "Bearer AT-NEW"
+    assert result["refresh_token"] == "RT-NEW"
+    assert result["rotated"] is True
+    assert result["expires_in"] == 7200
+    assert before + 7200 <= result["expires_at"] <= after + 7200
+    assert result["user_id"] == "42"
+    assert len(calls) == 1
+    assert calls[0]["headers"]["Origin"] == "https://pan.xunlei.com"
+    assert calls[0]["headers"]["X-Device-Id"] == DEVICE
+
+
+def test_refresh_xunlei_access_token_accepts_top_level_fields(monkeypatch) -> None:
+    module = _load_module()
+
+    def handler(call):
+        return {"access_token": "AT-TOP", "expires_in": "3600", "sub": "7"}
+
+    _install_api(monkeypatch, module, handler)
+    result = _run(module.refresh_xunlei_access_token("RT-KEEP"))
+    assert result["authorization"] == "Bearer AT-TOP"
+    assert result["refresh_token"] == "RT-KEEP"
+    assert result["rotated"] is False
+    assert result["expires_in"] == 3600
+    assert result["user_id"] == "7"
+
+
+def test_refresh_xunlei_access_token_missing_inputs_and_bad_response(monkeypatch) -> None:
+    module = _load_module()
+    with pytest.raises(module.XunleiApiError) as excinfo:
+        _run(module.refresh_xunlei_access_token(""))
+    assert excinfo.value.stage == "refresh"
+
+    _install_api(monkeypatch, module, lambda call: {"data": {"refresh_token": "RT-NEW"}})
+    with pytest.raises(module.XunleiApiError) as excinfo:
+        _run(module.refresh_xunlei_access_token("RT-OLD"))
+    assert excinfo.value.stage == "refresh"
+    assert "access_token" in str(excinfo.value)
+
+
+def test_refresh_xunlei_access_token_error_is_auth_error(monkeypatch) -> None:
+    module = _load_module()
+
+    def handler(call):
+        raise module.XunleiApiError(
+            "invalidate refresh token", code=4126, status=400, stage="api"
+        )
+
+    _install_api(monkeypatch, module, handler)
+    with pytest.raises(module.XunleiApiError) as excinfo:
+        _run(module.refresh_xunlei_access_token("RT-BAD"))
+    assert excinfo.value.stage == "refresh"
+    assert excinfo.value.code == 4126
+    assert module.is_xunlei_auth_error(excinfo.value) is True
+    assert "刷新失败" in str(excinfo.value)
+
+
+def test_resolve_captures_sharer_id_and_ancestor_chain(monkeypatch) -> None:
+    module = _load_module()
+
+    def handler(call):
+        key = _call_key(call)
+        if key == "captcha":
+            return {"captcha_token": "cap-1"}
+        if key == "share":
+            return {
+                "share_status": "OK",
+                "user_info": {"user_id": "1541272421", "nickname": "sharer"},
+                "share_info": {"name": "Ancestor Test", "pass_code_token": "pct-1"},
+                "files": [
+                    {
+                        "id": "d1",
+                        "name": "Folder",
+                        "kind": "drive#folder",
+                        "size": "0",
+                        "user_id": "1541272421",
+                    }
+                ],
+            }
+        if key == "share_detail":
+            assert call["params"]["parent_id"] == "d1"
+            return {
+                "share_status": "OK",
+                "files": [
+                    {
+                        "id": "f1",
+                        "name": "a.7z",
+                        "kind": "drive#file",
+                        "size": "9",
+                        "user_id": "1541272421",
+                    }
+                ],
+            }
+        raise AssertionError(key)
+
+    _install_api(monkeypatch, module, handler)
+    resolved, ctx = _run(module.resolve_xunlei_share(SHARE_URL, device_id=DEVICE))
+    assert ctx["sharer_id"] == "1541272421"
+    assert resolved.diagnostics["entries"] == 2
+    entries = {entry["file_id"]: entry for entry in ctx["files"]}
+    assert entries["d1"]["ancestor_ids"] == []
+    assert entries["f1"]["ancestor_ids"] == ["d1"]
+    assert entries["f1"]["user_id"] == "1541272421"
+    assert entries["f1"]["path"] == "Folder/a.7z"
+    assert entries["f1"]["folder_path"] == "Folder/"
+
+
+def test_resolve_refreshes_token_without_persisting_refresh_secret(monkeypatch) -> None:
+    module = _load_module()
+    calls: List[Dict[str, Any]] = []
+
+    def handler(call):
+        calls.append(call)
+        path = _path(call)
+        if path.endswith("/shield/captcha/init"):
+            return {"captcha_token": "cap-1"}
+        if path.endswith("/v1/auth/token"):
+            return {
+                "data": {
+                    "access_token": "AT-RESOLVE",
+                    "refresh_token": "RT-ROTATED",
+                    "expires_in": 7200,
+                    "user_id": "1541272421",
+                }
+            }
+        if path.endswith("/share"):
+            assert call["headers"]["Authorization"] == "Bearer AT-RESOLVE"
+            return {
+                "share_status": "OK",
+                "user_info": {"user_id": "1541272421"},
+                "files": [_share_item("f1", "Game.7z", size=1)],
+            }
+        raise AssertionError(path)
+
+    _install_api(monkeypatch, module, handler)
+    _, ctx = _run(
+        module.resolve_xunlei_share(
+            SHARE_URL,
+            "Bearer AT-STALE",
+            "",
+            device_id=DEVICE,
+            refresh_token="RT-OLD",
+        )
+    )
+    assert ctx["expires_at"] > 0
+    assert ctx["_refresh_token"] == "RT-ROTATED"
+    assert ctx["_credentials_updated"]["authorization"] == "Bearer AT-RESOLVE"
+    assert ctx["_credentials_updated"]["refresh_token"] == "RT-ROTATED"
+    # 长期凭据 refresh_token 只留在 store/回调，不写任务 share_ctx 的公开键。
+    assert "refresh_token" not in ctx
+    # 新 authorization 只用于本次请求头，不作为非私有键持久化
+    assert "authorization" not in {key for key in ctx if not str(key).startswith("_")}
+    assert any(_path(call).endswith("/v1/auth/token") for call in calls)
+
+
+def test_fetch_refreshes_access_token_before_file_info(monkeypatch) -> None:
+    module = _load_module()
+    calls: List[Dict[str, Any]] = []
+    refreshed: List[Dict[str, Any]] = []
+
+    def handler(call):
+        calls.append(call)
+        path = _path(call)
+        if path.endswith("/shield/captcha/init"):
+            return {"captcha_token": "cap-refresh"}
+        if path.endswith("/v1/auth/token"):
+            assert call["json_body"]["refresh_token"] == "RT-1"
+            return {
+                "data": {
+                    "access_token": "AT-2",
+                    "refresh_token": "RT-2",
+                    "expires_in": 7200,
+                    "user_id": "u-2",
+                }
+            }
+        if path.endswith("/share/file_info"):
+            assert call["headers"]["Authorization"] == "Bearer AT-2"
+            return {"file_info": {"web_content_link": "https://dl.example/fresh"}}
+        raise AssertionError(path)
+
+    _install_api(monkeypatch, module, handler)
+    ctx = _make_ctx(_authorization="Bearer AT-OLD", _refresh_token="RT-1")
+    url = _run(
+        module.fetch_xunlei_download_url(
+            ctx,
+            "f1",
+            on_credentials_refreshed=lambda updated: refreshed.append(updated),
+        )
+    )
+    assert url == "https://dl.example/fresh"
+    assert ctx["_authorization"] == "Bearer AT-2"
+    assert ctx["_refresh_token"] == "RT-2"
+    assert "refresh_token" not in ctx
+    assert ctx["expires_at"] > 0
+    assert ctx["_credentials_updated"]["refresh_token"] == "RT-2"
+    assert refreshed and refreshed[0]["authorization"] == "Bearer AT-2"
+    assert refreshed[0]["refresh_token"] == "RT-2"
+    assert refreshed[0]["expires_at"] > 0
+
+
+def test_fetch_keeps_existing_auth_when_refresh_fails(monkeypatch) -> None:
+    module = _load_module()
+
+    def handler(call):
+        path = _path(call)
+        if path.endswith("/shield/captcha/init"):
+            return {"captcha_token": "cap-refresh"}
+        if path.endswith("/v1/auth/token"):
+            raise module.XunleiApiError("refresh invalid", code=4126, status=400, stage="api")
+        if path.endswith("/share/file_info"):
+            assert call["headers"]["Authorization"] == "Bearer AT-OLD"
+            return {"file_info": {"web_content_link": "https://dl.example/old-ok"}}
+        raise AssertionError(path)
+
+    _install_api(monkeypatch, module, handler)
+    ctx = _make_ctx(_authorization="Bearer AT-OLD", _refresh_token="RT-BAD")
+    url = _run(module.fetch_xunlei_download_url(ctx, "f1"))
+    assert url == "https://dl.example/old-ok"
+    assert ctx["_refresh_failed"] is True
+    assert "_credentials_updated" not in ctx
+
+
+def test_fetch_same_account_uses_own_file_direct_link_without_restore(monkeypatch) -> None:
+    module = _load_module()
+    calls: List[Dict[str, Any]] = []
+    auth = _jwt_authorization({"user_id": "1541272421"})
+
+    def handler(call):
+        calls.append(call)
+        path = _path(call)
+        if path.endswith("/shield/captcha/init"):
+            return {"captcha_token": "cap-own"}
+        if path.endswith("/share/file_info"):
+            assert call["headers"]["Authorization"] == auth
+            return {"file_info": {"id": "f1", "name": "Game.7z", "size": "10"}}
+        if path.endswith("/drive/v1/files/f1"):
+            assert call["params"].get("usage") == "CONSUME"
+            return {
+                "data": {
+                    "file_info": {
+                        "id": "f1",
+                        "name": "Game.7z",
+                        "size": "10",
+                        "web_content_link": "https://dl.example/own",
+                    }
+                }
+            }
+        raise AssertionError(f"unexpected path: {path}")
+
+    _install_api(monkeypatch, module, handler)
+    ctx = _make_ctx(_authorization=auth, sharer_id="1541272421")
+    url = _run(module.fetch_xunlei_download_url(ctx, "f1", file_name="Game.7z"))
+    assert url == "https://dl.example/own"
+    paths = [_path(call) for call in calls]
+    assert not any("restore" in path for path in paths)
+    assert not any("settings" in path for path in paths)
+    assert any(path.endswith("/drive/v1/files/f1") for path in paths)
+
+
+def test_fetch_transfers_shared_file_then_gets_own_link(monkeypatch) -> None:
+    module = _load_module()
+    calls: List[Dict[str, Any]] = []
+
+    def handler(call):
+        calls.append(call)
+        path = _path(call)
+        if path.endswith("/shield/captcha/init"):
+            return {"captcha_token": "cap-restore"}
+        if path.endswith("/share/file_info"):
+            return {"file_info": {"id": "f1", "name": "Game.7z", "size": "10"}}
+        if path.endswith("/settings"):
+            return {"status": 200}
+        if path.endswith("/share/restore"):
+            body = call["json_body"]
+            assert body["share_id"] == "VNabc123"
+            assert body["file_ids"] == ["f1"]
+            assert body["ancestor_ids"] == ["d0"]
+            assert body["specify_parent_id"] is True
+            assert body["pass_code_token"] == "pct-1"
+            return {
+                "restore_status": "RESTORE_COMPLETE",
+                "params": {"trace_file_ids": json.dumps({"f1": "own-1"})},
+            }
+        if path.endswith("/drive/v1/files/own-1"):
+            assert call["params"].get("usage") == "CONSUME"
+            return {
+                "data": {
+                    "file_info": {
+                        "id": "own-1",
+                        "name": "Game.7z",
+                        "size": "11",
+                        "web_content_link": "https://dl.example/restored",
+                    }
+                }
+            }
+        raise AssertionError(f"unexpected path: {path}")
+
+    _install_api(monkeypatch, module, handler)
+    ctx = _make_ctx(_authorization="Bearer LOGIN-TOKEN", sharer_id="other-user")
+    url = _run(module.fetch_xunlei_download_url(ctx, "f1", file_name="Game.7z"))
+    assert url == "https://dl.example/restored"
+    assert ctx["files"][0]["restored_fid"] == "own-1"
+    assert ctx["restored_fids"] == {"f1": "own-1"}
+    assert ctx["files"][0]["download_url"] == "https://dl.example/restored"
+    assert ctx["files"][0]["size"] == 11
+    paths = [_path(call) for call in calls]
+    assert any(path.endswith("/share/restore") for path in paths)
+    assert any(path.endswith("/drive/v1/files/own-1") for path in paths)
+
+
+def test_fetch_transfer_polls_restore_task_until_complete(monkeypatch) -> None:
+    module = _load_module()
+    calls: List[Dict[str, Any]] = []
+    task_polls = {"n": 0}
+
+    def handler(call):
+        calls.append(call)
+        path = _path(call)
+        if path.endswith("/shield/captcha/init"):
+            return {"captcha_token": "cap-restore"}
+        if path.endswith("/share/file_info"):
+            return {"file_info": {"id": "f1", "name": "Game.7z", "size": "10"}}
+        if path.endswith("/settings"):
+            return {"status": 200}
+        if path.endswith("/share/restore"):
+            return {
+                "data": {
+                    "restore_status": "RUNNING",
+                    "task_id": "restore-task-1",
+                    "params": {"trace_file_ids": "{}"},
+                }
+            }
+        if path.endswith("/tasks/restore-task-1"):
+            task_polls["n"] += 1
+            if task_polls["n"] == 1:
+                return {"data": {"restore_status": "RUNNING", "task_id": "restore-task-1"}}
+            return {
+                "data": {
+                    "restore_status": "RESTORE_COMPLETE",
+                    "task_id": "restore-task-1",
+                    "params": {"trace_file_ids": json.dumps({"f1": "own-2"})},
+                }
+            }
+        if path.endswith("/drive/v1/files/own-2"):
+            return {
+                "data": {
+                    "file_info": {
+                        "id": "own-2",
+                        "name": "Game.7z",
+                        "size": "10",
+                        "web_content_link": "https://dl.example/polled",
+                    }
+                }
+            }
+        raise AssertionError(f"unexpected path: {path}")
+
+    _install_api(monkeypatch, module, handler)
+    ctx = _make_ctx(_authorization="Bearer LOGIN-TOKEN", sharer_id="other-user")
+    url = _run(module.fetch_xunlei_download_url(ctx, "f1", file_name="Game.7z"))
+    assert url == "https://dl.example/polled"
+    assert task_polls["n"] == 2
+    assert ctx["files"][0]["restored_fid"] == "own-2"
+
+
+def test_fetch_transfer_renames_archive_when_link_is_blocked(monkeypatch) -> None:
+    module = _load_module()
+    own_file_gets = {"n": 0}
+    patch_calls: List[Dict[str, Any]] = []
+
+    def handler(call):
+        path = _path(call)
+        if path.endswith("/shield/captcha/init"):
+            return {"captcha_token": "cap-restore"}
+        if path.endswith("/share/file_info"):
+            return {"file_info": {"id": "f1", "name": "Game.rar", "size": "10"}}
+        if path.endswith("/settings"):
+            return {"status": 200}
+        if path.endswith("/share/restore"):
+            return {"restore_status": "RESTORE_COMPLETE", "file_id": "own-arc"}
+        if path.endswith("/drive/v1/files/own-arc") and call["method"] == "PATCH":
+            patch_calls.append(call)
+            return {"file_info": {"id": "own-arc", "name": call["json_body"]["name"]}}
+        if path.endswith("/drive/v1/files/own-arc"):
+            own_file_gets["n"] += 1
+            if own_file_gets["n"] <= 2:
+                return {"file_info": {"id": "own-arc", "name": "Game.rar", "size": "10"}}
+            return {
+                "file_info": {
+                    "id": "own-arc",
+                    "name": "Game.rar.123",
+                    "size": "10",
+                    "web_content_link": "https://dl.example/renamed",
+                }
+            }
+        raise AssertionError(f"unexpected path: {path}")
+
+    _install_api(monkeypatch, module, handler)
+    ctx = _make_ctx(_authorization="Bearer LOGIN-TOKEN", sharer_id="other-user")
+    url = _run(module.fetch_xunlei_download_url(ctx, "f1", file_name="Game.rar"))
+    assert url == "https://dl.example/renamed"
+    assert len(patch_calls) == 1
+    assert patch_calls[0]["json_body"]["name"].startswith("Game.rar.")
+    assert ctx["files"][0]["name"].startswith("Game.rar.")
+    assert ctx["files"][0]["restored_fid"] == "own-arc"
+
+
+def test_fetch_transfer_parses_json_string_params_for_trace_file_ids(monkeypatch) -> None:
+    """P1：/share/restore 的 params 可能是 JSON 字符串，trace_file_ids 必须能取到。"""
+    module = _load_module()
+
+    def handler(call):
+        path = _path(call)
+        if path.endswith("/shield/captcha/init"):
+            return {"captcha_token": "cap-restore"}
+        if path.endswith("/share/file_info"):
+            return {"file_info": {"id": "f1", "name": "Game.7z", "size": "10"}}
+        if path.endswith("/settings"):
+            return {"status": 200}
+        if path.endswith("/share/restore"):
+            return {
+                "data": {
+                    "restore_status": "RESTORE_COMPLETE",
+                    "params": json.dumps(
+                        {"trace_file_ids": json.dumps({"f1": "own-json"})}
+                    ),
+                }
+            }
+        if path.endswith("/drive/v1/files/own-json"):
+            return {
+                "data": {
+                    "file_info": {
+                        "id": "own-json",
+                        "name": "Game.7z",
+                        "size": "10",
+                        "web_content_link": "https://dl.example/json-params",
+                    }
+                }
+            }
+        raise AssertionError(f"unexpected path: {path}")
+
+    _install_api(monkeypatch, module, handler)
+    ctx = _make_ctx(_authorization="Bearer LOGIN-TOKEN", sharer_id="other-user")
+    url = _run(module.fetch_xunlei_download_url(ctx, "f1", file_name="Game.7z"))
+    assert url == "https://dl.example/json-params"
+    assert ctx["files"][0]["restored_fid"] == "own-json"
+
+
+def test_fetch_transfer_parses_json_string_task_params(monkeypatch) -> None:
+    """P1：/tasks/{id} 的 task_params/result 是 JSON 字符串时也要展开拿到 trace_file_ids。"""
+    module = _load_module()
+    calls: List[Dict[str, Any]] = []
+
+    def handler(call):
+        calls.append(call)
+        path = _path(call)
+        if path.endswith("/shield/captcha/init"):
+            return {"captcha_token": "cap-restore"}
+        if path.endswith("/share/file_info"):
+            return {"file_info": {"id": "f1", "name": "Game.7z", "size": "10"}}
+        if path.endswith("/settings"):
+            return {"status": 200}
+        if path.endswith("/share/restore"):
+            return {
+                "data": {
+                    "task_id": "task-json",
+                    "restore_status": "RUNNING",
+                    "params": json.dumps({"trace_file_ids": "{}"}),
+                }
+            }
+        if path.endswith("/tasks/task-json"):
+            return {
+                "data": {
+                    "task": {
+                        "phase_type": "PHASE_TYPE_COMPLETE",
+                        "task_params": json.dumps(
+                            {"trace_file_ids": {"f1": "own-task"}}
+                        ),
+                    }
+                }
+            }
+        if path.endswith("/drive/v1/files/own-task"):
+            return {
+                "data": {
+                    "file_info": {
+                        "id": "own-task",
+                        "name": "Game.7z",
+                        "size": "10",
+                        "web_content_link": "https://dl.example/json-task",
+                    }
+                }
+            }
+        raise AssertionError(f"unexpected path: {path}")
+
+    _install_api(monkeypatch, module, handler)
+    ctx = _make_ctx(_authorization="Bearer LOGIN-TOKEN", sharer_id="other-user")
+    url = _run(module.fetch_xunlei_download_url(ctx, "f1", file_name="Game.7z"))
+    assert url == "https://dl.example/json-task"
+    assert ctx["files"][0]["restored_fid"] == "own-task"
+    assert any(_path(call).endswith("/tasks/task-json") for call in calls)
+
+
+def test_iter_mapping_nodes_expands_json_string_containers() -> None:
+    module = _load_module()
+    payload = {
+        "data": {
+            "result": json.dumps(
+                {"params": json.dumps({"trace_file_ids": {"f1": "own-x"}})}
+            )
+        }
+    }
+    nodes = module._iter_mapping_nodes(payload)
+    assert any(node.get("trace_file_ids") == {"f1": "own-x"} for node in nodes)
 
 
 # ---------------------------------------------------------------------------

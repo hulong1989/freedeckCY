@@ -169,6 +169,10 @@ class InstallPostFlowMixin:
                         member.install_message = f"「{title}」有文件正在重新下载，已暂停 Steam 注册"
                 else:
                     title = str(lead.game_title or lead.file_name or "游戏")
+                    # 安装失败也尽力清理网盘临时转存文件，避免 /FreedeckTmp 长期残留；
+                    # 本地已下载文件仍保留，手动重试安装无需重新转存。
+                    await self._cleanup_baidu_transfer_files(all_members)
+                    await self._cleanup_quark_transfer_files(all_members)
                     if len(members) == 1:
                         # 单文件场景保留具体失败原因（文件不存在/空间不足/解压失败）。
                         lead.install_message = lead.install_message or "安装失败"
@@ -477,11 +481,43 @@ class InstallPostFlowMixin:
                 return False, reason
             return True, ""
 
-        # 非压缩包按普通文件归档到安装目录。
+        # 非压缩包按普通文件归档到安装目录；保留 download_dir 下的相对目录
+        # （文件夹分享 / PS1 多碟等依赖目录结构），并校验不越出 target_dir。
         file_name = os.path.basename(local_path)
         dest_file = os.path.join(target_dir, file_name)
+        download_dir = str(task.download_dir or "").strip()
+        if download_dir:
+            try:
+                rel = os.path.relpath(
+                    os.path.realpath(local_path),
+                    os.path.realpath(os.path.expanduser(download_dir)),
+                ).replace(os.sep, "/")
+            except Exception:
+                rel = ""
+            if (
+                rel
+                and rel not in {".", ".."}
+                and not rel.startswith("../")
+                and not os.path.isabs(rel)
+            ):
+                # target_dir 已按 openpath 第一段（如 CH097 / 游戏名）命名；
+                # 若下载相对路径也以它开头，去掉一层避免出现 CH097/CH097/... 的重复目录。
+                rel_parts = rel.split("/")
+                target_root_name = os.path.basename(target_dir.rstrip("/\\"))
+                if (
+                    target_root_name
+                    and len(rel_parts) > 1
+                    and rel_parts[0] == target_root_name
+                ):
+                    rel = "/".join(rel_parts[1:])
+                candidate = os.path.join(target_dir, *rel.split("/"))
+                if _is_within_dir(candidate, target_dir):
+                    dest_file = candidate
         try:
             if os.path.realpath(local_path) != os.path.realpath(dest_file):
+                parent = os.path.dirname(dest_file)
+                if parent:
+                    os.makedirs(parent, exist_ok=True)
                 shutil.copy2(local_path, dest_file)
         except Exception as exc:
             return False, f"复制安装文件失败: {exc}"

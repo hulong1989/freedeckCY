@@ -304,7 +304,7 @@ def test_changelog_and_readme_document_brand_and_upgrade_note() -> None:
     """
     package = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
     version = package["version"]
-    assert version == "0.58.31"
+    assert version == "0.58.32"
 
     for rel in ("CHANGELOG.md", "CHANGELOG.en.md"):
         text = _text(rel)

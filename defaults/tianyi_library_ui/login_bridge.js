@@ -14,13 +14,17 @@
 
   const OFFICIAL_LOGIN_URL = "https://cloud.189.cn/web/login.html";
   const POLL_INTERVAL_MS = 1600;
+  const POLL_FAILURE_NOTICE_AT = 3;
 
   let pollTimer = 0;
+  let pollInFlight = false;
+  let pollEpoch = 0;
+  let pollFailures = 0;
+  let startingSession = false;
   let currentSessionId = "";
   let currentStage = "idle";
   let lastReason = "";
   let completedOnce = false;
-  let stoppingSession = false;
 
   const STAGE_META = {
     idle: { label: "未开始", tone: "pending" },
@@ -89,32 +93,20 @@
 
   function stopPolling() {
     if (!pollTimer) return;
-    window.clearInterval(pollTimer);
+    window.clearTimeout(pollTimer);
     pollTimer = 0;
   }
 
+  // 单次 setTimeout 链式轮询：等上一次 status 返回后再安排下一次。
+  // 旧实现用 setInterval(1600ms)，而后端单次 poll 可能阻塞在 Tianyi 状态接口
+  // （最长 20s）上，请求会不断堆积、乱序回填；改成串行 + 在飞标记后一次只有一个 poll。
   function startPolling() {
     stopPolling();
-    if (document.hidden) return;
-    pollTimer = window.setInterval(function () {
-      pollQrStatus();
+    if (document.hidden || !currentSessionId || currentStage !== "running") return;
+    pollTimer = window.setTimeout(function () {
+      pollTimer = 0;
+      void pollQrStatus();
     }, POLL_INTERVAL_MS);
-  }
-
-  async function stopQrSession(reason) {
-    const sessionId = String(currentSessionId || "").trim();
-    if (!sessionId || stoppingSession) return;
-    stoppingSession = true;
-    try {
-      await apiPost("/api/tianyi/login/qr/stop", {
-        session_id: sessionId,
-        reason: String(reason || ""),
-      });
-    } catch (_error) {
-      // 页面关闭/切后台时失败可忽略。
-    } finally {
-      stoppingSession = false;
-    }
   }
 
   function updateQrImage(imageUrl, sessionId) {
@@ -133,6 +125,20 @@
     qrImageEl.src = fullUrl;
     qrImageEl.hidden = false;
     qrPlaceholderEl.hidden = true;
+  }
+
+  if (qrImageEl) {
+    qrImageEl.addEventListener("error", function () {
+      // 会话过期/二维码地址 400 时给出可操作提示，避免只显示破图。
+      const src = qrImageEl.getAttribute ? qrImageEl.getAttribute("src") : qrImageEl.src;
+      if (!src) return;
+      qrImageEl.hidden = true;
+      if (qrPlaceholderEl) {
+        qrPlaceholderEl.hidden = false;
+        qrPlaceholderEl.textContent = "二维码加载失败，请点击刷新二维码";
+      }
+      setStatus("二维码图片加载失败，请点击「刷新二维码」重试", "warn");
+    });
   }
 
   async function apiGet(path) {
@@ -184,6 +190,7 @@
     const diagnostics = state.diagnostics && typeof state.diagnostics === "object" ? state.diagnostics : {};
 
     if (sessionId) currentSessionId = sessionId;
+    else if (stage === "completed" || stage === "idle") currentSessionId = "";
     lastReason = reason;
 
     updateQrImage(imageUrl, currentSessionId);
@@ -222,47 +229,84 @@
       return true;
     }
 
+    if (stage === "idle") {
+      // 会话被清理/后端重启后会回到 idle；不应继续按 running 轮询空转。
+      setResult("failed", "会话已失效", message || "扫码会话已失效，请刷新二维码重试。");
+      setStatus(message || "扫码会话已失效，请刷新二维码重试", "danger");
+      stopPolling();
+      return true;
+    }
+
     const runningHint = message || "等待扫码";
-    setResult("running", "请扫码登录", runningHint);
+    setResult("running", reason === "await_confirm" ? "已扫码，请在手机上确认" : "请扫码登录", runningHint);
     setStatus(runningHint, reason === "waiting_scan" ? "warn" : "");
     return false;
   }
 
   async function startQrSession() {
+    if (startingSession) return;
+    startingSession = true;
+    pollEpoch += 1;
+    pollFailures = 0;
+    stopPolling();
+    if (refreshQrBtn) refreshQrBtn.disabled = true;
+    currentSessionId = "";
     setResult("running", "正在生成二维码", "请稍候...");
     setStatus("正在请求二维码登录会话...", "");
-    stopPolling();
+    updateQrImage("", "");
 
     try {
       const result = await apiPost("/api/tianyi/login/qr/start", {});
-      if (result.status !== "success" || !result.data) {
-        const msg = String(result.message || "二维码会话启动失败");
+      if (!result || result.status !== "success" || !result.data) {
+        const msg = String((result && result.message) || "二维码会话启动失败");
         setResult("failed", "启动失败", msg);
         setStatus(msg, "danger");
-        if (result.diagnostics) renderDiagnostics(result.diagnostics);
+        if (result && result.diagnostics) renderDiagnostics(result.diagnostics);
         return;
       }
       completedOnce = false;
       const terminal = applyQrState(result.data);
       if (!terminal) {
         startPolling();
-        await pollQrStatus();
+        void pollQrStatus();
       }
     } catch (error) {
       const msg = "启动二维码登录异常：" + String(error);
       setResult("failed", "启动异常", msg);
       setStatus(msg, "danger");
+    } finally {
+      startingSession = false;
+      if (refreshQrBtn) refreshQrBtn.disabled = false;
     }
   }
 
   async function pollQrStatus() {
-    if (!currentSessionId) return;
+    if (pollInFlight || document.hidden || !currentSessionId) return;
+    const epoch = pollEpoch;
+    pollInFlight = true;
     try {
       const result = await apiGet("/api/tianyi/login/qr/status?session_id=" + encodeURIComponent(currentSessionId));
-      if (result.status !== "success" || !result.data) return;
+      if (epoch !== pollEpoch) return;
+      if (!result || result.status !== "success" || !result.data) {
+        pollFailures += 1;
+        if (pollFailures === POLL_FAILURE_NOTICE_AT) {
+          setStatus("状态查询失败，正在重试...", "warn");
+        }
+        return;
+      }
+      pollFailures = 0;
       applyQrState(result.data);
     } catch (_error) {
-      // 下次轮询继续尝试。
+      pollFailures += 1;
+      if (pollFailures === POLL_FAILURE_NOTICE_AT) {
+        setStatus("状态查询失败，正在重试...", "warn");
+      }
+    } finally {
+      pollInFlight = false;
+      // 终态（completed/failed/stopped）由 applyQrState 停轮询；仍在进行则等本次结束后再安排。
+      if (!document.hidden && currentStage === "running" && currentSessionId && pollTimer === 0) {
+        startPolling();
+      }
     }
   }
 
@@ -274,28 +318,31 @@
 
   document.addEventListener("visibilitychange", function () {
     if (document.hidden) {
+      // 只暂停轮询，不停止后端会话：Steam overlay 开关/切窗口会让页面短暂 hidden，
+      // 旧实现这里调用 /qr/stop 会把还在等待手机确认的二维码误杀（回来只剩「已停止」）。
+      // 后端会话有 300s TTL；页面重新可见时继续用同一个 session_id 轮询即可。
       stopPolling();
-      void stopQrSession("document_hidden");
       return;
     }
     if (currentStage === "running") {
       if (currentSessionId) {
         startPolling();
         void pollQrStatus();
-      } else {
+      } else if (!startingSession) {
         void startQrSession();
       }
     }
   });
 
+  // 离开/刷新只停本地轮询，不主动 stop 后端 QR 会话：避免 Steam overlay 收起、
+  // 页面进 bfcache 等场景误杀仍在手机确认中的登录；会话 300s 自然过期，
+  // 下次 start_qr_login 也会先关闭旧上下文。
   window.addEventListener("pagehide", function () {
     stopPolling();
-    void stopQrSession("page_hide");
   });
 
   window.addEventListener("beforeunload", function () {
     stopPolling();
-    void stopQrSession("before_unload");
   });
 
   async function bootstrap() {

@@ -1,4 +1,4 @@
-﻿# tianyi_store.py - 天翼下载状态存储
+# tianyi_store.py - 天翼下载状态存储
 #
 # 该模块只负责本地状态读写，不处理网络请求。
 
@@ -123,7 +123,25 @@ class BaiduLoginState:
 
     @property
     def logged_in(self) -> bool:
-        return "BDUSS=" in self.cookie.upper()
+        return has_baidu_bduss_cookie(self.cookie)
+
+
+def has_baidu_bduss_cookie(cookie: str) -> bool:
+    """按 cookie 名判断是否存在非空 BDUSS（兼容 BDUSS_BFESS）。
+
+    - ``BDUSS=xxx`` / ``BDUSS_BFESS=xxx`` → True；
+    - ``XBDUSS=xxx``（名字不以 BDUSS 开头）/ ``BDUSS=``（空值）→ False；
+    - 不区分大小写地直接在整串里找 ``"BDUSS="`` 会误命中 ``XBDUSS=``，也可能被
+      子串 ``bduss=`` 骗过；这里按 Cookie 名取值，与 baidu_client._has_bduss 一致。
+    """
+    text = re.sub(r"^\s*cookie\s*:\s*", "", str(cookie or "").strip(), flags=re.IGNORECASE)
+    for part in text.split(";"):
+        if "=" not in part:
+            continue
+        name, value = part.split("=", 1)
+        if name.strip().startswith("BDUSS") and value.strip():
+            return True
+    return False
 
 
 @dataclass
@@ -176,6 +194,9 @@ class XunleiLoginState:
     authorization: str = ""
     cookie: str = ""
     refresh_token: str = ""
+    # 最近一次刷新得到的 access_token 过期时间（Unix 秒；0=未知）。仅作刷新/排障元数据，
+    # 不参与 logged_in 判定。
+    expires_at: int = 0
     user_account: str = ""
     updated_at: int = 0
 
@@ -453,6 +474,7 @@ class TianyiStateStore:
                     authorization=str(xunlei_raw.get("authorization", "") or ""),
                     cookie=str(xunlei_raw.get("cookie", "") or ""),
                     refresh_token=str(xunlei_raw.get("refresh_token", "") or ""),
+                    expires_at=_to_int(xunlei_raw.get("expires_at", 0), 0),
                     user_account=str(xunlei_raw.get("user_account", "") or ""),
                     updated_at=_to_int(xunlei_raw.get("updated_at", 0), 0),
                 )
@@ -749,4 +771,3 @@ class TianyiStateStore:
         with self._lock:
             self.cloud_save_restore_last_result = dict(result or {})
             self.save()
-

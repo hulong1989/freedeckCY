@@ -8,11 +8,16 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import config
-from aria2_manager import Aria2Error
+from aria2_manager import (
+    ARIA2_DEFAULT_USER_AGENT,
+    Aria2Error,
+    build_download_headers,
+)
 from quark_client import QUARK_REFERER, QUARK_UA
 from xunlei_client import XUNLEI_REFERER, XUNLEI_UA
 from service_common import (
@@ -31,6 +36,104 @@ from tianyi_store import TianyiTaskRecord
 TASK_RETENTION_SECONDS = 7 * 24 * 3600
 
 TASK_SYNC_ERROR_THRESHOLD = 5
+
+BAIDU_DOWNLOAD_REFERER = "https://pan.baidu.com/disk/home"
+BAIDU_DOWNLOAD_USER_AGENT = "pan.baidu.com"
+
+_ARIA2_STATUS_CODE_RE = re.compile(
+    r"(?i)(?:status\s*=\s*|http(?:/\d(?:\.\d)?)?\s+)(\d{3})\b"
+)
+_ARIA2_BARE_STATUS_RE = re.compile(r"\b(400|401|403)\b")
+
+
+def _is_direct_url_expiry_error(error_code: Any, error_message: Any) -> bool:
+    """aria2 的失败是否像直链过期/鉴权失效（400/401/403），值得自动换链一次。
+
+    aria2 对 401 报 errorCode=24 / "Authorization failed."；对 400/403 报
+    errorCode=22 / "The response status is not successful. status=403"。
+    404、磁盘满、网络错误等不在此列，避免无意义地重取直链。
+    """
+    code = _safe_int(error_code, 0)
+    text = str(error_message or "").strip()
+    if not text:
+        return code == 24
+    lowered = text.lower()
+    if "authorization failed" in lowered or code == 24:
+        return True
+    match = _ARIA2_STATUS_CODE_RE.search(text)
+    if match:
+        return int(match.group(1)) in {400, 401, 403}
+    match = _ARIA2_BARE_STATUS_RE.search(text)
+    if match:
+        return int(match.group(1)) in {400, 401, 403}
+    return False
+
+
+def _provider_download_request_options(
+    provider: str,
+    *,
+    tianyi_cookie: str = "",
+    baidu_cookie: str = "",
+    quark_cookie: str = "",
+) -> Dict[str, str]:
+    """按 provider 给出 aria2 下载请求的 cookie/referer/user_agent。
+
+    必须与 ``install_flow._create_tasks_from_plan`` 的首次建任务参数保持一致，
+    否则重取直链时（Range 探测 / changeUri / addUri）会带错身份信息。
+    """
+    if provider == "baidu":
+        return {
+            "cookie": baidu_cookie,
+            "referer": BAIDU_DOWNLOAD_REFERER,
+            "user_agent": BAIDU_DOWNLOAD_USER_AGENT,
+        }
+    if provider == "baidu_openapi":
+        return {
+            "cookie": "",
+            "referer": BAIDU_DOWNLOAD_REFERER,
+            "user_agent": BAIDU_DOWNLOAD_USER_AGENT,
+        }
+    if provider == "quark":
+        return {
+            "cookie": quark_cookie,
+            "referer": QUARK_REFERER,
+            "user_agent": QUARK_UA,
+        }
+    if provider == "xunlei":
+        return {
+            "cookie": "",
+            "referer": XUNLEI_REFERER,
+            "user_agent": XUNLEI_UA,
+        }
+    return {
+        "cookie": tianyi_cookie,
+        "referer": "https://cloud.189.cn/",
+        "user_agent": ARIA2_DEFAULT_USER_AGENT,
+    }
+
+
+def _task_download_out_name(task: Any) -> str:
+    """aria2 addUri 的 ``out``：相对 download_dir 的路径（兼容文件夹分享的子目录）。"""
+    file_name = str(getattr(task, "file_name", "") or "").strip()
+    download_dir = str(getattr(task, "download_dir", "") or "").strip()
+    local_path = str(getattr(task, "local_path", "") or "").strip()
+    if download_dir and not local_path and file_name:
+        local_path = os.path.join(download_dir, file_name)
+    if download_dir and local_path:
+        try:
+            root = os.path.realpath(os.path.expanduser(download_dir))
+            rel = os.path.relpath(os.path.realpath(os.path.expanduser(local_path)), root)
+        except Exception:
+            rel = ""
+        if (
+            rel
+            and rel not in {".", ".."}
+            and not rel.startswith(".." + os.sep)
+            and not os.path.isabs(rel)
+        ):
+            return rel.replace(os.sep, "/")
+    return file_name
+
 
 class TasksFlowMixin:
     """任务队列编排；由 TianyiService 继承。"""
@@ -157,16 +260,19 @@ class TasksFlowMixin:
 
         每个任务每个进程默认只尝试一次，避免接口异常时在刷新循环里反复请求。
         """
-        provider = str(task.provider or "tianyi").strip() or "tianyi"
+        provider = str(task.provider or "tianyi").strip().lower() or "tianyi"
         file_id = str(task.file_id or "").strip()
         share_ctx = task.share_ctx if isinstance(task.share_ctx, dict) else {}
         cookie = str(self.store.login.cookie or "").strip()
         quark_cookie = str(self.store.quark_login.cookie or "").strip()
+        baidu_cookie = str(self.store.baidu_login.cookie or "").strip()
         if provider == "tianyi":
             if str(task.share_id or "").strip() == "" or file_id == "" or not cookie:
                 return False
         elif provider == "quark":
-            if not file_id or not share_ctx or not quark_cookie:
+            # 不在这里提前因 Cookie 为空返回：交给 _fetch_quark_direct_url 抛出
+            # stage=quark_login 的明确诊断，用户才能在任务诊断里看到“重新登录夸克”。
+            if not file_id or not share_ctx:
                 return False
         elif provider == "xunlei":
             # 迅雷公开分享可匿名重取直链，不需要登录态；私有分享由取链失败后的诊断提示补充凭据。
@@ -181,7 +287,11 @@ class TasksFlowMixin:
 
         try:
             if provider == "baidu":
-                direct_url = await self._fetch_baidu_web_direct_url(share_ctx, file_id)
+                # 与首次建任务保持一致：百度网页链路需要用文件名推导 /FreedeckTmp
+                # 的转存路径；异步 transfer 没有返回 to 时缺了它会产生“缺少目标路径”。
+                direct_url = await self._fetch_baidu_web_direct_url(
+                    share_ctx, file_id, str(task.file_name or "")
+                )
             elif provider == "baidu_openapi":
                 direct_url = await self._fetch_baidu_direct_url(share_ctx, file_id)
             elif provider == "quark":
@@ -207,6 +317,18 @@ class TasksFlowMixin:
             config.logger.warning("重新获取直链失败 task=%s: %s", task.task_id, _redact_text(str(exc))[:300])
             return False
 
+        if provider == "quark":
+            # 取链期间可能发生夸克 Cookie 轮换（__puus）并已写回 store；必须在构造
+            # Range 探测/changeUri/addUri 的请求参数前重读最新 Cookie，否则新直链会
+            # 继续带旧 __puus（401/403）。迅雷 aria2 下载不用 Authorization，无需处理。
+            quark_cookie = str(self.store.quark_login.cookie or "").strip()
+        request_options = _provider_download_request_options(
+            provider,
+            tianyi_cookie=cookie,
+            baidu_cookie=baidu_cookie,
+            quark_cookie=quark_cookie,
+        )
+
         # 恢复/换链前先探测 Range 支持：不支持时不做无效续传，直接清掉半成品重下。
         resume_ok = True
         resume_detail = "no partial data"
@@ -219,28 +341,14 @@ class TasksFlowMixin:
                 partial_bytes = 0
         if partial_bytes > 0 or float(task.progress or 0.0) > 0:
             probe_headers: Dict[str, str] = {}
-            if provider == "baidu":
-                probe_headers = {
-                    "Cookie": str(self.store.baidu_login.cookie or "").strip(),
-                    "Referer": "https://pan.baidu.com/disk/home",
-                    "User-Agent": "pan.baidu.com",
-                }
-            elif provider == "baidu_openapi":
-                probe_headers = {"Referer": "https://pan.baidu.com/disk/home"}
-            elif provider == "quark":
-                probe_headers = {
-                    "Cookie": quark_cookie,
-                    "Referer": QUARK_REFERER,
-                    "User-Agent": QUARK_UA,
-                }
-            elif provider == "xunlei":
-                # 迅雷签名直链不依赖 Cookie，下载探测只需 UA/Referer。
-                probe_headers = {
-                    "Referer": XUNLEI_REFERER,
-                    "User-Agent": XUNLEI_UA,
-                }
-            else:
-                probe_headers = {"Cookie": cookie}
+            for header_key, option_key in (
+                ("Cookie", "cookie"),
+                ("Referer", "referer"),
+                ("User-Agent", "user_agent"),
+            ):
+                option_value = str(request_options.get(option_key) or "").strip()
+                if option_value:
+                    probe_headers[header_key] = option_value
             resume_ok, resume_detail = await probe_resume_support(direct_url, probe_headers)
             if resume_ok:
                 config.logger.info("resume supported task=%s: %s", task.task_id, resume_detail)
@@ -255,6 +363,18 @@ class TasksFlowMixin:
         # 1) 原地换链：gid 与已下载进度都不丢
         if resume_ok and str(task.gid or "").strip():
             try:
+                # aria2.changeUri 只换 URL，不更新 addUri 时传入的 header。
+                # 重新登录/换 Cookie 后必须先刷新 header，否则仍用旧 Cookie 请求新直链。
+                update_headers = getattr(self.aria2, "update_request_headers", None)
+                if callable(update_headers):
+                    await update_headers(
+                        task.gid,
+                        build_download_headers(
+                            cookie=str(request_options.get("cookie") or ""),
+                            referer=str(request_options.get("referer") or ""),
+                            user_agent=str(request_options.get("user_agent") or ""),
+                        ),
+                    )
                 await self.aria2.replace_uri(task.gid, direct_url)
                 config.logger.info("Refreshed direct url in place for task %s (gid=%s)", task.task_id, task.gid)
                 task.status = "waiting"
@@ -268,32 +388,15 @@ class TasksFlowMixin:
 
         # 2) 重新加入下载
         split = max(1, min(64, int(self.store.settings.split_count or 16)))
-        if provider == "baidu":
-            provider_cookie = str(self.store.baidu_login.cookie or "").strip()
-        elif provider == "baidu_openapi":
-            provider_cookie = ""
-        elif provider == "quark":
-            provider_cookie = quark_cookie
-        elif provider == "xunlei":
-            provider_cookie = ""
-        else:
-            provider_cookie = cookie
         add_kwargs = {
             "direct_url": direct_url,
-            "cookie": provider_cookie,
+            "cookie": str(request_options.get("cookie") or ""),
             "download_dir": str(task.download_dir or "").strip(),
-            "out_name": str(task.file_name or "").strip(),
+            "out_name": _task_download_out_name(task),
             "split": split,
+            "referer": str(request_options.get("referer") or ""),
+            "user_agent": str(request_options.get("user_agent") or ""),
         }
-        if provider in {"baidu", "baidu_openapi"}:
-            add_kwargs["referer"] = "https://pan.baidu.com/disk/home"
-            add_kwargs["user_agent"] = "pan.baidu.com"
-        elif provider == "quark":
-            add_kwargs["referer"] = QUARK_REFERER
-            add_kwargs["user_agent"] = QUARK_UA
-        elif provider == "xunlei":
-            add_kwargs["referer"] = XUNLEI_REFERER
-            add_kwargs["user_agent"] = XUNLEI_UA
         if not resume_ok:
             # 线路不支持 Range：隔离半成品，让 aria2 从 0 开始，避免续传卡死。
             quarantined = self._quarantine_download_file(task, "noresume")
@@ -396,6 +499,29 @@ class TasksFlowMixin:
                 task.error_reason = str(info.get("errorMessage", "") or "")
                 task.updated_at = _now_wall_ts()
                 self._task_sync_misses.pop(task.task_id, None)
+
+                if status == "error":
+                    # 直链过期/鉴权失败（400/401/403）：每任务每进程自动重取一次直链。
+                    # 与 Win 客户端行为对齐；_readd_attempts 保证不会无限循环，
+                    # 新直链仍失败时保留 aria2 原始错误信息并转为 error，等用户手动重试。
+                    if (
+                        _is_direct_url_expiry_error(info.get("errorCode"), task.error_reason)
+                        and int(self._readd_attempts.get(task.task_id, 0)) < 1
+                    ):
+                        try:
+                            refreshed = await self._readd_task_download(task)
+                        except Exception as exc:  # noqa: BLE001 - 自动刷新失败不能打断整轮同步
+                            config.logger.warning(
+                                "自动刷新直链异常 task=%s: %s", task.task_id, exc
+                            )
+                            refreshed = False
+                        if refreshed:
+                            config.logger.info(
+                                "aria2 直链过期（%s），已自动刷新 task=%s",
+                                _redact_text(task.error_reason)[:120],
+                                task.task_id,
+                            )
+                            continue
 
                 if status == "complete":
                     ok, reason = self._verify_downloaded_file(task)
@@ -584,7 +710,6 @@ class TasksFlowMixin:
         task.install_status = "pending"
         task.install_message = "正在重试..."
         task.error_reason = ""
-        task.progress = 0.0
         task.speed = 0
         task.updated_at = _now_wall_ts()
 
@@ -646,7 +771,7 @@ class TasksFlowMixin:
         reason = str(task.error_reason or task.install_message or "").strip()
         status = str(task.status or "").strip()
         install_status = str(task.install_status or "").strip()
-        provider = str(getattr(task, "provider", "tianyi") or "tianyi").strip() or "tianyi"
+        provider = str(getattr(task, "provider", "tianyi") or "tianyi").strip().lower() or "tianyi"
         # 网盘接口失败时记录的结构化错误（code/stage），供面板展示 quark/baidu 错误码。
         last_error: Dict[str, Any] = {}
         raw_ctx = getattr(task, "share_ctx", None)
@@ -701,13 +826,13 @@ class TasksFlowMixin:
         """把 catalog 条目归一成 tianyi/baidu/quark/xunlei/other，用于换源比较。"""
         server = str(getattr(entry, "server", "") or "").strip().lower()
         url = str(getattr(entry, "down_url", "") or "").lower()
-        if server in {"t", "tianyi", "189", "cloud189"} or "189.cn" in url:
+        if server in {"t", "tianyi", "189", "cloud189", "cloud.189.cn"} or "189.cn" in url:
             return "tianyi"
-        if server in {"b", "baidu", "pan", "yun"} or "baidu.com" in url:
+        if server in {"b", "baidu", "pan", "yun", "pan.baidu.com"} or "baidu.com" in url:
             return "baidu"
-        if server in {"q", "quark"} or "quark.cn" in url:
+        if server in {"q", "quark", "quark.cn", "pan.quark.cn"} or "quark.cn" in url:
             return "quark"
-        if server in {"x", "xunlei"} or "xunlei.com" in url:
+        if server in {"x", "xunlei", "xunlei.com", "pan.xunlei.com"} or "xunlei.com" in url:
             return "xunlei"
         return "other"
 

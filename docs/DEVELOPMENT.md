@@ -2,7 +2,7 @@
 
 > [English](DEVELOPMENT.en.md) | 中文
 
-本文面向二次开发者，对应 FreedeckCY **v0.58.31**：如何在本地跑起来、改代码、打补丁、排查故障。DroidDeck（Android/ARM64）的安装、构建与排障单独见 [DROIDDECK.md](DROIDDECK.md)。架构与协议细节见 [ARCHITECTURE.md](ARCHITECTURE.md)，与作者 v0.6 的能力对照见 [ARCHITECTURE.md](ARCHITECTURE.md) §13，后续可做项见 [ROADMAP.md](ROADMAP.md)。
+本文面向二次开发者，对应 FreedeckCY **v0.58.32**：如何在本地跑起来、改代码、打补丁、排查故障。DroidDeck（Android/ARM64）的安装、构建与排障单独见 [DROIDDECK.md](DROIDDECK.md)。架构与协议细节见 [ARCHITECTURE.md](ARCHITECTURE.md)，与作者 v0.6 的能力对照见 [ARCHITECTURE.md](ARCHITECTURE.md) §13，后续可做项见 [ROADMAP.md](ROADMAP.md)。
 
 > 前提：本项目只支持 **SteamOS / Linux**。开发机可以是 Steam Deck，也可以是装了 Decky Loader 的 Linux 桌面环境；Windows / macOS 只能改代码，不能完整运行。
 
@@ -355,7 +355,7 @@ RUNTIME_ONLY=aria2,7z bash scripts/package.sh   # 等价写法（也支持 --onl
 bash scripts/package.sh --help          # 查看全部参数
 ```
 
-- 版本号取自 `package.json` 的 `version` 字段（当前为 `0.58.31`）；
+- 版本号取自 `package.json` 的 `version` 字段（当前为 `0.58.32`）；
 - zip **顶层目录必须是插件目录 `freedeckCY/`**（Decky 本地安装会查找 `顶层目录/plugin.json`，根目录直接放文件会被静默忽略）；其下是 `main.py`、`plugin.json`、`package.json`、`LICENSE`、`README.md`，以及 `dist/`、`py_modules/`（含 `node_fallback/`）、`defaults/`；
 - **品牌 / 插件身份（v0.58.27）**：用户可见品牌是 `FreedeckCY`；`plugin.json` 的 `name`、`src/index.tsx` 的 `manifest.name`、`definePlugin` 返回的 `name` 与自更新 `utilities/install_plugin` 参数必须保持一致（Decky 按 `plugin.json` 的 `name` 找已安装插件）。zip 顶层目录 / 插件目录（`plugin_directory`）仍为 `freedeckCY/`，设置/数据/日志目录按目录名定位，既有数据不受改名影响。**从 ≤v0.58.26 升级**：旧版自动更新仍以旧 name 调 Decky，更新中断后请重启 Decky Loader，或直接用「从文件安装」重装 v0.58.27 zip 后重启一次。
 - 打包脚本会排除 `__pycache__`、`*.pyc`、`.DS_Store`、`node_modules`、`.git`、`tests`、`scripts`、`.github`、`docs`、`gl`、`dist-artifacts`（白名单之外的一律不打包）；
@@ -1323,8 +1323,8 @@ python -m pytest tests/test_installed_updates.py tests/test_installed_updates_rp
 
 - **资源源**：天翼云盘 + 百度网盘扫码/Cookie（OpenAPI 可选回退）均已实现；模拟器资源在首次安装时按需下载；独立 Web 提交/管理系统不在本仓库、不进插件包。
 - **仅支持 SteamOS / Linux（含 DroidDeck 的 proot 环境）**：依赖 `7zz`、Proton、Steam 的 Linux 目录结构；Windows / macOS 无法运行。Steam 根目录支持原生 / Flatpak / **DroidDeck 双客户端**，SD 卡/第二块盘通过 `libraryfolders.vdf` 扫描。
-- **作者已停止维护**：上游不再更新，接口失效只能自行修；上游 release 与本仓库版本存在代差；本仓库当前 0.58.31 已领先上游。
-- **本仓库已是完整维护版**：`package.json` 版本 0.58.31，功能以本仓库文档为准；上游 v0.6 仅作历史对照。
+- **作者已停止维护**：上游不再更新，接口失效只能自行修；上游 release 与本仓库版本存在代差；本仓库当前 0.58.32 已领先上游。
+- **本仓库已是完整维护版**：`package.json` 版本 0.58.32，功能以本仓库文档为准；上游 v0.6 仅作历史对照。
 - **DroidDeck 适配未真机验证**：ARM64 运行环境、FEX/ARM Proton、Android 存储映射都可能有差异；实测失败时优先参考 [DROIDDECK.md](DROIDDECK.md) 的排障与日志收集。
 - **目录数据需保持干净**：新增/合并目录后必须跑 `make normalize-catalog` 与 `make validate-catalog`（CI 对内置目录执行 `--strict`）；「模拟器」是清洗后的兜底分类，不是真实游戏分类。
 - **目录导入/回滚（v0.50.0 / v0.57.0）**：手动导入只校验结构/必需列/链接域名/`game_id` 唯一/有效条目数，不验证资源可下载性；回滚只回最近一份 `catalog.csv.bak-*`，`bak` / `before-rollback` 备份各最多保留 5 份；导入源等于当前目录文件会被拒绝；导入清单存插件状态目录（不写仓库 `defaults/`），升级/重装插件保留；服务器目录更新只认内置/设置的服务地址与 Ed25519 签名，不接受任意第三方 URL。
@@ -1419,7 +1419,7 @@ python -m pytest tests/test_installed_updates.py tests/test_installed_updates_rp
 - [ ] 改 3DS Flatpak/启动脚本后跑 `tests/test_emulator.py -q` 的 flatpak/wrapper 用例；确认 `emulators.3ds.source` 与 wrapper 的 XWayland env；已有 3DS 记录会由后台 repair 重写；
 - [ ] 改库页时长逻辑后验证：原版 Steam 游戏详情页无块、插件游戏有块；`get_library_game_time_stats` 对未托管返回 `managed=false` 且不查 HLTB；`pytest tests/test_diagnostics.py -q`；
 - [ ] 改原生库返回逻辑后验证三种路径：modal「返回」、modal「Steam 库」、route「返回」；v0.27.3 起顶部工具栏非 sticky，验证返回按钮/滚动后按钮行为即可；必要时用 `Navigation.NavigateBack` 回退验证；
-- [ ] 改原生库入口/百度 QR 后跑 `pnpm build`、重载插件：确认插件版本 0.58.31、点游戏库走 modal；QR 超时日志包含 `Baidu QR ...`；
+- [ ] 改原生库入口/百度 QR 后跑 `pnpm build`、重载插件：确认插件版本 0.58.32、点游戏库走 modal；QR 超时日志包含 `Baidu QR ...`；
 - [ ] 改原生库布局/输入后，用真机 CEF 验最左卡左右焦点环、顶部蓝框、A/B/方向键、触控板滚动、详情操作栏完整可见；
 - [ ] 改诊断后跑 `pytest tests/test_diagnostics.py -q`，确认 checks 结构/summary；导出包含 `self-check.json` 且权限 0600；
 - [ ] 改原生库后跑 `pnpm build`、重载插件；确认 `/freedeckcy/library` 路由、搜索/筛选/分页、安装确认与已安装动作；`make test` 仍 4789；

@@ -67,9 +67,28 @@ CLOUD_IMPL_CHOICES = ("auto", "python", "node")
 
 
 def is_login_rejected_error(text: object) -> bool:
-    """天翼直链接口在登录态失效/被风控时返回的固定文案。"""
+    """判断天翼直链接口返回是否属于登录态/会话失效。
+
+    除历史固定文案 ``response status is not successful`` 外，现网接口也会返回
+    HTTP 400 + JSON：``{"errorCode":"InvalidSessionKey","errorMsg":"..."}``
+    （例如 IP 变化触发的 ``check ip error``）或 ``invalid accessToken`` 等。
+    这些同样应提示重新登录，而不是笼统的“直链请求失败”。
+    """
     raw = str(text or "").lower()
-    return "response status is not successful" in raw or ("status=400" in raw and "response status" in raw)
+    if "response status is not successful" in raw:
+        return True
+    if "status=400" in raw and "response status" in raw:
+        return True
+    markers = (
+        "invalidsessionkey",
+        "invalid sessionkey",
+        "invalid session key",
+        "sessionkey is invalid",
+        "invalid_access_token",
+        "invalid accesstoken",
+        "invalid access token",
+    )
+    return any(marker in raw for marker in markers)
 
 
 def resolve_cloud_impl(env: Optional[Dict[str, str]] = None) -> str:
@@ -761,12 +780,16 @@ def _build_resolved_share_from_payload(data: Dict[str, object]) -> ResolvedShare
             name = str(item.get("name", "") or "").strip() or f"file-{file_id}"
             size = _parse_int(item.get("size", 0), 0)
             is_folder = bool(item.get("is_folder", False))
+            relative_path = str(item.get("path", "") or item.get("relative_path", "") or "").strip()
+            folder_path = str(item.get("folder_path", "") or "").strip()
             files.append(
                 ResolvedFile(
                     file_id=file_id,
                     name=name,
                     size=max(0, size),
                     is_folder=is_folder,
+                    path=relative_path,
+                    folder_path=folder_path,
                 )
             )
 
@@ -778,19 +801,21 @@ def _build_resolved_share_from_payload(data: Dict[str, object]) -> ResolvedShare
     )
 
 
-async def _resolve_share_via_js(share_url: str, cookie: str) -> ResolvedShare:
+async def _resolve_share_via_js(
+    share_url: str, cookie: str, *, target_name: str = ""
+) -> ResolvedShare:
     """使用 JS 版链路解析分享（复刻 GameBox 顺序）。"""
     script_path = _get_js_share_resolver_path()
     if not script_path:
         raise TianyiApiError("JS 解析器不存在")
 
-    payload = json.dumps(
-        {
-            "share_url": str(share_url or "").strip(),
-            "cookie": str(cookie or "").strip(),
-        },
-        ensure_ascii=False,
-    ).encode("utf-8")
+    payload_obj: Dict[str, object] = {
+        "share_url": str(share_url or "").strip(),
+        "cookie": str(cookie or "").strip(),
+    }
+    if target_name:
+        payload_obj["target_name"] = str(target_name)
+    payload = json.dumps(payload_obj, ensure_ascii=False).encode("utf-8")
 
     def _build_node_env() -> Dict[str, str]:
         env: Dict[str, str] = {}
@@ -1170,11 +1195,13 @@ async def get_user_account(cookie: str) -> Optional[str]:
     return account or None
 
 
-async def _resolve_share_via_python(share_url: str, cookie: str) -> ResolvedShare:
+async def _resolve_share_via_python(
+    share_url: str, cookie: str, *, target_name: str = ""
+) -> ResolvedShare:
     """Resolve a share with the pure-Python resolver."""
     from tianyi_share_resolver import resolve_share_result  # lazy import
 
-    result = await resolve_share_result(share_url, cookie)
+    result = await resolve_share_result(share_url, cookie, target_name=str(target_name or ""))
     if not isinstance(result, dict) or not result.get("ok"):
         message = str((result or {}).get("message") or (result or {}).get("error") or "分享解析失败")
         diagnostics = (result or {}).get("diagnostics")
@@ -1185,7 +1212,9 @@ async def _resolve_share_via_python(share_url: str, cookie: str) -> ResolvedShar
     return _build_resolved_share_from_payload(result.get("data"))
 
 
-async def _resolve_share_fallback(share_url: str, cookie: str) -> ResolvedShare:
+async def _resolve_share_fallback(
+    share_url: str, cookie: str, *, target_name: str = ""
+) -> ResolvedShare:
     """Dispatch share resolution according to FREEDECKCY_CLOUD_IMPL.
 
     auto: Python first, Node only when Python is unavailable or fails (read-only
@@ -1193,16 +1222,26 @@ async def _resolve_share_fallback(share_url: str, cookie: str) -> ResolvedShare:
     """
     impl = resolve_cloud_impl()
     if impl == "node":
+        if target_name:
+            return await _resolve_share_via_js(share_url, cookie, target_name=target_name)
         return await _resolve_share_via_js(share_url, cookie)
     if impl == "python":
+        if target_name:
+            return await _resolve_share_via_python(share_url, cookie, target_name=target_name)
         return await _resolve_share_via_python(share_url, cookie)
     try:
+        if target_name:
+            return await _resolve_share_via_python(share_url, cookie, target_name=target_name)
         return await _resolve_share_via_python(share_url, cookie)
     except (ImportError, ModuleNotFoundError) as exc:
         _LOGGER.warning("纯 Python 分享解析不可用，回退 Node: %s", exc)
+        if target_name:
+            return await _resolve_share_via_js(share_url, cookie, target_name=target_name)
         return await _resolve_share_via_js(share_url, cookie)
     except TianyiApiError as exc:
         _LOGGER.info("纯 Python 分享解析失败，尝试 Node 只读兜底: %s", exc)
+        if target_name:
+            return await _resolve_share_via_js(share_url, cookie, target_name=target_name)
         return await _resolve_share_via_js(share_url, cookie)
 
 async def resolve_share(
@@ -1477,7 +1516,9 @@ async def resolve_share(
         if not share_id:
             js_error = ""
             try:
-                js_resolved = await _resolve_share_fallback(share_url, cookie)
+                js_resolved = await _resolve_share_fallback(
+                    share_url, cookie, target_name=target_name
+                )
                 _append_attempt(
                     attempts,
                     step="local_fallback",
@@ -1505,7 +1546,18 @@ async def resolve_share(
 
             detail = _extract_api_error(check_payload) or _extract_api_error(info_payload)
             message = "分享解析失败：未获取shareId"
-            if detail:
+            need_access_code = str(
+                _get_json_value(info_payload, "needAccessCode", "needAccesscode") or ""
+            ).strip().lower() in {"1", "true"}
+            check_rejected = isinstance(check_payload, dict) and check_payload.get("success") is False
+            if need_access_code or check_rejected:
+                # 现网 needAccessCode=1 的分享在不带/带错提取码时仍返回 res_code=0，
+                # 只是没有 shareId/checkAccessCode success=false；给出可操作提示。
+                if pwd:
+                    message = "解析失败：提取码错误或分享已失效，请检查 ?pwd= 后重试"
+                else:
+                    message = "解析失败：该分享需要提取码，请补充 ?pwd= 后重试"
+            elif detail and detail != "code=0, msg=成功":
                 message = f"{message}（{detail}）"
             elif last_share_error:
                 message = f"{message}（{last_share_error}）"
@@ -1618,7 +1670,9 @@ async def resolve_share(
                     list_payload = await _request_list_payload(retry_params, step_name="list_share_dir_retry_root")
                 except TianyiApiError as second_error:
                     try:
-                        js_resolved = await _resolve_share_fallback(share_url, cookie)
+                        js_resolved = await _resolve_share_fallback(
+                            share_url, cookie, target_name=target_name
+                        )
                         _append_attempt(
                             attempts,
                             step="local_fallback_on_list_error",
@@ -1659,7 +1713,9 @@ async def resolve_share(
                     ) from second_error
             else:
                 try:
-                    js_resolved = await _resolve_share_fallback(share_url, cookie)
+                    js_resolved = await _resolve_share_fallback(
+                        share_url, cookie, target_name=target_name
+                    )
                     _append_attempt(
                         attempts,
                         step="local_fallback_on_list_error",
@@ -1699,14 +1755,34 @@ async def resolve_share(
                     diagnostics={"share_code": share_code, "share_url": share_url, "attempts": attempts},
                 ) from first_error
 
-        def _parse_files(payload: Dict[str, object]) -> List[ResolvedFile]:
+        def _relative_path(parent: str, name: str) -> str:
+            """拼出相对分享根目录的展示路径（无前导 /，不引入 ..）。"""
+            parent_clean = str(parent or "").replace("\\", "/").strip("/")
+            name_clean = str(name or "").replace("\\", "/").strip("/")
+            if not parent_clean:
+                return name_clean
+            if not name_clean:
+                return parent_clean
+            return f"{parent_clean}/{name_clean}"
+
+        def _parse_files(payload: Dict[str, object], folder_path: str = "") -> List[ResolvedFile]:
+            """解析 listShareDir 响应：fileList 是文件、folderList 才是子目录。
+
+            现网实测 folderList 行的字段只有 id/name/...（没有 isFolder），且与 fileList
+            分列两个数组；旧实现只读 fileList 会漏掉所有子目录。这里两者都收：
+            - 文件：is_folder=False，path/folder_path 记录相对路径；
+            - 目录：is_folder=True，size=0，保留条目供调用方按目录目标收集后代。
+            """
             file_list_ao = _find_nested_value(payload, "fileListAO")
-            rows: object = file_list_ao.get("fileList") if isinstance(file_list_ao, dict) else None
-            if not isinstance(rows, list):
-                rows = _find_nested_value(payload, "fileList", "files", "rows", "list")
+            file_rows: object = file_list_ao.get("fileList") if isinstance(file_list_ao, dict) else None
+            folder_rows: object = file_list_ao.get("folderList") if isinstance(file_list_ao, dict) else None
+            if not isinstance(file_rows, list):
+                file_rows = _find_nested_value(payload, "fileList", "files", "rows", "list")
+            if not isinstance(folder_rows, list):
+                folder_rows = _find_nested_value(payload, "folderList")
             parsed: List[ResolvedFile] = []
-            if isinstance(rows, list):
-                for row in rows:
+            if isinstance(file_rows, list):
+                for row in file_rows:
                     if not isinstance(row, dict):
                         continue
                     file_id = _get_json_value(row, "id", "fileId")
@@ -1715,90 +1791,90 @@ async def resolve_share(
                     name = _get_json_value(row, "name", "fileName") or f"file-{file_id}"
                     size = _parse_int(row.get("size", row.get("fileSize", 0)), 0)
                     folder = str(row.get("isFolder", "")).lower() in {"1", "true"}
-                    parsed.append(ResolvedFile(file_id=file_id, name=name, size=size, is_folder=folder))
+                    parsed.append(
+                        ResolvedFile(
+                            file_id=file_id,
+                            name=name,
+                            size=size,
+                            is_folder=folder,
+                            path=_relative_path(folder_path, name),
+                            folder_path=folder_path,
+                        )
+                    )
+            if isinstance(folder_rows, list):
+                for row in folder_rows:
+                    if not isinstance(row, dict):
+                        continue
+                    folder_id = _get_json_value(row, "id", "fileId", "folderId")
+                    if not folder_id:
+                        continue
+                    name = _get_json_value(row, "name", "fileName") or f"folder-{folder_id}"
+                    parsed.append(
+                        ResolvedFile(
+                            file_id=folder_id,
+                            name=name,
+                            size=0,
+                            is_folder=True,
+                            path=_relative_path(folder_path, name),
+                            folder_path=folder_path,
+                        )
+                    )
             return parsed
 
-        files = _parse_files(list_payload)
-
+        root_items = _parse_files(list_payload)
         wanted_name = os.path.basename(str(target_name or "").replace("\\", "/")).strip().lower()
-        seen_file_ids = {file_item.file_id for file_item in files}
+        files: List[ResolvedFile] = []
+        seen_ids: set = set()
+        visited_folders: set = set()
+        pending_folders: List[ResolvedFile] = []
+        folder_errors: List[str] = []
+        listed_dirs = 0
+        found_target = False
+        subtree_folder: Optional[ResolvedFile] = None
+        subtree_mode = False
+        page_limit = max(1, int(max_pages))
+
         def _looks_like_folder(file_item: ResolvedFile) -> bool:
             if file_item.is_folder:
                 return True
+            # 兼容旧响应：目录混在 fileList 里且没有 isFolder 标记。
             name = str(file_item.name or "")
             return int(file_item.size or 0) <= 0 and not os.path.splitext(name)[1]
 
-        pending_folders = [file_item for file_item in files if _looks_like_folder(file_item)]
-        if not wanted_name and any(not _looks_like_folder(file_item) for file_item in files):
-            pending_folders = []
-        visited_folders = set()
-        listed_dirs = 0
-        found_target = False
-        folder_errors: List[str] = []
-        while pending_folders and listed_dirs < 120 and not found_target:
-            folder = pending_folders.pop(0)
-            if folder.file_id in visited_folders:
-                continue
-            visited_folders.add(folder.file_id)
-            listed_dirs += 1
-            page_num = 1
-            while page_num <= max(1, int(max_pages)):
-                folder_params = dict(params)
-                root_listing = listed_dirs == 1
-                folder_params.update(
-                    {
-                        "fileId": (root_file_id or share_id) if root_listing else folder.file_id,
-                        "shareDirFileId": (root_file_id or share_id) if root_listing else folder.file_id,
-                        "isFolder": "true",
-                        "pageNum": str(page_num),
-                        "pageSize": "60",
-                        "orderBy": "lastOpTime",
-                        "descending": "true",
-                    }
-                )
-                try:
-                    folder_payload = await _request_list_payload(folder_params, step_name=f"list_folder_{listed_dirs}_page_{page_num}")
-                except TianyiApiError as folder_error:
-                    folder_errors.append(f"{folder.name}: {folder_error}")
-                    break
-                children = _parse_files(folder_payload)
-                if not children:
-                    break
-                fresh = [child for child in children if child.file_id not in seen_file_ids]
-                if not fresh:
-                    break
-                for child in fresh:
-                    files.append(child)
-                    seen_file_ids.add(child.file_id)
-                    if _looks_like_folder(child):
-                        pending_folders.append(child)
-                    elif wanted_name and os.path.basename(str(child.name or "")).lower() == wanted_name:
-                        found_target = True
-                if found_target or len(children) < 60:
-                    break
-                page_num += 1
+        def _matches_target(file_item: ResolvedFile) -> bool:
+            if not wanted_name:
+                return False
+            return os.path.basename(str(file_item.name or "")).lower() == wanted_name
 
-        if not files and root_file_id:
-            files.append(
-                ResolvedFile(
-                    file_id=root_file_id,
-                    name=_get_json_value(info_payload, "name", "fileName") or "single-file",
-                    size=_parse_int(info_payload.get("size", info_payload.get("fileSize", 0)), 0),
-                    is_folder=False,
-                )
-            )
+        def _register(items: List[ResolvedFile], *, allow_target: bool) -> None:
+            """登记一批目录项，并把新目录排进 BFS 队列。"""
+            nonlocal found_target, subtree_folder
+            for item in items:
+                if item.file_id in seen_ids:
+                    continue
+                seen_ids.add(item.file_id)
+                files.append(item)
+                is_dir = _looks_like_folder(item)
+                if allow_target and _matches_target(item) and not found_target:
+                    found_target = True
+                    if is_dir:
+                        # 目标本身是目录（如 PS3 openpath=CH097）：只展开该目录子树。
+                        subtree_folder = item
+                        continue
+                if is_dir:
+                    pending_folders.append(item)
 
-        wanted = os.path.basename(str(target_name or "").replace("\\", "/")).strip().lower()
-        if wanted:
-            seen_ids = {file_item.file_id for file_item in files}
+        _register(root_items, allow_target=True)
+        if subtree_folder is not None:
+            subtree_mode = True
+            pending_folders.clear()
+            pending_folders.append(subtree_folder)
+
+        # 根目录分页：fileList 与 folderList 都按页返回；无 target（PC 全量）时也要翻完。
+        # 第 1 页不足 60 条时无需再发第 2 页请求（单文件/小分享不增加额外 RTT）。
+        if not found_target and len(root_items) >= 60:
             page_num = 2
-            while page_num <= max(1, int(max_pages)):
-                if any(
-                    not file_item.is_folder
-                    and os.path.basename(str(file_item.name or "")).lower() == wanted
-                    for file_item in files
-                ):
-                    break
+            while page_num <= page_limit:
                 page_params = dict(params)
                 page_params["pageNum"] = str(page_num)
                 try:
@@ -1808,15 +1884,85 @@ async def resolve_share(
                     )
                 except TianyiApiError:
                     break
-                page_files = _parse_files(page_payload)
-                if not page_files:
+                page_items = _parse_files(page_payload)
+                if not page_items:
                     break
-                fresh = [file_item for file_item in page_files if file_item.file_id not in seen_ids]
-                if not fresh:
+                before = len(seen_ids)
+                _register(page_items, allow_target=True)
+                if subtree_folder is not None and not subtree_mode:
+                    subtree_mode = True
+                    pending_folders.clear()
+                    pending_folders.append(subtree_folder)
                     break
-                files.extend(fresh)
-                seen_ids.update(file_item.file_id for file_item in fresh)
+                if found_target and subtree_folder is None:
+                    break
+                if len(seen_ids) == before or len(page_items) < 60:
+                    break
                 page_num += 1
+
+        # 递归展开子目录：listShareDir 的 fileId/shareDirFileId 必须用目录自身 id
+        # （根目录用 root_file_id）；误用 shareId 会得到 400 FileNotFound。
+        while pending_folders and listed_dirs < 120:
+            if found_target and subtree_folder is None:
+                break
+            folder = pending_folders.pop(0)
+            if folder.file_id in visited_folders:
+                continue
+            visited_folders.add(folder.file_id)
+            listed_dirs += 1
+            page_num = 1
+            while page_num <= page_limit:
+                folder_params = dict(params)
+                folder_params.update(
+                    {
+                        "fileId": folder.file_id,
+                        "shareDirFileId": folder.file_id,
+                        "isFolder": "true",
+                        "pageNum": str(page_num),
+                        "pageSize": "60",
+                        "orderBy": "lastOpTime",
+                        "descending": "true",
+                    }
+                )
+                try:
+                    folder_payload = await _request_list_payload(
+                        folder_params,
+                        step_name=f"list_folder_{listed_dirs}_page_{page_num}",
+                    )
+                except TianyiApiError as folder_error:
+                    folder_errors.append(f"{folder.name}: {folder_error}")
+                    break
+                children = _parse_files(folder_payload, folder.path)
+                if not children:
+                    break
+                before = len(seen_ids)
+                _register(children, allow_target=not subtree_mode)
+                if subtree_folder is not None and not subtree_mode:
+                    subtree_mode = True
+                    pending_folders.clear()
+                    pending_folders.append(subtree_folder)
+                    break
+                if found_target and subtree_folder is None:
+                    break
+                if len(seen_ids) == before or len(children) < 60:
+                    break
+                page_num += 1
+
+        leaf_count = sum(1 for item in files if not _looks_like_folder(item))
+        folders_truncated = bool(pending_folders) and listed_dirs >= 120
+
+        if not files and root_file_id and not is_folder:
+            root_name = _get_json_value(info_payload, "name", "fileName") or "single-file"
+            files.append(
+                ResolvedFile(
+                    file_id=root_file_id,
+                    name=root_name,
+                    size=_parse_int(info_payload.get("size", info_payload.get("fileSize", 0)), 0),
+                    is_folder=False,
+                    path=root_name,
+                    folder_path="",
+                )
+            )
 
     return ResolvedShare(
         share_code=share_code,
@@ -1828,6 +1974,8 @@ async def resolve_share(
             "pending_folders": len(pending_folders),
             "wanted": wanted_name,
             "folder_errors": folder_errors[:5],
+            "folder_files": leaf_count,
+            "folders_truncated": folders_truncated,
         },
     )
 
@@ -1870,9 +2018,16 @@ async def fetch_access_token(cookie: str) -> str:
 
 
 def _extract_access_token(url: str) -> str:
-    """从 URL 查询参数提取 accessToken。"""
+    """从 URL 查询参数（或 hash 片段）提取 accessToken。"""
     parsed = urlparse(url)
-    return (parse_qs(parsed.query or "").get("accessToken", [""])[0] or "").strip()
+    token = (parse_qs(parsed.query or "").get("accessToken", [""])[0] or "").strip()
+    if token:
+        return token
+    fragment = str(parsed.fragment or "")
+    if "accessToken=" in fragment:
+        fragment_query = fragment.split("?", 1)[-1]
+        return (parse_qs(fragment_query).get("accessToken", [""])[0] or "").strip()
+    return ""
 
 
 async def fetch_download_url(
@@ -1938,7 +2093,19 @@ async def fetch_download_url(
             direct_url = _get_json_value(data, "fileDownloadUrl", "downloadUrl", "url")
 
     if not direct_url:
-        raise TianyiApiError("未获取到可用直链，请检查登录态或分享权限")
+        preview = _short_text(json.dumps(payload, ensure_ascii=False), 280)
+        api_error = _extract_api_error(payload)
+        if is_login_rejected_error(preview) or is_login_rejected_error(api_error):
+            raise TianyiApiError(
+                "天翼下载直链请求被拒绝：登录状态可能已失效，请重新扫码登录天翼云盘后重试",
+                diagnostics={"body_preview": preview[:200]},
+            )
+        if api_error == "code=0":
+            api_error = ""
+        message = "未获取到可用直链，请检查登录态或分享权限"
+        if api_error:
+            message = f"{message}（{api_error}）"
+        raise TianyiApiError(message)
     return direct_url
 
 

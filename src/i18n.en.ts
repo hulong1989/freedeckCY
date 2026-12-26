@@ -568,7 +568,13 @@ const EN_BASE: Record<string, string> = {
   "备份包不含封面缓存元数据，恢复后按需重建": "The bundle has no cover-cache metadata; it will be rebuilt on demand after restoring",
   "封面缓存元数据未包含在备份中（include_covers=False）": "Cover-cache metadata was not included in this backup (include_covers=False)",
   "云存档索引未包含在备份中（include_cloud_index=False）": "Cloud-save index was not included in this backup (include_cloud_index=False)",
-  "未在 path_map 中匹配": "Not matched by path_map"
+  "未在 path_map 中匹配": "Not matched by path_map",
+  "扫码状态查询失败，正在重试...": "QR status check failed; retrying...",
+  "扫码会话已失效，请重新获取二维码": "The QR session has expired; get a new QR code",
+  "取消中...": "Cancelling...",
+  "打开二维码链接": "Open QR code link",
+  "扫码登录天翼云盘": "Scan QR Code to Sign In to Tianyi Cloud Drive",
+  "取消百度扫码超时": "Cancelling Baidu QR sign-in timed out"
 };
 
 export const EN: Record<string, string> = { ...EN_BASE, ...EN_MISSING };

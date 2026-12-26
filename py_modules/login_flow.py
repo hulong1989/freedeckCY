@@ -41,6 +41,8 @@ from xunlei_client import (
     check_xunlei_health,
     normalize_authorization,
     normalize_cookie,
+    refresh_xunlei_access_token,
+    xunlei_login_state_snapshot,
 )
 
 # 天翼扫码登录会话超时 / HTTP 超时 / Cookie 采集超时上下限（秒）。
@@ -115,6 +117,52 @@ def _qr_public_payload(result: Mapping[str, Any]) -> Dict[str, Any]:
     }
 
 
+# 二维码图片的魔数 → MIME。远端 Content-Type 经常把 PNG 标成 image/jpeg，
+# 这里按字节纠正；也兼容远端直接带 charset 等参数（aiohttp web.Response 会拒绝）。
+_IMAGE_MAGIC_PREFIXES = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+)
+
+
+def _sniff_image_content_type(body: bytes, declared: str = "") -> str:
+    """返回二维码图片的正确 Content-Type：优先按魔数，无法识别时回退声明的 image/*。"""
+    raw = bytes(body or b"")
+    for prefix, content_type in _IMAGE_MAGIC_PREFIXES:
+        if raw.startswith(prefix):
+            return content_type
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image/webp"
+    declared_main = str(declared or "").split(";", 1)[0].strip().lower()
+    if declared_main.startswith("image/") and len(declared_main) > len("image/"):
+        return declared_main
+    return "application/octet-stream"
+
+
+def _baidu_qr_generation(service: Any) -> int:
+    """百度扫码会话代号：cancel/clear 自增即可让在途 poll 放弃写 store。"""
+    return int(getattr(service, "_baidu_qr_generation", 0) or 0)
+
+
+def _bump_baidu_qr_generation(service: Any) -> int:
+    value = _baidu_qr_generation(service) + 1
+    service._baidu_qr_generation = value
+    return value
+
+
+def _provider_qr_generation(service: Any, provider: str) -> int:
+    """夸克/迅雷扫码会话代号：cancel 自增让在途 poll 放弃写 store。"""
+    return int(getattr(service, f"_{provider}_qr_generation", 0) or 0)
+
+
+def _bump_provider_qr_generation(service: Any, provider: str) -> int:
+    value = _provider_qr_generation(service, provider) + 1
+    setattr(service, f"_{provider}_qr_generation", value)
+    return value
+
+
 class LoginFlowMixin:
     """登录编排；由 TianyiService 继承。"""
 
@@ -183,6 +231,9 @@ class LoginFlowMixin:
     async def start_baidu_qr_login(self) -> Dict[str, Any]:
         """百度网页版扫码：返回二维码 data URL。"""
         async with self._baidu_qr_lock:
+            # 每次 start 都开启新代号并丢弃旧会话：本次失败时也不留下旧 sign 被继续轮询。
+            generation = _bump_baidu_qr_generation(self)
+            self._baidu_qr_session = {}
             config.logger.info("Baidu QR start requested")
             try:
                 qr = await asyncio.wait_for(request_qr(), timeout=12)
@@ -201,6 +252,8 @@ class LoginFlowMixin:
             qr_data_url = ""
             if raw:
                 qr_data_url = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
+            if generation != _baidu_qr_generation(self):
+                raise TianyiApiError("百度扫码登录已取消，请重新获取二维码")
             self._baidu_qr_session = {
                 "sign": qr["sign"],
                 "imgurl": qr.get("imgurl", ""),
@@ -218,6 +271,7 @@ class LoginFlowMixin:
     async def poll_baidu_qr_login(self) -> Dict[str, Any]:
         """轮询百度扫码状态；确认后写入 BDUSS/Cookie。"""
         async with self._baidu_qr_lock:
+            generation = _baidu_qr_generation(self)
             session = dict(self._baidu_qr_session or {})
             if not session:
                 return {"stage": "idle", "message": "未开始扫码登录", **self._baidu_web_login_payload()}
@@ -229,6 +283,10 @@ class LoginFlowMixin:
                 timeout=8.0,
                 cookies=session.get("cookies") if isinstance(session.get("cookies"), dict) else None,
             )
+            if generation != _baidu_qr_generation(self):
+                # cancel/clear（不等待锁）已生效：放弃本次结果，不写 store。
+                self._baidu_qr_session = {}
+                return {"stage": "idle", "message": "已取消百度扫码登录", **self._baidu_web_login_payload()}
             stage = str(result.get("status", "") or "")
             if stage == "scanned":
                 return {"stage": "scanned", "message": "已扫码，请在手机上确认登录", **self._baidu_web_login_payload()}
@@ -247,6 +305,10 @@ class LoginFlowMixin:
             except BaiduQrError as exc:
                 self._baidu_qr_session = {}
                 return {"stage": "failed", "message": str(exc), **self._baidu_web_login_payload()}
+            if generation != _baidu_qr_generation(self):
+                # 换 Cookie 期间用户取消/退出：不落盘，避免取消后又被登录。
+                self._baidu_qr_session = {}
+                return {"stage": "idle", "message": "已取消百度扫码登录", **self._baidu_web_login_payload()}
             self.store.baidu_login.cookie = str(login.get("cookie", "") or "")
             self.store.baidu_login.user_account = str(login.get("user_account", "") or "")
             self.store.baidu_login.updated_at = _now_wall_ts()
@@ -256,11 +318,16 @@ class LoginFlowMixin:
             return {"stage": "success", "message": "百度网盘登录成功", **self._baidu_web_login_payload()}
 
     async def cancel_baidu_qr_login(self) -> Dict[str, Any]:
-        async with self._baidu_qr_lock:
-            self._baidu_qr_session = {}
+        # 不等待 _baidu_qr_lock：在途 poll 可能正卡在 8s 长轮询/换 Cookie；自增代号并清
+        # 会话后立即返回，在途 poll 返回时发现代号变化会放弃写 store，不会被取消后登录。
+        _bump_baidu_qr_generation(self)
+        self._baidu_qr_session = {}
         return {"stage": "idle", "message": "已取消百度扫码登录"}
 
     async def clear_baidu_login(self) -> Dict[str, Any]:
+        # 清登录态时一并作废扫码会话（含在途 poll），避免旧二维码把刚清掉的 Cookie 写回。
+        _bump_baidu_qr_generation(self)
+        self._baidu_qr_session = {}
         self.store.baidu_login.cookie = ""
         self.store.baidu_login.user_account = ""
         self.store.baidu_login.updated_at = _now_wall_ts()
@@ -301,10 +368,21 @@ class LoginFlowMixin:
         """校验夸克网盘登录态（只返回账号/容量摘要，不返回 Cookie）。"""
         cookie = str(self.store.quark_login.cookie or "").strip()
         health = await check_quark_health(cookie)
+        # check_quark_health 内部的 _CookieState 会吸收服务端轮换的 __puus 等；
+        # 私有键只在 login_flow 这里消费，不进入 RPC 返回（避免把 Cookie 透给前端）。
+        raw_updates = health.pop("_credentials_updated", None) if isinstance(health, dict) else None
         ok = bool(health.get("ok"))
         user = str(health.get("user") or "").strip()
+        changed = False
+        if ok and isinstance(raw_updates, Mapping):
+            updated_cookie = str(raw_updates.get("cookie") or "").strip()
+            if updated_cookie and updated_cookie != self.store.quark_login.cookie:
+                self.store.quark_login.cookie = updated_cookie
+                changed = True
         if cookie and ok and user and user != self.store.quark_login.user_account:
             self.store.quark_login.user_account = user
+            changed = True
+        if changed:
             self.store.quark_login.updated_at = _now_wall_ts()
             await asyncio.to_thread(self.store.save)
             self._invalidate_panel_cache(all_data=True)
@@ -342,6 +420,7 @@ class LoginFlowMixin:
     async def poll_quark_qr_login(self) -> Dict[str, Any]:
         """轮询夸克扫码状态；成功时把 Cookie/昵称写入 store.quark_login。"""
         async with _qr_lock(self, "_quark_qr_lock"):
+            generation = _provider_qr_generation(self, "quark")
             session = getattr(self, "_quark_qr_session", None)
             if not isinstance(session, QuarkQrSession) or not session.started:
                 return {
@@ -356,6 +435,20 @@ class LoginFlowMixin:
                 }
             result = _qr_public_payload(await session.poll())
             if result["stage"] == "success":
+                if generation != _provider_qr_generation(self, "quark"):
+                    # 换票期间用户点了取消：丢弃这次凭据，避免取消后又被登录。
+                    session.take_credentials()
+                    await session.close()
+                    return {
+                        **self._quark_login_payload(),
+                        "provider": PROVIDER_QUARK,
+                        "stage": "idle",
+                        "message": "已取消夸克扫码登录",
+                        "qr_svg": "",
+                        "account": "",
+                        "expires_at": 0,
+                        "poll_interval": 1.8,
+                    }
                 credentials = session.take_credentials()
                 state = self.store.quark_login
                 state.cookie = str(credentials.get("cookie") or "").strip()
@@ -370,6 +463,9 @@ class LoginFlowMixin:
 
     async def cancel_quark_qr_login(self) -> Dict[str, Any]:
         """取消夸克扫码会话（幂等，不修改已保存的登录态）。"""
+        # 先自增代号（不等锁）：在途 poll 可能正卡在换票/接口超时上，返回后看到代号
+        # 变化会放弃写 store；随后再等锁调用 session.cancel() 收尾/关 HTTP 会话。
+        _bump_provider_qr_generation(self, "quark")
         async with _qr_lock(self, "_quark_qr_lock"):
             session = getattr(self, "_quark_qr_session", None)
             if isinstance(session, QuarkQrSession):
@@ -427,6 +523,10 @@ class LoginFlowMixin:
         state.authorization = normalized_auth
         state.cookie = normalized_cookie
         state.user_account = str(user_account or "").strip()
+        # 手动保存的新凭据不再属于旧的 refresh_token 账号：必须清掉旧 refresh 和
+        # expires_at，否则 health/fetch 会拿旧 refresh 刷出旧账号的 authorization。
+        state.refresh_token = ""
+        state.expires_at = 0
         state.updated_at = _now_wall_ts()
         await asyncio.to_thread(self.store.save)
         self._invalidate_panel_cache(all_data=True)
@@ -438,27 +538,83 @@ class LoginFlowMixin:
     async def check_xunlei_login_health(self) -> Dict[str, Any]:
         """校验迅雷网盘登录凭据（只返回状态摘要，不返回 Authorization/Cookie）。"""
         state = self.store.xunlei_login
+        snapshot = xunlei_login_state_snapshot(state)
+        authorization = str(state.authorization or "")
+        cookie = str(state.cookie or "")
+        refresh_token = str(state.refresh_token or "").strip()
+        refresh_error = ""
+        if refresh_token:
+            # 先刷新 access_token（轮换后的 refresh_token 必须立即落盘，哪怕后续健康检查失败）；
+            # 刷新失败仍用旧 Authorization 探测一次，避免网络抖动被误报成登录失效。
+            try:
+                refreshed = await refresh_xunlei_access_token(refresh_token)
+            except Exception as exc:
+                refresh_error = str(exc)
+            else:
+                if xunlei_login_state_snapshot(state) != snapshot:
+                    # 刷新期间用户手动保存/登出/重新扫码：旧 refresh 的结果必须丢弃，
+                    # 不能覆盖新凭据；下面改用当前 store 凭据做健康检查。
+                    config.logger.info("迅雷凭据在健康检查刷新期间被修改，丢弃旧刷新结果")
+                else:
+                    new_auth = str(refreshed.get("authorization") or "").strip()
+                    new_refresh = str(refreshed.get("refresh_token") or refresh_token).strip()
+                    new_expires = _safe_int(refreshed.get("expires_at"), 0)
+                    changed = False
+                    if new_auth and new_auth != state.authorization:
+                        state.authorization = new_auth
+                        authorization = new_auth
+                        changed = True
+                    if new_refresh and new_refresh != state.refresh_token:
+                        state.refresh_token = new_refresh
+                        changed = True
+                    if new_expires and new_expires != state.expires_at:
+                        state.expires_at = new_expires
+                        changed = True
+                    if changed:
+                        state.updated_at = _now_wall_ts()
+                        await asyncio.to_thread(self.store.save)
+                        self._invalidate_panel_cache(all_data=True)
+                    snapshot = xunlei_login_state_snapshot(state)
+        if xunlei_login_state_snapshot(state) != snapshot:
+            # 刷新（含失败）期间 store 已被改动：重新读当前凭据再探测。
+            authorization = str(state.authorization or "")
+            cookie = str(state.cookie or "")
+            refresh_error = ""
+            snapshot = xunlei_login_state_snapshot(state)
+        health_snapshot = snapshot
         health = await check_xunlei_health(
-            str(state.authorization or ""),
-            str(state.cookie or ""),
+            authorization,
+            cookie,
         )
         ok = bool(health.get("ok"))
         user = str(health.get("user") or "").strip()
-        if ok and user and user != state.user_account:
+        if (
+            xunlei_login_state_snapshot(state) == health_snapshot
+            and ok
+            and user
+            and user != state.user_account
+        ):
             state.user_account = user
             state.updated_at = _now_wall_ts()
             await asyncio.to_thread(self.store.save)
             self._invalidate_panel_cache(all_data=True)
+        message = str(health.get("message") or "")
+        error = str(health.get("error") or "")
+        if not ok and refresh_error:
+            suffix = f"；access_token 刷新失败：{refresh_error}"
+            message = f"{message or '迅雷网盘登录校验失败'}{suffix}"
+            error = error or refresh_error
         return {
             "ok": ok,
             "stage": str(health.get("stage") or ("ok" if ok else "error")),
-            "message": str(health.get("message") or ""),
-            "error": str(health.get("error") or ""),
+            "message": message,
+            "error": error,
             "user": user or str(state.user_account or ""),
             "user_account": str(state.user_account or ""),
             "has_authorization": bool(str(state.authorization or "").strip()),
             "has_cookie": bool(str(state.cookie or "").strip()),
             "logged_in": bool(state.logged_in),
+            "expires_at": _safe_int(state.expires_at, 0),
         }
 
     async def clear_xunlei_login(self) -> Dict[str, Any]:
@@ -469,6 +625,7 @@ class LoginFlowMixin:
         state.cookie = ""
         state.refresh_token = ""
         state.user_account = ""
+        state.expires_at = 0
         state.updated_at = _now_wall_ts()
         await asyncio.to_thread(self.store.save)
         self._invalidate_panel_cache(all_data=True)
@@ -485,6 +642,7 @@ class LoginFlowMixin:
     async def poll_xunlei_qr_login(self) -> Dict[str, Any]:
         """轮询迅雷扫码状态；成功时把 Authorization/refresh_token 写入 store。"""
         async with _qr_lock(self, "_xunlei_qr_lock"):
+            generation = _provider_qr_generation(self, "xunlei")
             session = getattr(self, "_xunlei_qr_session", None)
             if not isinstance(session, XunleiQrSession) or not session.started:
                 return {
@@ -499,10 +657,25 @@ class LoginFlowMixin:
                 }
             result = _qr_public_payload(await session.poll())
             if result["stage"] == "success":
+                if generation != _provider_qr_generation(self, "xunlei"):
+                    # 换 token/资料期间用户点了取消：丢弃凭据，不写 store。
+                    session.take_credentials()
+                    await session.close()
+                    return {
+                        **self._xunlei_login_payload(),
+                        "provider": PROVIDER_XUNLEI,
+                        "stage": "idle",
+                        "message": "已取消迅雷扫码登录",
+                        "qr_svg": "",
+                        "account": "",
+                        "expires_at": 0,
+                        "poll_interval": 1.8,
+                    }
                 credentials = session.take_credentials()
                 state = self.store.xunlei_login
                 state.authorization = str(credentials.get("authorization") or "").strip()
                 state.refresh_token = str(credentials.get("refresh_token") or "").strip()
+                state.expires_at = _safe_int(credentials.get("expires_at"), 0)
                 state.user_account = str(credentials.get("user_account") or "").strip()
                 state.updated_at = _now_wall_ts()
                 await asyncio.to_thread(self.store.save)
@@ -518,6 +691,7 @@ class LoginFlowMixin:
 
     async def cancel_xunlei_qr_login(self) -> Dict[str, Any]:
         """取消迅雷扫码会话（幂等，不修改已保存的登录态）。"""
+        _bump_provider_qr_generation(self, "xunlei")
         async with _qr_lock(self, "_xunlei_qr_lock"):
             session = getattr(self, "_xunlei_qr_session", None)
             if isinstance(session, XunleiQrSession):
@@ -1094,6 +1268,9 @@ class LoginFlowMixin:
                     expires_at=expires_at,
                     diagnostics=poll_diag,
                 )
+                # 该终态无法在本会话内继续：与 expired/failed 一样关掉上下文，避免
+                # aiohttp ClientSession 泄漏，也让后续 poll 不再拿到旧二维码状态。
+                await self._close_qr_login_context_locked()
                 return dict(self._qr_login_state)
 
             if status_code in QR_STATUS_WAITING:
@@ -1176,11 +1353,11 @@ class LoginFlowMixin:
             async with client.get(image_remote_url, headers=headers) as resp:
                 if resp.status >= 400:
                     raise TianyiApiError(f"二维码图片获取失败 status={resp.status}")
-                content_type = str(resp.headers.get("Content-Type", "image/jpeg") or "image/jpeg")
+                declared_content_type = str(resp.headers.get("Content-Type", "") or "")
                 body = await resp.read()
                 if not body:
                     raise TianyiApiError("二维码图片为空，请刷新二维码")
-                return body, content_type
+                return body, _sniff_image_content_type(body, declared_content_type)
 
     async def start_login_capture(self, timeout_seconds: int = CAPTURE_DEFAULT_TIMEOUT_SECONDS) -> Dict[str, Any]:
         """启动自动 Cookie 采集流程。"""

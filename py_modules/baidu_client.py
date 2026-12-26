@@ -283,6 +283,15 @@ def _baidu_token_error_hint(errno: int) -> str:
     return _BAIDU_TOKEN_ERRNO_HINTS.get(int(errno), f"百度网盘接口返回未知错误（errno={int(errno)}）")
 
 
+def _baidu_error_detail(errno: int, show_msg: str = "") -> str:
+    """拼装网盘接口错误：保留上游提示，并为常见登录/风控 errno 追加上下文提示。"""
+    message = str(show_msg or "").strip()
+    hint = _BAIDU_TOKEN_ERRNO_HINTS.get(int(errno))
+    if message and hint and message != hint:
+        return f"{message}；{hint}"
+    return message or hint or "unknown"
+
+
 def _extract_bdstoken_from_html(text: str) -> str:
     """从 pan 首页 HTML / 内嵌 JSON 中兜底提取 bdstoken。"""
     raw = str(text or "")
@@ -296,6 +305,44 @@ def _extract_bdstoken_from_html(text: str) -> str:
             token = str(match.group(1) or "").strip()
             if token:
                 return token
+    return ""
+
+
+_PAN_HOME_PAGES = ("https://pan.baidu.com/disk/main", "https://pan.baidu.com/disk/home")
+
+
+async def _fetch_bdstoken_from_home_pages(
+    session: aiohttp.ClientSession,
+    *,
+    headers: Optional[Dict[str, str]] = None,
+) -> str:
+    """从 pan 首页 HTML 兜底提取 bdstoken。
+
+    `/disk/home` 在无有效登录态/页面改版时会 302 到登录页并返回 405（实测），
+    当前可用的首页是 `/disk/main`（实测 200 且包含 bdstoken 字段）；两个都试，
+    只有 2xx 且确实解析到非空 token 才采用。
+    """
+    merged_headers = {
+        "User-Agent": _UA,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "Referer": "https://pan.baidu.com/",
+    }
+    for name, value in (headers or {}).items():
+        if str(name or "").strip() and str(value or "").strip():
+            merged_headers[str(name)] = str(value)
+    for url in _PAN_HOME_PAGES:
+        try:
+            async with session.get(url, headers=merged_headers) as response:
+                status = int(getattr(response, "status", 0) or 0)
+                if status >= 400:
+                    continue
+                page_text = await response.text()
+        except Exception:
+            continue
+        token = _extract_bdstoken_from_html(page_text)
+        if token:
+            return token
     return ""
 
 
@@ -1066,7 +1113,12 @@ async def fetch_baidu_download_url(cookie: str, ctx: Dict[str, Any], file_id: st
 
     # 参考 freedeck-go：转存目标可以直接由文件名确定，避免异步 task 不返回 to 时找不到路径。
     safe_file_name = os.path.basename(str(file_name or "").replace("\\", "/")).strip()
-    target_path = f"/FreedeckTmp/{safe_file_name}" if safe_file_name else ""
+    # 重试/补下路径可能没有传 file_name（旧调用方或历史任务）；此时沿用任务
+    # share_ctx 里上次保存的转存路径，避免异步 transfer 不返回 to 时“缺少目标路径”。
+    cached_transfer_path = str(
+        ctx.get("baidu_transfer_path") or ctx.get("_last_transfer_to_path") or ""
+    ).strip()
+    target_path = f"/FreedeckTmp/{safe_file_name}" if safe_file_name else cached_transfer_path
 
     timeout = aiohttp.ClientTimeout(total=30)
     headers = {
@@ -1197,15 +1249,13 @@ async def fetch_baidu_download_url(cookie: str, ctx: Dict[str, Any], file_id: st
             bdstoken = str(tpl_result.get("bdstoken") or "").strip()
         if not bdstoken:
             # 接口偶发/字段变更时，用 pan 首页 HTML 兜底；登录失效时这里也拿不到 token。
-            try:
-                async with session.get(
-                    "https://pan.baidu.com/disk/home",
-                    headers={**headers, "Referer": "https://pan.baidu.com/", "Accept": "text/html,application/xhtml+xml"},
-                ) as page_resp:
-                    page_text = await page_resp.text()
-                bdstoken = _extract_bdstoken_from_html(page_text)
-            except Exception:
-                bdstoken = ""
+            bdstoken = await _fetch_bdstoken_from_home_pages(
+                session,
+                headers={
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Referer": "https://pan.baidu.com/",
+                },
+            )
         if not bdstoken:
             hint = _baidu_token_error_hint(tpl_errno) if tpl_errno else "缺少 bdstoken"
             raise BaiduApiError(
@@ -1288,7 +1338,7 @@ async def fetch_baidu_download_url(cookie: str, ctx: Dict[str, Any], file_id: st
             if transfer_errno != 0:
                 show_msg = str(transfer_payload.get("show_msg") or transfer_payload.get("err_msg") or "").strip()
                 raise BaiduApiError(
-                    f"保存到网盘失败：{show_msg or 'unknown'}（errno={transfer_errno}）",
+                    f"保存到网盘失败：{_baidu_error_detail(transfer_errno, show_msg)}（errno={transfer_errno}）",
                     diagnostics={"stage": "transfer", "file_id": file_id, "ctx": ctx, "payload": transfer_payload},
                 )
 
@@ -1404,7 +1454,7 @@ async def fetch_baidu_download_url(cookie: str, ctx: Dict[str, Any], file_id: st
         if fm_errno != 0:
             show_msg = str(filemetas_payload.get("errmsg") or filemetas_payload.get("show_msg") or "").strip()
             raise BaiduApiError(
-                f"获取直链失败：{show_msg or 'unknown'}（errno={fm_errno}）",
+                f"获取直链失败：{_baidu_error_detail(fm_errno, show_msg)}（errno={fm_errno}）",
                 diagnostics={"stage": "filemetas", "file_id": file_id, "ctx": ctx, "payload": filemetas_payload},
             )
 
@@ -1806,16 +1856,34 @@ async def delete_baidu_home_file(*, cookie: str, path: str) -> bool:
     connector = aiohttp.TCPConnector(ssl=ssl_context)
     async with aiohttp.ClientSession(timeout=timeout, headers=headers, connector=connector) as session:
         session.cookie_jar.update_cookies(cookie_dict, response_url=URL("https://pan.baidu.com/"))
-        async with session.get(
-            "https://pan.baidu.com/api/gettemplatevariable",
-            params={"fields": json.dumps(["bdstoken"], ensure_ascii=False)},
-        ) as resp:
-            tpl = await resp.json(content_type=None)
-        if int((tpl or {}).get("errno", 0) or 0) != 0:
-            raise BaiduApiError("删除百度临时文件失败：无法获取 bdstoken", diagnostics={"stage": "delete_token", "payload": tpl})
-        bdstoken = str(((tpl or {}).get("result") or {}).get("bdstoken") or "").strip()
+        tpl: Dict[str, Any] = {}
+        try:
+            async with session.get(
+                "https://pan.baidu.com/api/gettemplatevariable",
+                params={"fields": json.dumps(["bdstoken"], ensure_ascii=False)},
+            ) as resp:
+                if int(getattr(resp, "status", 0) or 0) < 400:
+                    tpl = await resp.json(content_type=None)
+                else:
+                    await resp.text()
+        except Exception:
+            tpl = {}
+        tpl_errno = int((tpl or {}).get("errno", 0) or 0)
+        bdstoken = ""
+        tpl_result = (tpl or {}).get("result")
+        if tpl_errno == 0 and isinstance(tpl_result, dict):
+            bdstoken = str(tpl_result.get("bdstoken") or "").strip()
         if not bdstoken:
-            raise BaiduApiError("删除百度临时文件失败：bdstoken 为空", diagnostics={"stage": "delete_token"})
+            # 与 fetch_baidu_download_url 一致：接口偶发/字段变更时用首页 HTML 兜底。
+            bdstoken = await _fetch_bdstoken_from_home_pages(session)
+            if bdstoken:
+                tpl_errno = 0
+        if not bdstoken:
+            hint = _baidu_token_error_hint(tpl_errno) if tpl_errno else "缺少 bdstoken"
+            raise BaiduApiError(
+                f"删除百度临时文件失败：{hint}（errno={tpl_errno}）",
+                diagnostics={"stage": "delete_token", "payload": tpl},
+            )
         async with session.post(
             "https://pan.baidu.com/api/filemanager",
             params={
@@ -1913,23 +1981,33 @@ async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
         vip_type = int(user_payload.get("vip_type", 0) or 0)
         checks.append({"id": "user", "label": "账号信息", "status": "ok", "detail": user_name or "已登录"})
 
+        token_error = ""
         try:
             token_payload = await get_json(
                 "https://pan.baidu.com/api/gettemplatevariable",
                 {"fields": json.dumps(["bdstoken"], ensure_ascii=False)},
             )
             token_errno = int(token_payload.get("errno", 0) or 0)
-            bdstoken = str(((token_payload.get("result") or {}).get("bdstoken")) if isinstance(token_payload.get("result"), dict) else "").strip()
+            token_result = token_payload.get("result")
+            bdstoken = str(token_result.get("bdstoken") or "").strip() if isinstance(token_result, dict) else ""
         except BaiduApiError as exc:
             token_errno = -1
             bdstoken = ""
-            checks.append({"id": "bdstoken", "label": "bdstoken", "status": "fail", "detail": str(exc)})
+            token_error = str(exc)
+        if not bdstoken:
+            # 与下载/清理链路一致：gettemplatevariable 偶发失败时用首页 HTML 兜底。
+            fallback_token = await _fetch_bdstoken_from_home_pages(session)
+            if fallback_token:
+                bdstoken = fallback_token
+                token_errno = 0
+        if bdstoken:
+            checks.append({"id": "bdstoken", "label": "bdstoken", "status": "ok", "detail": "获取成功"})
         else:
             checks.append({
                 "id": "bdstoken",
                 "label": "bdstoken",
-                "status": "ok" if (token_errno == 0 and bdstoken) else "fail",
-                "detail": "获取成功" if (token_errno == 0 and bdstoken) else f"获取失败 errno={token_errno}",
+                "status": "fail",
+                "detail": token_error or f"获取失败 errno={token_errno}",
             })
 
         tmp_folder_ok = False

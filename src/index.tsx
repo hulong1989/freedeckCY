@@ -2527,6 +2527,11 @@ function TianyiToolsTab() {
         ] }));
     return (SP_JSX.jsxs(SP_JSX.Fragment, { children: [localImportSection, backupSection, emulatorSection, playtimeSection, queueSection] }));
 }
+// 百度网页扫码轮询：后端单次 poll 最坏为长轮询 8s + 换 BDUSS 16s（失败再走 urllib 15s）
+// + 补 pan STOKEN 8s auth hop（超时回退约 47s），前端 15s 超时会在后端已换到 Cookie 时
+// 提前判失败并丢掉成功态；留 70s 余量（含网络/事件循环抖动）。
+const BAIDU_QR_POLL_TIMEOUT_MS = 70000;
+const BAIDU_QR_POLL_FAILURE_LIMIT = 3;
 function SettingsPage() {
     const language = useLanguage();
     const [loading, setLoading] = SP_REACT.useState(true);
@@ -2562,8 +2567,12 @@ function SettingsPage() {
     const [baiduQrBusy, setBaiduQrBusy] = SP_REACT.useState(false);
     const [baiduHealth, setBaiduHealth] = SP_REACT.useState(null);
     const [checkingBaiduHealth, setCheckingBaiduHealth] = SP_REACT.useState(false);
-    const baiduQrPollBusyRef = SP_REACT.useRef(false);
+    const baiduQrPollBusySeqRef = SP_REACT.useRef(0);
     const baiduQrPollFailuresRef = SP_REACT.useRef(0);
+    const baiduQrSeqRef = SP_REACT.useRef(0);
+    const baiduQrStartBusyRef = SP_REACT.useRef(false);
+    const baiduQrWasLoggedInRef = SP_REACT.useRef(false);
+    const [openingTianyiLogin, setOpeningTianyiLogin] = SP_REACT.useState(false);
     const [baiduLogin, setBaiduLogin] = SP_REACT.useState(EMPTY_BAIDU_OPENAPI_STATE);
     const [baiduAppKey, setBaiduAppKey] = SP_REACT.useState("");
     const [baiduSecretKey, setBaiduSecretKey] = SP_REACT.useState("");
@@ -2691,6 +2700,34 @@ function SettingsPage() {
         setSplitDraft(Math.max(1, Math.min(64, Number(next.split_count || 16))));
         setCommunityNickname(String(next.community_nickname || ""));
     }, []);
+    const refreshLoginState = SP_REACT.useCallback(async () => {
+        try {
+            const result = await withTimeout(getTianyiPanelState(), PANEL_REQUEST_TIMEOUT_MS, "读取设置超时，请稍后重试");
+            if (result.status !== "success" || !result.data)
+                return;
+            // 只刷新登录态字段：从外链登录桥接页（Steam overlay）返回时更新账号区，
+            // 不动尚未保存的设置输入草稿。
+            setLogin(result.data.login || EMPTY_STATE.login);
+            setBaiduWebLogin(result.data.baidu_login || EMPTY_BAIDU_WEB_STATE);
+            setBaiduLogin(result.data.baidu_openapi_login || EMPTY_BAIDU_OPENAPI_STATE);
+        }
+        catch {
+            // 回到设置页时静默刷新；失败不打扰当前操作。
+        }
+    }, []);
+    SP_REACT.useEffect(() => {
+        const refreshOnReturn = () => {
+            if (document.hidden)
+                return;
+            void refreshLoginState();
+        };
+        window.addEventListener("focus", refreshOnReturn);
+        document.addEventListener("visibilitychange", refreshOnReturn);
+        return () => {
+            window.removeEventListener("focus", refreshOnReturn);
+            document.removeEventListener("visibilitychange", refreshOnReturn);
+        };
+    }, [refreshLoginState]);
     const refreshCloudSaveUploadStatus = SP_REACT.useCallback(async () => {
         const result = await withTimeout(getTianyiCloudSaveUploadStatus(), 10000, "读取云存档状态超时");
         if (result.status !== "success") {
@@ -2930,41 +2967,65 @@ function SettingsPage() {
         if (baiduQr.stage !== "waiting" && baiduQr.stage !== "scanned")
             return;
         let cancelled = false;
+        const seq = baiduQrSeqRef.current;
         const timer = window.setInterval(async () => {
-            if (cancelled || baiduQrPollBusyRef.current)
+            if (cancelled || seq !== baiduQrSeqRef.current)
                 return;
-            baiduQrPollBusyRef.current = true;
+            if (baiduQrPollBusySeqRef.current === seq)
+                return;
+            baiduQrPollBusySeqRef.current = seq;
             try {
-                const result = await withTimeout(pollBaiduQrLogin(), 15000, "轮询百度扫码状态超时");
-                if (cancelled)
+                const result = await withTimeout(pollBaiduQrLogin(), BAIDU_QR_POLL_TIMEOUT_MS, "轮询百度扫码状态超时");
+                if (cancelled || seq !== baiduQrSeqRef.current)
                     return;
                 if (result.status !== "success" || !result.data) {
                     throw new Error(result.message || "轮询百度扫码状态失败");
                 }
                 baiduQrPollFailuresRef.current = 0;
-                const next = result.data;
-                setBaiduQr(next);
+                let next = result.data;
+                if (next.stage === "idle") {
+                    // 成功后后端会清空扫码会话，下一次 poll 返回 idle。若上一次 success 响应
+                    // 因前端超时丢失，用 logged_in 从 false→true 的跳变恢复成功态。
+                    const account = String(next.user_account || next.account || "").trim();
+                    if (next.logged_in === true && !baiduQrWasLoggedInRef.current) {
+                        next = { ...next, stage: "success", user_account: account };
+                    }
+                    else {
+                        next = { ...next, stage: "failed", message: "扫码会话已失效，请重新获取二维码" };
+                    }
+                }
                 if (next.stage === "success") {
                     setBaiduWebLogin({
                         logged_in: true,
-                        user_account: String(next.user_account || ""),
+                        user_account: String(next.user_account || next.account || ""),
                         message: String(next.message || "已登录"),
                     });
                     toaster.toast({ title: "FreedeckCY", body: "百度网盘扫码登录成功" });
+                    // 先收起二维码会话（不用等 refreshSettings，避免旧代码里 cancelled 已置位
+                    // 导致 setBaiduQr(idle) 永远不执行、stage 卡在 success）。
+                    setBaiduQr({ stage: "idle" });
                     try {
                         await refreshSettings();
                     }
                     catch {
                         // 登录成功优先，设置刷新失败不覆盖成功状态。
                     }
-                    // 成功后收起二维码会话，避免「已登录」还停留在扫码成功状态。
-                    if (!cancelled)
-                        setBaiduQr({ stage: "idle" });
+                    return;
+                }
+                if (next.stage === "waiting" || next.stage === "scanned") {
+                    // 后端等待/已扫码的 poll 响应只带 stage/message，不带 start 返回的
+                    // qr_data_url/qrcode_url；整包替换会让二维码在第一次轮询后消失。
+                    setBaiduQr((current) => ({ ...current, ...next }));
+                }
+                else {
+                    setBaiduQr(next);
                 }
             }
             catch (error) {
+                if (cancelled || seq !== baiduQrSeqRef.current)
+                    return;
                 baiduQrPollFailuresRef.current += 1;
-                if (baiduQrPollFailuresRef.current >= 3 && !cancelled) {
+                if (baiduQrPollFailuresRef.current >= BAIDU_QR_POLL_FAILURE_LIMIT) {
                     setBaiduQr({
                         stage: "failed",
                         message: `扫码状态连续失败：${errorText(error)}`,
@@ -2972,7 +3033,8 @@ function SettingsPage() {
                 }
             }
             finally {
-                baiduQrPollBusyRef.current = false;
+                if (baiduQrPollBusySeqRef.current === seq)
+                    baiduQrPollBusySeqRef.current = 0;
             }
         }, Math.max(5, Number(baiduQr.interval || 5)) * 1000);
         return () => {
@@ -2981,9 +3043,12 @@ function SettingsPage() {
         };
     }, [baiduQr.stage, baiduQr.interval, refreshSettings]);
     const onStartBaiduQr = SP_REACT.useCallback(async () => {
-        if (baiduQrBusy)
+        if (baiduQrBusy || baiduQrStartBusyRef.current)
             return;
+        baiduQrStartBusyRef.current = true;
+        baiduQrSeqRef.current += 1;
         baiduQrPollFailuresRef.current = 0;
+        baiduQrWasLoggedInRef.current = Boolean(baiduWebLogin.logged_in);
         setBaiduQrBusy(true);
         setBaiduQr({ stage: "starting" });
         toaster.toast({ title: "FreedeckCY", body: "正在获取百度二维码..." });
@@ -3004,12 +3069,15 @@ function SettingsPage() {
             toaster.toast({ title: "FreedeckCY", body: message });
         }
         finally {
+            baiduQrStartBusyRef.current = false;
             setBaiduQrBusy(false);
         }
-    }, [baiduQrBusy]);
+    }, [baiduQrBusy, baiduWebLogin.logged_in]);
     const onCancelBaiduQr = SP_REACT.useCallback(async () => {
+        baiduQrSeqRef.current += 1;
+        baiduQrPollFailuresRef.current = 0;
         try {
-            await cancelBaiduQrLogin();
+            await withTimeout(cancelBaiduQrLogin(), 10000, "取消百度扫码超时");
         }
         catch {
             // 忽略取消失败。
@@ -3019,7 +3087,16 @@ function SettingsPage() {
     const onClearBaiduWeb = SP_REACT.useCallback(async () => {
         if (baiduQrBusy)
             return;
+        baiduQrSeqRef.current += 1;
+        baiduQrPollFailuresRef.current = 0;
         setBaiduQrBusy(true);
+        // 退出登录时同时取消仍可能有效的扫码会话，避免旧二维码继续换 Cookie。
+        try {
+            await cancelBaiduQrLogin();
+        }
+        catch {
+            // 取消失败不阻塞退出登录。
+        }
         try {
             const result = await withTimeout(clearBaiduLogin(), 15000, "退出百度网盘超时");
             if (result.status !== "success")
@@ -3717,6 +3794,24 @@ function SettingsPage() {
             setRollingBackCatalog(false);
         }
     }, [rollingBackCatalog, refreshSettings]);
+    const onOpenTianyiLogin = SP_REACT.useCallback(async () => {
+        if (openingTianyiLogin)
+            return;
+        setOpeningTianyiLogin(true);
+        try {
+            const result = await withTimeout(getTianyiLoginUrl(), 20000, "获取登录地址超时，请稍后重试");
+            if (result.status !== "success") {
+                throw new Error(describeOpenError(result, "获取登录地址失败"));
+            }
+            openExternalUrl(result.url || result.data?.url || "");
+        }
+        catch (error) {
+            toastError(error);
+        }
+        finally {
+            setOpeningTianyiLogin(false);
+        }
+    }, [openingTianyiLogin]);
     const tabs = SP_REACT.useMemo(() => [
         {
             id: "paths",
@@ -3753,9 +3848,9 @@ function SettingsPage() {
             title: "账号",
             content: (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(QuarkLoginSection, {}), SP_JSX.jsx(XunleiLoginSection, {}), SP_JSX.jsxs(DFL.PanelSection, { title: "社区", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.TextField, { label: "社区昵称", description: "发表评论时显示；留空使用匿名玩家", placeholder: "匿名玩家（留空）", value: communityNickname, onChange: (event) => setCommunityNickname(getTextFieldValue(event)) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => void onSaveCommunityNickname(), disabled: savingNickname || saving, children: savingNickname ? "保存中..." : "保存昵称" }) })] }), SP_JSX.jsxs(DFL.PanelSection, { title: "\u5929\u7FFC\u4E91\u8D26\u53F7", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: login.logged_in
                                         ? `当前已登录：${login.user_account || "未知账号"}`
-                                        : "当前未登录" }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: onClearLogin, disabled: clearingLogin || saving || !login.logged_in, children: clearingLogin ? "注销中..." : "注销天翼云账号" }) })] }), SP_JSX.jsxs(DFL.PanelSection, { title: "\u767E\u5EA6\u7F51\u76D8\uFF08\u626B\u7801\u767B\u5F55\uFF09", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: baiduWebLogin.logged_in
+                                        : "当前未登录" }) }), !login.logged_in ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => void onOpenTianyiLogin(), disabled: openingTianyiLogin, children: openingTianyiLogin ? "登录入口准备中..." : "扫码登录天翼云盘" }) })) : null, SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: onClearLogin, disabled: clearingLogin || saving || !login.logged_in, children: clearingLogin ? "注销中..." : "注销天翼云账号" }) })] }), SP_JSX.jsxs(DFL.PanelSection, { title: "\u767E\u5EA6\u7F51\u76D8\uFF08\u626B\u7801\u767B\u5F55\uFF09", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: baiduWebLogin.logged_in
                                         ? `已登录：${baiduWebLogin.user_account || "百度账号"}`
-                                        : "未登录（扫码后使用 BDUSS/Cookie，无需开放平台 App Key）" }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => void onCheckBaiduHealth(), disabled: checkingBaiduHealth || !baiduWebLogin.logged_in, children: checkingBaiduHealth ? "检查中..." : "检查登录状态" }) }), baiduHealth ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "4px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: [SP_JSX.jsx("div", { style: { color: baiduHealth.ok ? "#9fe6a8" : "#ffb4a8", fontWeight: 600 }, children: baiduHealth.message || "检查完成" }), ...(Array.isArray(baiduHealth.checks) ? baiduHealth.checks.map((check, index) => (SP_JSX.jsx("div", { style: { color: check.status === "fail" ? "#ffb4a8" : check.status === "warn" ? "#ffd479" : "#b9c9d8" }, children: `${check.label || check.id || "检查"}：${check.detail || ""}` }, `${check.id || "check"}-${index}`))) : [])] }) })) : null, baiduQr.stage === "failed" || baiduQr.stage === "expired" ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", color: "#ffb4a8", lineHeight: 1.5 }, children: baiduQr.message || "扫码失败，请重试" }) })) : null, baiduQr.stage === "waiting" || baiduQr.stage === "scanned" ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "8px", alignItems: "center" }, children: [baiduQr.qr_data_url ? (SP_JSX.jsx("img", { src: baiduQr.qr_data_url, alt: "\u767E\u5EA6\u626B\u7801\u767B\u5F55", style: { width: "180px", height: "180px", background: "#fff", padding: "8px", borderRadius: "8px" } })) : (SP_JSX.jsxs("div", { style: { fontSize: "12px" }, children: ["\u4E8C\u7EF4\u7801\u56FE\u7247\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u6253\u5F00\uFF1A", SP_JSX.jsx("div", { style: { wordBreak: "break-all" }, children: baiduQr.qrcode_url })] })), SP_JSX.jsx("div", { style: { fontSize: "12px" }, children: baiduQr.message || "请用百度 App 扫码" }), SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: onCancelBaiduQr, children: "\u53D6\u6D88\u626B\u7801" })] }) })) : (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: onStartBaiduQr, disabled: baiduQrBusy, children: baiduQrBusy ? "获取中..." : "扫码登录百度网盘" }) })), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: onClearBaiduWeb, disabled: baiduQrBusy || !baiduWebLogin.logged_in, children: "\u9000\u51FA\u767E\u5EA6\u7F51\u76D8" }) })] }), SP_JSX.jsxs(DFL.PanelSection, { title: "\u767E\u5EA6\u7F51\u76D8 OpenAPI\uFF08\u53EF\u9009\uFF0C\u9700\u5F00\u53D1\u8005\u8D44\u8D28\uFF09", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: baiduLogin.logged_in
+                                        : "未登录（扫码后使用 BDUSS/Cookie，无需开放平台 App Key）" }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => void onCheckBaiduHealth(), disabled: checkingBaiduHealth || !baiduWebLogin.logged_in, children: checkingBaiduHealth ? "检查中..." : "检查登录状态" }) }), baiduHealth ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "4px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: [SP_JSX.jsx("div", { style: { color: baiduHealth.ok ? "#9fe6a8" : "#ffb4a8", fontWeight: 600 }, children: baiduHealth.message || "检查完成" }), ...(Array.isArray(baiduHealth.checks) ? baiduHealth.checks.map((check, index) => (SP_JSX.jsx("div", { style: { color: check.status === "fail" ? "#ffb4a8" : check.status === "warn" ? "#ffd479" : "#b9c9d8" }, children: `${check.label || check.id || "检查"}：${check.detail || ""}` }, `${check.id || "check"}-${index}`))) : [])] }) })) : null, baiduQr.stage === "failed" || baiduQr.stage === "expired" ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", color: "#ffb4a8", lineHeight: 1.5 }, children: baiduQr.message || "扫码失败，请重试" }) })) : null, baiduQr.stage === "waiting" || baiduQr.stage === "scanned" ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "8px", alignItems: "center" }, children: [baiduQr.qr_data_url ? (SP_JSX.jsx("img", { src: baiduQr.qr_data_url, alt: "\u767E\u5EA6\u626B\u7801\u767B\u5F55", style: { width: "180px", height: "180px", background: "#fff", padding: "8px", borderRadius: "8px" } })) : (SP_JSX.jsxs("div", { style: { fontSize: "12px" }, children: ["\u4E8C\u7EF4\u7801\u56FE\u7247\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u6253\u5F00\uFF1A", SP_JSX.jsx("div", { style: { wordBreak: "break-all" }, children: baiduQr.qrcode_url })] })), !baiduQr.qr_data_url && baiduQr.qrcode_url ? (SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => openExternalUrl(String(baiduQr.qrcode_url || "")), children: "打开二维码链接" })) : null, SP_JSX.jsx("div", { style: { fontSize: "12px" }, children: baiduQr.message || "请用百度 App 扫码" }), SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: onCancelBaiduQr, children: "\u53D6\u6D88\u626B\u7801" })] }) })) : (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: onStartBaiduQr, disabled: baiduQrBusy, children: baiduQrBusy ? "获取中..." : "扫码登录百度网盘" }) })), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: onClearBaiduWeb, disabled: baiduQrBusy || !baiduWebLogin.logged_in, children: "\u9000\u51FA\u767E\u5EA6\u7F51\u76D8" }) })] }), SP_JSX.jsxs(DFL.PanelSection, { title: "\u767E\u5EA6\u7F51\u76D8 OpenAPI\uFF08\u53EF\u9009\uFF0C\u9700\u5F00\u53D1\u8005\u8D44\u8D28\uFF09", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: baiduLogin.logged_in
                                         ? `已授权：${baiduLogin.user_account || "百度账号"}`
                                         : baiduLogin.configured
                                             ? "已配置应用，待授权"
@@ -3797,8 +3892,10 @@ function SettingsPage() {
         },
     ], [
         clearingLogin,
+        openingTianyiLogin,
         login.logged_in,
         login.user_account,
+        onOpenTianyiLogin,
         onPickDownloadDir,
         onPickInstallDir,
         onUseStorage,
@@ -5182,12 +5279,27 @@ function CloudSaveRestoreConflictModal(props) {
                 ] }),
         ] }) }));
 }
+// QAM 原生扫码登录（夸克 / 迅雷）轮询参数。
+// 轮询超时必须覆盖后端成功换票的最坏耗时（夸克 ticket + account 两次 HTTP 各 12s，
+// 迅雷 token + 资料 5s），否则会在后端已登录成功时提前判失败并丢掉成功态。
+const QR_LOGIN_POLL_INTERVAL_MS = 1800;
+const QR_LOGIN_POLL_TIMEOUT_MS = 30000;
+const QR_LOGIN_POLL_FAILURE_LIMIT = 3;
+const QR_LOGIN_POLL_CONTINUE_STAGES = ["waiting", "scanned"];
+function isQrLoginPollingStage(stage) {
+    return QR_LOGIN_POLL_CONTINUE_STAGES.includes(String(stage || ""));
+}
 function QrLoginPanel({ appLabel, startCall, pollCall, cancelCall, onSuccess }) {
     const [qr, setQr] = SP_REACT.useState({ stage: "idle" });
     const [starting, setStarting] = SP_REACT.useState(false);
+    const [cancelling, setCancelling] = SP_REACT.useState(false);
     const [pollTick, setPollTick] = SP_REACT.useState(0);
-    const pollBusyRef = SP_REACT.useRef(false);
+    const pollBusySeqRef = SP_REACT.useRef(0);
     const pollSeqRef = SP_REACT.useRef(0);
+    const startBusyRef = SP_REACT.useRef(false);
+    const cancelBusyRef = SP_REACT.useRef(false);
+    const pollFailuresRef = SP_REACT.useRef(0);
+    const startedLoggedInRef = SP_REACT.useRef(false);
     const timerRef = SP_REACT.useRef(null);
     const mountedRef = SP_REACT.useRef(true);
     const stopPoll = SP_REACT.useCallback(() => {
@@ -5204,52 +5316,87 @@ function QrLoginPanel({ appLabel, startCall, pollCall, cancelCall, onSuccess }) 
         };
     }, [stopPoll]);
     const start = SP_REACT.useCallback(async () => {
-        if (starting)
+        // 用 ref 同步挡住连续双击（state 在两次 click 同一 tick 里还没刷新）。
+        if (startBusyRef.current || cancelBusyRef.current)
             return;
+        startBusyRef.current = true;
         setStarting(true);
         stopPoll();
-        pollSeqRef.current += 1;
+        const seq = ++pollSeqRef.current;
+        pollFailuresRef.current = 0;
+        startedLoggedInRef.current = false;
         setQr({ stage: "starting", message: "正在获取二维码..." });
         try {
             const result = await withTimeout(startCall({}), 25000, "获取二维码超时");
+            if (seq !== pollSeqRef.current || !mountedRef.current)
+                return;
             if (!result || result.status !== "success")
                 throw new Error((result && result.message) || "获取二维码失败");
             const data = (result.data && typeof result.data === "object") ? result.data : {};
-            if (!mountedRef.current)
-                return;
+            startedLoggedInRef.current = Boolean(data.logged_in);
             setQr({ ...data, stage: data.stage || "waiting" });
         }
         catch (err) {
-            if (!mountedRef.current)
+            if (seq !== pollSeqRef.current || !mountedRef.current)
                 return;
             setQr({ stage: "failed", message: errorText(err), qr_svg: "", account: "", expires_at: 0 });
         }
         finally {
-            if (mountedRef.current)
+            startBusyRef.current = false;
+            if (mountedRef.current && seq === pollSeqRef.current)
                 setStarting(false);
         }
-    }, [starting, startCall, stopPoll]);
+    }, [startCall, stopPoll]);
     const poll = SP_REACT.useCallback(async () => {
-        if (pollBusyRef.current)
-            return;
-        pollBusyRef.current = true;
+        // busy 按会话序号记录：旧会话的在飞 poll 不能挡住重新开始后的新会话轮询。
         const seq = pollSeqRef.current;
+        if (pollBusySeqRef.current === seq)
+            return;
+        pollBusySeqRef.current = seq;
         let next = null;
+        let failureDetail = "";
         try {
-            const result = await withTimeout(pollCall({}), 15000, "轮询扫码状态超时");
+            const result = await withTimeout(pollCall({}), QR_LOGIN_POLL_TIMEOUT_MS, "轮询扫码状态超时");
             if (result && result.status === "success" && result.data && typeof result.data === "object")
                 next = result.data;
+            else
+                failureDetail = String((result && result.message) || "").trim();
         }
-        catch {
-            next = null;
+        catch (err) {
+            failureDetail = errorText(err);
         }
-        pollBusyRef.current = false;
+        if (pollBusySeqRef.current === seq)
+            pollBusySeqRef.current = 0;
         if (!mountedRef.current || seq !== pollSeqRef.current)
             return;
         if (!next) {
-            setQr((current) => ({ ...current, stage: "failed", message: "扫码状态轮询失败，请重试", qr_svg: "" }));
-            setPollTick((value) => value + 1);
+            // 单次网络抖动/超时不清掉二维码：保留二维码并重试，连续失败达到阈值才终止。
+            pollFailuresRef.current += 1;
+            if (pollFailuresRef.current >= QR_LOGIN_POLL_FAILURE_LIMIT) {
+                setQr((current) => ({
+                    ...current,
+                    stage: "failed",
+                    message: `${"扫码状态轮询失败，请重试"}${failureDetail ? `（${failureDetail}）` : ""}`,
+                    qr_svg: "",
+                }));
+            }
+            else {
+                setQr((current) => ({ ...current, message: "扫码状态查询失败，正在重试..." }));
+                setPollTick((value) => value + 1);
+            }
             return;
+        }
+        pollFailuresRef.current = 0;
+        if (next.stage === "idle") {
+            // 后端在成功后会把会话置为未开始；若前端轮询恰好超时错过了 success 响应，
+            // 这里用 logged_in 从 false→true 的跳变恢复出成功态（已登录用户重扫时不误报）。
+            const account = String(next.account || next.user_account || "").trim();
+            if (next.logged_in === true && !startedLoggedInRef.current) {
+                next = { ...next, stage: "success", account, message: next.message && next.message !== "未登录" ? next.message : "扫码登录成功" };
+            }
+            else {
+                next = { ...next, stage: "failed", message: "扫码会话已失效，请重新获取二维码", qr_svg: "" };
+            }
         }
         setQr(next);
         setPollTick((value) => value + 1);
@@ -5257,24 +5404,36 @@ function QrLoginPanel({ appLabel, startCall, pollCall, cancelCall, onSuccess }) 
             void onSuccess();
     }, [onSuccess, pollCall]);
     const cancel = SP_REACT.useCallback(async () => {
+        if (cancelBusyRef.current || startBusyRef.current)
+            return;
+        cancelBusyRef.current = true;
+        setCancelling(true);
         stopPoll();
-        pollSeqRef.current += 1;
+        const seq = ++pollSeqRef.current;
+        pollFailuresRef.current = 0;
         try {
             await withTimeout(cancelCall({}), 10000, "取消扫码登录超时");
         }
         catch {
             // 取消 RPC 失败时本地状态仍然复位，避免卡在二维码弹层。
         }
-        if (!mountedRef.current)
-            return;
-        setQr({ stage: "idle" });
+        finally {
+            cancelBusyRef.current = false;
+            if (!mountedRef.current)
+                return;
+            setCancelling(false);
+            // 取消 RPC 在飞期间不允许新 start（按钮禁用 + ref 守卫），这里再按序号兜底，
+            // 避免迟到的取消结果把下一次 start 的二维码覆盖回 idle。
+            if (seq === pollSeqRef.current)
+                setQr({ stage: "idle" });
+        }
     }, [cancelCall, stopPoll]);
     SP_REACT.useEffect(() => {
-        if (qr.stage !== "waiting")
+        if (!isQrLoginPollingStage(qr.stage))
             return undefined;
         timerRef.current = setTimeout(() => {
             void poll();
-        }, 1800);
+        }, QR_LOGIN_POLL_INTERVAL_MS);
         return () => {
             if (timerRef.current) {
                 clearTimeout(timerRef.current);
@@ -5282,20 +5441,21 @@ function QrLoginPanel({ appLabel, startCall, pollCall, cancelCall, onSuccess }) 
             }
         };
     }, [qr.stage, pollTick, poll]);
-    const showQr = qr.stage === "waiting" || qr.stage === "starting";
-    const active = qr.stage === "waiting" || qr.stage === "starting" || qr.stage === "success";
+    const showQr = isQrLoginPollingStage(qr.stage);
+    const active = showQr || qr.stage === "starting";
     return (SP_JSX.jsxs(SP_JSX.Fragment, { children: [
             SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: "8px", flexWrap: "wrap" }, children: [
-                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void start(), disabled: starting, style: { width: "auto", minWidth: "100px" }, children: starting ? "获取中..." : "扫码登录" }),
-                        active ? SP_JSX.jsx(DFL.DialogButton, { onClick: () => void cancel(), disabled: starting, style: { width: "auto", minWidth: "80px" }, children: "取消扫码登录" }) : null,
+                        SP_JSX.jsx(DFL.DialogButton, { onClick: () => void start(), disabled: starting || cancelling, style: { width: "auto", minWidth: "100px" }, children: starting ? "获取中..." : "扫码登录" }),
+                        active ? SP_JSX.jsx(DFL.DialogButton, { onClick: () => void cancel(), disabled: starting || cancelling, style: { width: "auto", minWidth: "80px" }, children: cancelling ? "取消中..." : "取消扫码登录" }) : null,
                     ] }) }),
             SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "11px", lineHeight: 1.5, opacity: 0.78 }, children: `使用手机${appLabel}扫描二维码登录；扫码失败时仍可手动填写下方登录凭据。` }) }),
+            qr.stage === "starting" ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, opacity: 0.82 }, children: qr.message || "正在获取二维码..." }) })) : null,
             showQr ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", alignItems: "center", gap: "8px", width: "100%" }, children: [
                         qr.qr_svg ? (SP_JSX.jsx("img", { src: qr.qr_svg, alt: "扫码登录二维码", style: { width: "200px", height: "200px", background: "#fff", padding: "8px", borderRadius: "8px" } })) : (SP_JSX.jsx("div", { style: { fontSize: "12px", color: "#ffb4a8" }, children: "二维码生成失败，请重试" })),
                         SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, textAlign: "center" }, children: qr.message || "请使用手机 App 扫码登录" }),
                         qr.expires_at ? (SP_JSX.jsx("div", { style: { fontSize: "11px", opacity: 0.7 }, children: `有效期至 ${formatDateTimeText(new Date(Number(qr.expires_at) * 1000))}` })) : null,
                     ] }) })) : null,
-            qr.stage === "success" ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#9fe6a8", wordBreak: "break-word" }, children: qr.message || "扫码登录成功" }) })) : null,
+            qr.stage === "success" ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#9fe6a8", wordBreak: "break-word" }, children: `${qr.message || "扫码登录成功"}${qr.account ? ` · ${qr.account}` : ""}` }) })) : null,
             qr.stage === "expired" || qr.stage === "denied" || qr.stage === "failed" ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5, color: "#ffb4a8", wordBreak: "break-word" }, children: qr.message || "扫码登录失败，请重试" }) })) : null,
         ] }));
 }
@@ -13342,6 +13502,10 @@ function TaskCenterPanel(props) {
     const hasAnyTask = activeViews.length > 0 || failedViews.length > 0 || recentViews.length > 0 || totalCount > 0;
     return (SP_JSX.jsxs("div", { className: "fdc-task-center", children: [SP_JSX.jsxs("div", { className: "fdc-task-summary", children: [SP_JSX.jsxs("span", { className: "fdc-task-chip fdc-task-chip-active", children: [SP_JSX.jsx("span", { children: "进行中" }), SP_JSX.jsx("span", { className: "fdc-task-chip-count", children: activeCount })] }), SP_JSX.jsxs("span", { className: "fdc-task-chip fdc-task-chip-failed", children: [SP_JSX.jsx("span", { children: "失败" }), SP_JSX.jsx("span", { className: "fdc-task-chip-count", children: failedCount })] }), SP_JSX.jsxs("span", { className: "fdc-task-chip fdc-task-chip-done", children: [SP_JSX.jsx("span", { children: "已完成" }), SP_JSX.jsx("span", { className: "fdc-task-chip-count", children: completeCount })] }), SP_JSX.jsx("span", { className: "fdc-task-summary-meta", children: generatedText ? `共 ${totalCount} 个任务 · 更新于 ${generatedText}` : `共 ${totalCount} 个任务` })] }), SP_JSX.jsxs(DFL.Focusable, { className: "fdc-task-bulk", "flow-children": "row", children: [SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => props.onBulk("pause"), disabled: busy || downloadingCount + queuedCount === 0, children: props.bulkBusy === "pause" ? "暂停中..." : "全部暂停" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => props.onBulk("resume"), disabled: busy || pausedCount === 0, children: props.bulkBusy === "resume" ? "继续中..." : "全部继续" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-button", onClick: () => props.onBulk("retry"), disabled: busy || failedCount === 0, children: props.bulkBusy === "retry" ? "重试中..." : "全部重试" })] }), props.error ? (SP_JSX.jsxs("div", { className: "fdc-task-error-box", children: [SP_JSX.jsx("span", { className: "fdc-task-error-text", children: `读取任务中心失败：${props.error}` }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-chip", onClick: () => props.onRetry(), disabled: Boolean(props.loading), children: "重试" })] })) : null, !data && !props.error ? (SP_JSX.jsx("div", { className: "fdc-task-loading", children: "读取任务中心..." })) : null, activeViews.length > 0 ? (SP_JSX.jsxs("section", { className: "fdc-task-section", children: [SP_JSX.jsxs("div", { className: "fdc-task-section-head", children: [SP_JSX.jsx("div", { className: "fdc-task-section-title", children: "进行中的任务" }), SP_JSX.jsx("div", { className: "fdc-task-section-count", children: `${activeViews.length} 个` })] }), SP_JSX.jsx("div", { className: "fdc-task-list", children: activeViews.map((view, index) => renderActiveRow(view, index)) })] })) : null, failedViews.length > 0 ? (SP_JSX.jsxs("section", { className: "fdc-task-section", children: [SP_JSX.jsxs("div", { className: "fdc-task-section-head", children: [SP_JSX.jsx("div", { className: "fdc-task-section-title", children: "失败的任务" }), SP_JSX.jsx("div", { className: "fdc-task-section-count", children: `${failedViews.length} 个` })] }), SP_JSX.jsx("div", { className: "fdc-task-list", children: failedViews.map((view, index) => renderFailedRow(view, index)) })] })) : null, recentViews.length > 0 ? (SP_JSX.jsxs("section", { className: "fdc-task-section", children: [SP_JSX.jsxs("div", { className: "fdc-task-section-head", children: [SP_JSX.jsx("div", { className: "fdc-task-section-title", children: "最近任务" }), SP_JSX.jsx(DFL.DialogButton, { className: "fdc-chip", onClick: () => setRecentOpen((value) => !value), children: recentOpen ? "收起最近任务" : `展开最近任务 (${recentViews.length})` })] }), recentOpen ? (SP_JSX.jsx("div", { className: "fdc-task-recent", children: recentViews.map((view, index) => renderRecentRow(view, index)) })) : null] })) : null, data && !hasAnyTask ? (SP_JSX.jsx("div", { className: "fdc-task-empty", children: "当前没有进行中的任务" })) : null] }));
 }
+// 天翼 resolver 可能 BFS 多目录（最多 120 目录 × 40 页），且 start_install 会重新 resolve；
+// prepare / start 的前端超时须留足余量，避免后端仍在创建任务时前端提前 toast 失败。
+const TIANYI_INSTALL_PREPARE_TIMEOUT_MS = 90000;
+const TIANYI_INSTALL_START_TIMEOUT_MS = 120000;
 function LibraryPage({ onClose }) {
     const [tab, setTab] = SP_REACT.useState("catalog");
     const [filtersOpen, setFiltersOpen] = SP_REACT.useState(false);
@@ -14074,7 +14238,7 @@ function LibraryPage({ onClose }) {
         if (!beginBusy(item.game_id))
             return;
         try {
-            const result = await withTimeout(prepareTianyiInstall({ game_id: item.game_id }), 30000, "生成安装计划超时");
+            const result = await withTimeout(prepareTianyiInstall({ game_id: item.game_id }), TIANYI_INSTALL_PREPARE_TIMEOUT_MS, "生成安装计划超时");
             if (result.status !== "success" || !result.data) {
                 throw new Error(result.message || "生成安装计划失败");
             }
@@ -14102,14 +14266,19 @@ function LibraryPage({ onClose }) {
                     `${emulatorText}${setupText}${preflightWarning}`, strOKButtonText: preflightWarning ? "仍然下载" : "开始下载", strCancelButtonText: "\u53D6\u6D88", onOK: () => {
                     void (async () => {
                         try {
-                            const started = await withTimeout(startTianyiInstall({ game_id: item.game_id }), 30000, "启动安装超时");
+                            const started = await withTimeout(startTianyiInstall({ game_id: item.game_id }), TIANYI_INSTALL_START_TIMEOUT_MS, "启动安装超时");
                             if (started.status !== "success") {
                                 throw new Error(started.message || "启动安装失败");
                             }
                             toaster.toast({ title: "FreedeckCY", body: "已加入下载队列，可在插件主页查看任务进度" });
+                            // 让任务页签/顶部任务数尽快反映新任务（任务页签本身也会 1.5s 轮询）。
+                            void loadTasks(true);
                         }
                         catch (error) {
                             toastError(error);
+                            // 超时不代表后端没建任务：静默刷新任务列表，用户仍可在「任务」页签
+                            // 查看/手动刷新（loadTasks 的 silent 模式不置灰页面）。
+                            void loadTasks(true);
                         }
                     })();
                 }, onCancel: () => { } }));
@@ -14120,7 +14289,7 @@ function LibraryPage({ onClose }) {
         finally {
             endBusy();
         }
-    }, [beginBusy, endBusy]);
+    }, [beginBusy, endBusy, loadTasks]);
     const onLaunchInstalled = SP_REACT.useCallback(async (item) => {
         if (!beginBusy(item.game_id))
             return;

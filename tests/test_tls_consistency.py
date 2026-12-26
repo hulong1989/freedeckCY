@@ -118,14 +118,14 @@ def test_baidu_urllib_cert_failure_does_not_auto_downgrade(monkeypatch):
     monkeypatch.delenv("FREEDECK_BAIDU_INSECURE_TLS", raising=False)
     calls: list = []
 
-    def _fake_fetch(url, params=None, *, timeout=15.0, insecure=False):
-        calls.append(bool(insecure))
+    def _fake_fetch(url, params=None, *, timeout=15.0, insecure=False, cookies=None):
+        calls.append((bool(insecure), dict(cookies or {})))
         raise ssl.SSLCertVerificationError("certificate verify failed")
 
     monkeypatch.setattr(baidu_qr, "_urllib_fetch", _fake_fetch)
     with pytest.raises(ssl.SSLCertVerificationError):
         baidu_qr._urllib_get_text("https://passport.baidu.com/x")
-    assert calls == [False]
+    assert calls == [(False, {})]
 
 
 def test_source_downgrade_paths_are_env_gated():

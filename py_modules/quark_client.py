@@ -35,10 +35,13 @@ QUARK_CLIENT_REV = "2026-12-11.1"
 
 # 分享页 Referer，夸克接口对 Referer/Origin 有校验。
 QUARK_REFERER = "https://pan.quark.cn/"
-# 夸克 PC 网页端 Chrome UA（不要带 Electron/quark-cloud-drive 标记，分享接口更稳）。
+# 夸克 PC 客户端 UA：`file/download` 会按 UA 分档——网页浏览器 UA 会被当游客档，
+# 大文件（约 >50MB）恒回 23018「download file size limit」，登录后也拿不到直链。
+# 官方 PC 客户端 UA（LinkSwift / kownload / ym-pan 同口径）实测可取 96MB 文件直链。
 QUARK_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    "(KHTML, like Gecko) quark-cloud-drive/3.20.0 Chrome/112.0.5615.165 "
+    "Electron/24.1.3.8 Safari/537.36 Channel/pckk_other_ch"
 )
 
 # 夸克网盘域名：
@@ -87,7 +90,7 @@ _TASK_POLL_INTERVAL = 0.4
 
 # 响应中会轮换的 Cookie 名称（__puus 最关键）。
 _ROTATING_COOKIE_NAMES = frozenset(
-    {"__puus", "__pus", "__uid", "__kps", "__ktd", "__ft", "__kp"}
+    {"__puus", "__pus", "__uid", "__kps", "__ktd", "__ft", "__kp", "ctoken"}
 )
 _COOKIE_UPDATE_KEY = "_cookie_updates"
 
@@ -100,6 +103,10 @@ _QUARK_SHARE_HOSTS = (
     "quark.cn",
     "www.quark.cn",
 )
+# 分享 token/detail 沿用 drive-h 优先的既有顺序；转存（save）按多数实测实现
+# （quark-auto-save / ym-pan）走 drive-pc 优先，失败再回退其它域。
+_SHARE_API_HOST_ORDER: Tuple[str, ...] = (QUARK_SHARE_HOST, QUARK_FALLBACK_SHARE_HOST, QUARK_DRIVE_HOST)
+_SAVE_API_HOST_ORDER: Tuple[str, ...] = (QUARK_DRIVE_HOST, QUARK_SHARE_HOST, QUARK_FALLBACK_SHARE_HOST)
 _PWD_ID_RE = re.compile(r"^[A-Za-z0-9]{4,64}$")
 _PASSCODE_RE = re.compile(r"^[A-Za-z0-9]{1,16}$")
 
@@ -761,10 +768,11 @@ async def _request_share_api(
     params: Optional[Mapping[str, Any]] = None,
     json: Optional[Mapping[str, Any]] = None,
     timeout: Optional[float] = None,
+    hosts: Optional[Tuple[str, ...]] = None,
 ) -> Dict[str, Any]:
     """分享接口请求：drive-h 优先，接口不存在时回退 drive.quark.cn / drive-pc。"""
     last_error: Optional[QuarkApiError] = None
-    for host in (QUARK_SHARE_HOST, QUARK_FALLBACK_SHARE_HOST, QUARK_DRIVE_HOST):
+    for host in tuple(hosts or _SHARE_API_HOST_ORDER):
         url = _api_url(host, path)
         try:
             return await _call_api(
@@ -960,16 +968,58 @@ async def walk_quark_share_files(
     return result
 
 
+async def _fetch_share_detail_all(
+    cookie_state: _CookieState,
+    *,
+    pwd_id: str,
+    stoken: str,
+    pdir_fid: str,
+    page_size: int,
+    page_limit: int,
+) -> Tuple[List[Dict[str, Any]], int, int]:
+    """拉完指定分享目录的全部页，返回 (原始条目, _total, 请求页数)。"""
+    raw: List[Dict[str, Any]] = []
+    total = 0
+    pages = 0
+    while pages < page_limit:
+        page = pages + 1
+        entries, metadata = await _fetch_share_detail_page(
+            cookie_state,
+            pwd_id=pwd_id,
+            stoken=stoken,
+            page=page,
+            page_size=page_size,
+            pdir_fid=str(pdir_fid or "0"),
+        )
+        pages += 1
+        total = _as_int(metadata.get("_total"), total)
+        if not entries:
+            break
+        raw.extend(entries)
+        if total > 0 and len(raw) >= total:
+            break
+        if len(entries) < page_size and total <= 0:
+            break
+    return raw, total, pages
+
+
 async def resolve_quark_share(
     share_url: str,
     cookie: str = "",
     *,
     max_pages: int = _SHARE_MAX_PAGES,
     page_size: int = _SHARE_PAGE_SIZE,
+    max_depth: int = 8,
+    max_files: int = 1000,
 ) -> Tuple[ResolvedShare, Dict[str, Any]]:
     """解析夸克分享链接，返回 (ResolvedShare, share_ctx)。
 
     - 先取分享 token（stoken），再按页拉取 sharepage/detail，直到达到 total 或空页；
+    - **递归展开文件夹**：很多人分享的是「根目录一个文件夹」，只列根目录会导致
+      install_flow 找不到非 folder 文件、下载必报「不支持直接下载文件夹」。
+      展开后的 `resolved.files` 同时保留 folder 条目和后代 file 条目（对齐 Xunlei），
+      每条带 `path`（相对路径）与 `folder_path`（父目录），`share_ctx["files"]` 里
+      另有 `relative_path`；
     - share_ctx 供 fetch_quark_download_url/cleanup_quark_transfer 复用，
       包含 provider/pwd_id/passcode/stoken/save_dir_fid/files/saved_fids。
     """
@@ -981,43 +1031,78 @@ async def resolve_quark_share(
 
     effective_page_size = max(1, min(_as_int(page_size, _SHARE_PAGE_SIZE), 200))
     page_limit = max(1, _as_int(max_pages, _SHARE_MAX_PAGES))
-    raw_files: List[Dict[str, Any]] = []
-    total = 0
-    pages = 0
-    while pages < page_limit:
-        page = pages + 1
-        entries, metadata = await _fetch_share_detail_page(
-            cookie_state,
-            pwd_id=pwd_id,
-            stoken=stoken,
-            page=page,
-            page_size=effective_page_size,
-        )
-        pages += 1
-        total = _as_int(metadata.get("_total"), total)
-        if not entries:
-            break
-        raw_files.extend(entries)
-        if total > 0 and len(raw_files) >= total:
-            break
-        if len(entries) < effective_page_size and total <= 0:
-            break
+    depth_limit = max(0, _as_int(max_depth, 8))
+    entry_limit = max(1, _as_int(max_files, 1000))
+
+    raw_files, root_total, pages = await _fetch_share_detail_all(
+        cookie_state,
+        pwd_id=pwd_id,
+        stoken=stoken,
+        pdir_fid="0",
+        page_size=effective_page_size,
+        page_limit=page_limit,
+    )
 
     if not raw_files:
         raise QuarkApiError(
             "分享文件列表为空（链接可能已失效、被取消或没有文件）",
             stage="share_detail",
-            diagnostics={"stage": "share_detail", "pwd_id": pwd_id, "pages": pages, "total": total},
+            diagnostics={"stage": "share_detail", "pwd_id": pwd_id, "pages": pages, "total": root_total},
         )
 
-    normalized = [_normalize_share_file(item) for item in raw_files]
-    normalized = [item for item in normalized if item["fid"]]
-    if not normalized:
+    root_entries = [_normalize_share_file(item) for item in raw_files]
+    root_entries = [item for item in root_entries if item["fid"]]
+    if not root_entries:
         raise QuarkApiError(
             "分享文件列表解析失败（缺少有效 fid）",
             stage="share_detail",
             diagnostics={"stage": "share_detail", "pwd_id": pwd_id, "pages": pages, "raw_count": len(raw_files)},
         )
+    for item in root_entries:
+        item["path"] = item["file_name"]
+        item["folder_path"] = ""
+        item["depth"] = 0
+
+    all_entries: List[Dict[str, Any]] = list(root_entries)
+    truncated = False
+    seen_folders = {item["fid"] for item in root_entries if item["is_folder"]}
+    visited_dirs: set = set()
+    queue: List[Tuple[str, str, int]] = [
+        (item["fid"], f"{item['file_name']}/", 1)
+        for item in root_entries
+        if item["is_folder"] and depth_limit > 0
+    ]
+    while queue and len(all_entries) < entry_limit:
+        pdir_fid, folder_path, depth = queue.pop(0)
+        if pdir_fid in visited_dirs:
+            continue
+        visited_dirs.add(pdir_fid)
+        children_raw, _child_total, child_pages = await _fetch_share_detail_all(
+            cookie_state,
+            pwd_id=pwd_id,
+            stoken=stoken,
+            pdir_fid=pdir_fid,
+            page_size=effective_page_size,
+            page_limit=page_limit,
+        )
+        pages += child_pages
+        for raw in children_raw:
+            child = _normalize_share_file(raw)
+            if not child["fid"]:
+                continue
+            child["path"] = f"{folder_path}{child['file_name']}"
+            child["folder_path"] = folder_path
+            child["depth"] = depth
+            all_entries.append(child)
+            if len(all_entries) >= entry_limit:
+                truncated = True
+                break
+            if child["is_folder"] and depth < depth_limit:
+                if child["fid"] not in seen_folders:
+                    seen_folders.add(child["fid"])
+                    queue.append((child["fid"], f"{folder_path}{child['file_name']}/", depth + 1))
+    if queue and len(all_entries) >= entry_limit:
+        truncated = True
 
     resolved_files = [
         ResolvedFile(
@@ -1025,15 +1110,26 @@ async def resolve_quark_share(
             name=item["file_name"],
             size=item["size"],
             is_folder=item["is_folder"],
+            path=str(item.get("path") or item["file_name"]),
+            folder_path=str(item.get("folder_path") or ""),
         )
-        for item in normalized
+        for item in all_entries
     ]
+    file_count = sum(1 for item in all_entries if not item["is_folder"])
+    folder_count = len(all_entries) - file_count
     diagnostics = {
         "provider": "quark",
         "pwd_id": pwd_id,
         "title": title,
         "pages": pages,
-        "total": total or len(normalized),
+        "total": root_total or len(all_entries),
+        "entries": len(all_entries),
+        "files": file_count,
+        "folders": folder_count,
+        "recursive": True,
+        "max_depth": depth_limit,
+        "max_files": entry_limit,
+        "truncated": truncated,
         "cookie_rotated": bool(cookie) and cookie_state.text != str(cookie or "").strip(),
     }
     resolved = ResolvedShare(
@@ -1052,10 +1148,17 @@ async def resolve_quark_share(
         "save_dir_name": QUARK_SAVE_DIR_NAME,
         "share_url": str(share_url or "").strip(),
         "title": title,
-        "total": len(normalized),
-        "files": normalized,
+        "total": len(all_entries),
+        "files": all_entries,
         "saved_fids": {},
     }
+    if cookie_state.text and cookie_state.text != str(cookie or "").strip():
+        # 只留在内存 ctx（任务持久化时 `_` 前缀键会被 _compact_share_ctx 丢弃）；
+        # 下一次 fetch_quark_download_url 优先用轮换后的新 Cookie。
+        share_ctx["_cookie"] = cookie_state.text
+        share_ctx["_credentials_updated"] = {"cookie": cookie_state.text}
+    if truncated:
+        share_ctx["truncated"] = True
     return resolved, share_ctx
 
 
@@ -1270,6 +1373,7 @@ async def _save_quark_share_file(
         "POST",
         _SHARE_SAVE_PATH,
         cookie_state=cookie_state,
+        hosts=_SAVE_API_HOST_ORDER,
         json={
             "fid_list": [file_id],
             "fid_token_list": [share_fid_token],
@@ -1426,20 +1530,31 @@ async def fetch_quark_download_url(
             diagnostics={"stage": "download", "file_id": target, "file_name": display_name},
         )
 
-    cookie_state = _CookieState(cookie)
-    save_dir_fid = await _ensure_quark_save_dir(cookie_state, share_ctx)
+    # 解析阶段若已轮换过 __puus，优先用内存里较新的 Cookie（`_` 前缀键不会落盘）。
+    effective_cookie = str(share_ctx.get("_cookie") or cookie or "").strip()
+    cookie_state = _CookieState(effective_cookie)
+    original_cookie = cookie_state.text
+    try:
+        save_dir_fid = await _ensure_quark_save_dir(cookie_state, share_ctx)
 
-    saved_fids = share_ctx.get("saved_fids")
-    if not isinstance(saved_fids, dict):
-        saved_fids = {}
-        share_ctx["saved_fids"] = saved_fids
-    saved_fid = str(saved_fids.get(target) or "").strip()
-    if not saved_fid:
-        saved_fid = await _save_quark_share_file(cookie_state, share_ctx, entry, save_dir_fid, display_name)
-        saved_fids[target] = saved_fid
-        share_ctx["saved_fids"] = saved_fids
+        saved_fids = share_ctx.get("saved_fids")
+        if not isinstance(saved_fids, dict):
+            saved_fids = {}
+            share_ctx["saved_fids"] = saved_fids
+        saved_fid = str(saved_fids.get(target) or "").strip()
+        if not saved_fid:
+            saved_fid = await _save_quark_share_file(
+                cookie_state, share_ctx, entry, save_dir_fid, display_name
+            )
+            saved_fids[target] = saved_fid
+            share_ctx["saved_fids"] = saved_fids
 
-    return await _fetch_quark_download_url(cookie_state, saved_fid, display_name, share_ctx)
+        return await _fetch_quark_download_url(cookie_state, saved_fid, display_name, share_ctx)
+    finally:
+        if cookie_state.text and cookie_state.text != original_cookie:
+            # 供 install_flow 回写 store（login_flow 保存的 Cookie 会被服务端轮换）。
+            share_ctx["_cookie"] = cookie_state.text
+            share_ctx["_credentials_updated"] = {"cookie": cookie_state.text}
 
 
 # ---------------------------------------------------------------------------
@@ -1479,7 +1594,7 @@ async def cleanup_quark_transfer(cookie: str, share_ctx: Dict[str, Any]) -> Dict
         fids = _collect_saved_fids(share_ctx)
         if not fids:
             return result
-        cookie_state = _CookieState(cookie)
+        cookie_state = _CookieState(str(share_ctx.get("_cookie") or cookie or ""))
         payload = await _call_api(
             "POST",
             _api_url(QUARK_DRIVE_HOST, _FILE_DELETE_PATH),
@@ -1492,6 +1607,9 @@ async def cleanup_quark_transfer(cookie: str, share_ctx: Dict[str, Any]) -> Dict
             await _poll_quark_task(cookie_state, task_id, stage="delete")
         share_ctx["saved_fids"] = {}
         result["deleted"] = len(fids)
+        if cookie_state.text and cookie_state.text != str(cookie or "").strip():
+            share_ctx["_cookie"] = cookie_state.text
+            share_ctx["_credentials_updated"] = {"cookie": cookie_state.text}
     except Exception as exc:  # noqa: BLE001 - 清理失败不能影响主安装流程
         result["ok"] = False
         result["error"] = str(exc) or type(exc).__name__
@@ -1574,7 +1692,7 @@ async def check_quark_health(cookie: str) -> Dict[str, Any]:
             return _health_failure(QuarkApiError(f"夸克网盘登录校验失败：{exc}", stage="error"))
         account_data = _as_dict(account.get("data"))
         user = str(account_data.get("nickname") or account_data.get("user_name") or "").strip()
-        return {
+        result = {
             "ok": True,
             "stage": "ok",
             "message": "夸克网盘登录正常",
@@ -1584,10 +1702,13 @@ async def check_quark_health(cookie: str) -> Dict[str, Any]:
             "total_capacity": 0,
             "use_capacity": 0,
         }
+        if cookie_state.text != cookie_text:
+            result["_credentials_updated"] = {"cookie": cookie_state.text}
+        return result
 
     data = _as_dict(payload.get("data"))
     user = await _fetch_quark_nickname(cookie_state)
-    return {
+    result = {
         "ok": True,
         "stage": "ok",
         "message": "夸克网盘登录正常",
@@ -1597,6 +1718,11 @@ async def check_quark_health(cookie: str) -> Dict[str, Any]:
         "total_capacity": max(0, _as_int(data.get("total_capacity"), 0)),
         "use_capacity": max(0, _as_int(data.get("use_capacity"), 0)),
     }
+    # 健康检查期间的 Cookie 轮换（__puus 等）由 login_flow 消费并写回 store；
+    # 键名带下划线，前端只拿 login_flow 白名单里的字段，不会透传。
+    if cookie_state.text != cookie_text:
+        result["_credentials_updated"] = {"cookie": cookie_state.text}
+    return result
 
 
 __all__ = [

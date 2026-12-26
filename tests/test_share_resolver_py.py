@@ -392,7 +392,7 @@ def test_resolve_share_handles_jsonp_info_payload(monkeypatch) -> None:
 
 @pytest.mark.parametrize(
     ("is_folder_text", "expected"),
-    [("true", {"isFolder": "true", "shareDirFileId": "SID12345", "pageSize": "60"}),
+    [("true", {"isFolder": "true", "fileId": "ROOT1234", "shareDirFileId": "ROOT1234", "pageSize": "60"}),
      ("false", {"isFolder": "false", "fileId": "ROOT1234", "pageSize": "10"})],
 )
 def test_resolve_share_list_request_profile(monkeypatch, is_folder_text: str, expected: dict) -> None:
@@ -644,4 +644,3 @@ def test_resolve_share_end_to_end_with_fake_aiohttp_session() -> None:
     assert all(call["allow_redirects"] is True for call in session.calls)
     assert all(call["headers"]["Cookie"] == "COOKIE=1" for call in session.calls)
     assert session.calls[-1]["headers"]["Sign-Type"] == "1"
-
