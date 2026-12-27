@@ -1,3 +1,13 @@
+## v0.58.34
+
+**FreedeckCY library auto-shuffle: no need to press "Shuffle" — the Discover view rotates every 15 seconds while you stay on it.**
+
+- The default Discover view now auto-rotates: every 15 seconds a new seed replaces the hero, category shelves, recently-updated shelf and the current game list; the manual "Shuffle" button is removed (clicking the active Discover sort chip still reshuffles immediately).
+- Auto-rotation pauses to avoid interrupting: while loading, when search/filters are open, in batch mode, during install/health checks, while a game detail modal is open, after loading page 2+, while scrolled down (scrollTop > 96), and while the page is hidden. It resumes at the top / after closing the detail modal.
+- A "Auto-shuffle every 15s" hint is shown when auto-rotation is active; opening the library, refreshing the catalog and clearing filters still roll a seed immediately; load-more stays duplicate-free per seed.
+- Added `LIBRARY_DISCOVER_AUTO_ROTATE_MS = 15000`, `libraryDetailOpenRef` detail pause, and timer cleanup.
+- Tests: `test_ui_auto_rotates_discover_on_timer_without_manual_button` etc.; full **4999 passed / 4 skipped** (node on PATH); `tsc --noEmit` 0.
+
 ## v0.58.33
 
 **FreedeckCY Library "Discover" shuffle: each open / shuffle shows different games instead of always the first 30 in catalog order.**

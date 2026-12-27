@@ -1,3 +1,13 @@
+## v0.58.34
+
+**FreedeckCY 游戏库「自动换」：不用点「换一批」，停留时每 15 秒自动轮换。**
+
+- 默认随机发现页自动轮换：每 15 秒换一次 seed，Hero、分类货架、最近更新 shelf 和当前游戏列表一起换新；不再显示手动「换一批」按钮（点击当前「随机发现」排序 chip 仍可立即换）。
+- 自动暂停避免打断：加载中、搜索/筛选面板展开、批量模式、安装/健康检查处理中、游戏详情打开时暂停；翻到第 2 页之后暂停；向下滚动浏览（scrollTop > 96）时跳过，回到顶部/关闭详情后继续；页面隐藏时不触发。
+- 搜索栏显示「每 15 秒自动换一批」提示（仅自动轮换生效时）；打开/刷新目录/清空筛选仍立即换 seed；同一 seed 的「加载更多」不重不漏。
+- 新增 `LIBRARY_DISCOVER_AUTO_ROTATE_MS = 15000`；`libraryDetailOpenRef` 跟踪详情弹窗暂停；自动定时器含 cleanup、隐藏页/滚动/详情跳过。
+- 测试：`test_ui_auto_rotates_discover_on_timer_without_manual_button` 等；全量 **4999 passed / 4 skipped**（node 在 PATH）；`tsc --noEmit` 0。
+
 ## v0.58.33
 
 **FreedeckCY 游戏库「随机发现」：每次打开/换一批看到不同的游戏，不再总是目录前 30 个。**

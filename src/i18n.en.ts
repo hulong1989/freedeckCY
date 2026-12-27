@@ -177,7 +177,7 @@ const EN_BASE: Record<string, string> = {
   "推荐 · 最近更新": "Featured · Recently Updated",
   "推荐 · 随机发现": "Featured · Random Picks",
   "随机发现": "Discover",
-  "换一批": "Shuffle",
+  "每 15 秒自动换一批": "Auto-shuffle every 15s",
   "检查并更新游戏列表": "Check and Update Game List",
   "注销天翼云账号超时": "Signing out of Tianyi Cloud timed out",
   "获取百度二维码失败": "Failed to get Baidu QR code",
