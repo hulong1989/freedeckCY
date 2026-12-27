@@ -312,13 +312,19 @@ async def handle_catalog(request: web.Request, plugin: Any) -> web.Response:
         platform = str(request.query.get("platform", "")).strip()
         category = str(request.query.get("category", "")).strip()
         sort = str(request.query.get("sort", "")).strip()
+        seed = str(request.query.get("seed", "")).strip()
+        kwargs = {
+            "platform": platform,
+            "category": category,
+            "sort": sort,
+        }
+        if seed:
+            kwargs["seed"] = seed
         data = await _service(plugin).list_catalog(
             query,
             page,
             page_size,
-            platform=platform,
-            category=category,
-            sort=sort,
+            **kwargs,
         )
         return _json_ok({"data": data})
     except Exception as exc:

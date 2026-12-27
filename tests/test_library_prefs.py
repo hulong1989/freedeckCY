@@ -439,3 +439,19 @@ def test_list_catalog_excludes_hidden_games(tmp_path, monkeypatch):
     ids = [item["game_id"] for item in result["items"]]
     assert ids == ["g2"]
     assert result["total"] == 1
+
+
+def test_list_catalog_forwards_discover_seed(tmp_path, monkeypatch):
+    """服务层把 discover/seed 透传到 GameCatalog.list：同 seed 稳定、换 seed 换一批。"""
+    rows = [_row(f"d{i:02d}", f"Discover Game {i:02d}", platform="switch") for i in range(12)]
+    service = _build_service(tmp_path, monkeypatch, rows=rows)
+    service.store.settings.page_size = 6
+    first = asyncio.run(service.list_catalog(query="", page=1, page_size=6, sort="discover", seed="seed-a"))
+    again = asyncio.run(service.list_catalog(query="", page=1, page_size=6, sort="discover", seed="seed-a"))
+    other = asyncio.run(service.list_catalog(query="", page=1, page_size=6, sort="discover", seed="seed-b"))
+    assert first["sort"] == "discover" and first["seed"] == "seed-a"
+    assert [x["game_id"] for x in first["items"]] == [x["game_id"] for x in again["items"]]
+    assert [x["game_id"] for x in first["items"]] != [x["game_id"] for x in other["items"]]
+    # 默认排序仍走原目录顺序（不被随机的 seed 影响）。
+    default = asyncio.run(service.list_catalog(query="", page=1, page_size=6))
+    assert [x["game_id"] for x in default["items"]] == [f"d{i:02d}" for i in range(6)]

@@ -927,8 +927,8 @@ class Plugin:
         except Exception as exc:
             return {"status": "error", "message": str(exc), "data": {}}
 
-    async def list_tianyi_catalog(self, payload=None, query: str = "", page: int = 1, page_size: int = 20, platform: str = "", category: str = "", sort: str = "") -> dict:
-        """原生 QAM 游戏库：分页查询目录。"""
+    async def list_tianyi_catalog(self, payload=None, query: str = "", page: int = 1, page_size: int = 20, platform: str = "", category: str = "", sort: str = "", seed: str = "") -> dict:
+        """原生 QAM 游戏库：分页查询目录（discover 随机发现按 seed 稳定）。"""
         try:
             if isinstance(payload, dict):
                 query = str(payload.get("query", query) or "")
@@ -937,14 +937,18 @@ class Plugin:
                 platform = str(payload.get("platform", platform) or "")
                 category = str(payload.get("category", category) or "")
                 sort = str(payload.get("sort", sort) or "")
-            data = await self._get_tianyi_service().list_catalog(
-                query=query,
-                page=max(1, page),
-                page_size=max(1, min(100, page_size)),
-                platform=platform,
-                category=category,
-                sort=sort,
-            )
+                seed = str(payload.get("seed", seed) or "")
+            kwargs = {
+                "query": query,
+                "page": max(1, page),
+                "page_size": max(1, min(100, page_size)),
+                "platform": platform,
+                "category": category,
+                "sort": sort,
+            }
+            if seed:
+                kwargs["seed"] = seed
+            data = await self._get_tianyi_service().list_catalog(**kwargs)
             return {"status": "success", "data": data}
         except Exception as exc:
             return {"status": "error", "message": str(exc), "data": {}}

@@ -1,3 +1,14 @@
+## v0.58.33
+
+**FreedeckCY 游戏库「随机发现」：每次打开/换一批看到不同的游戏，不再总是目录前 30 个。**
+
+- 默认排序改为 **随机发现**（`sort=discover`）：每次打开游戏库生成随机 seed，后端 `GameCatalog.list` 用 `blake2b(seed:game_id)` 稳定排序；同一 seed 的「加载更多」不重不漏，换 seed 即换一批；显式「默认排序 / 名称 / 大小」保持确定性。
+- 搜索栏新增 **换一批**（随机发现时显示）；「刷新」远程目录与「清空筛选」也会换新 seed；退出重进游戏库自动换一批；Hero 推荐文案随随机发现显示「推荐 · 随机发现」。
+- **最近更新 shelf 同步轮换**：`get_tianyi_catalog_update(max_items=50)` 取更多新增，按同一 seed 轮换显示 12 条（不足 12 条保持原样），不再每次都是同 12 个。
+- 随机发现不参与「已筛选」判断，默认仍显示 Hero / 最近更新 / 分类货架；分类货架与 Hero 随当前随机页变化。
+- 后端：`GameCatalog.list(seed=...)`、`catalog_flow.list_catalog(seed=...)`、RPC/HTTP `seed` 透传；缺省 seed 自动生成并随响应回传供续页。
+- 测试：新增 `tests/test_library_discover.py`（8）与 `test_library_prefs.py` 服务层 seed 透传（1）；全量 **4998 passed / 4 skipped**；`tsc --noEmit` 0。
+
 ## v0.58.32
 
 **FreedeckCY 网盘扫码登录 + 下载全链路修复**（天翼 / 百度 / 夸克 / 迅雷；Windows 0.12.38 配套 helper 重建）。

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import os
 import re
@@ -688,6 +689,7 @@ class GameCatalog:
         sort: str = "",
         allowed_platforms: Optional[List[str]] = None,
         exclude_game_ids: Optional[Sequence[str]] = None,
+        seed: str = "",
     ) -> Dict[str, object]:
         """按关键词/平台/分类分页检索，支持排序、平台白名单与隐藏排除。"""
         q = (query or "").strip().lower()
@@ -720,7 +722,25 @@ class GameCatalog:
             matched.append(item)
 
         sort_key = str(sort or "").strip().lower()
-        if sort_key == "title":
+        discover = sort_key in {"discover", "random", "shuffle"}
+        discover_seed = str(seed or "").strip()
+        if discover:
+            # 随机发现：同一 seed 下顺序稳定，保证分页/加载更多不重不漏；
+            # 换 seed 即换一批。seed 缺省时用当前毫秒兜底，并在响应中回传供调用方续页。
+            if not discover_seed:
+                discover_seed = str(int(time.time() * 1000))
+            matched = sorted(
+                matched,
+                key=lambda item: (
+                    hashlib.blake2b(
+                        f"{discover_seed}:{item.game_id}".encode("utf-8"),
+                        digest_size=8,
+                    ).digest(),
+                    item.game_id,
+                ),
+            )
+            sort_key = "discover"
+        elif sort_key == "title":
             matched = sorted(matched, key=lambda item: (item.title.lower(), item.game_id))
         elif sort_key in {"size_desc", "size_asc"}:
             matched = sorted(
@@ -749,6 +769,7 @@ class GameCatalog:
             "platform": platform_filter,
             "category": str(category or "").strip(),
             "sort": sort_key,
+            "seed": discover_seed if discover else str(seed or "").strip(),
             "platforms": self.platform_counts(base_entries),
             "categories": self.category_counts(entries=base_entries),
             "items": page_items,

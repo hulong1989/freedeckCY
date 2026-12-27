@@ -896,8 +896,9 @@ class CatalogFlowMixin:
         platform: str = "",
         category: str = "",
         sort: str = "",
+        seed: str = "",
     ) -> Dict[str, Any]:
-        """查询游戏目录（支持平台/分类筛选与排序）。"""
+        """查询游戏目录（支持平台/分类筛选与排序；discover 用 seed 稳定随机）。"""
         # page_size 默认跟随设置，但允许前端覆盖。
         if page_size <= 0:
             page_size = self.store.settings.page_size
@@ -913,4 +914,5 @@ class CatalogFlowMixin:
             sort=sort,
             allowed_platforms=allowed,
             exclude_game_ids=hidden,
+            seed=seed,
         )

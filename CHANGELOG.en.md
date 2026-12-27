@@ -1,3 +1,14 @@
+## v0.58.33
+
+**FreedeckCY Library "Discover" shuffle: each open / shuffle shows different games instead of always the first 30 in catalog order.**
+
+- Default sort is now **Discover** (`sort=discover`): each open generates a random seed; `GameCatalog.list` orders by stable `blake2b(seed:game_id)`; "Load more" with the same seed is duplicate-free and complete, a new seed shuffles again; explicit default/name/size sorts stay deterministic.
+- Added a **Shuffle** button in the search row (shown in Discover mode); top "Refresh" and "Clear filters" also roll a new seed; closing and reopening the library reshuffles; the hero eyebrow reads "Featured · Random Picks" in Discover mode.
+- **Recently-updated shelf rotates too**: `get_tianyi_catalog_update(max_items=50)` fetches up to 50 recent additions and the shelf shows 12 selected by the same seed (unchanged when there are ≤12).
+- Discover is not counted as "filtered", so the default view still shows the hero, recently-updated shelf and category shelves; hero/category shelves now vary with the shuffled first page.
+- Backend: `GameCatalog.list(seed=...)`, `catalog_flow.list_catalog(seed=...)`, RPC/HTTP `seed` passthrough; a missing seed is generated and returned in the response for cursor continuation.
+- Tests: new `tests/test_library_discover.py` (8) + service-level seed passthrough in `test_library_prefs.py` (1); full **4998 passed / 4 skipped**; `tsc --noEmit` 0.
+
 ## v0.58.32
 
 **FreedeckCY cloud-drive QR login + download end-to-end fixes** (Tianyi / Baidu / Quark / Xunlei; paired with the rebuilt Windows 0.12.38 cloud helper).
