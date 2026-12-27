@@ -19,6 +19,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 > **Brand note (v0.58.27)**: the user-visible name is now **FreedeckCY**; technical identifiers (repo name/URL, env vars, data dirs, cloud-save root, UA, routes, zip top-level dir and release asset names) remain `freedeckCY`. The plugin directory stays `freedeckCY/`, while `plugin.json` `name` is `FreedeckCY`; see [CHANGELOG.en.md](CHANGELOG.en.md) v0.58.27 for the ≤v0.58.26 upgrade note.
 
 ## Latest Platform Compatibility (v0.58.34)
+- **Windows 0.12.39 released (2026-12-27)**: game catalog now syncs plugin Discover/auto-shuffle (every 15s) via Web 1.85.6 `/api/catalog/search?sort=discover&seed=`; portable ZIP 124,274,887 B / Setup 90,984,088 B, GitHub Release `win-v0.12.39`.
 - **Windows 0.12.38 released (2026-12-26)**: cloud-drive QR login/download fixes + rebuilt cloud-helper (`f5302429…`, fixes the Tianyi QR recursion P0); portable ZIP 124,274,313 B / Setup 90,960,432 B, Web manifest `win-client/latest` = 0.12.38, GitHub Release `win-v0.12.38`; new self-signed certificate (SHA1 `3FC74293A70316E1D7A603105D063C89F241A148`), auto-update works from 0.12.37+. Clients ≤0.12.36 still only trust the old certificate and must manually download 0.12.37 or later.
 
 
@@ -46,7 +47,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 - **Maintenance**: signed catalogs, game update detection, auto-update, diagnostics and backups.
 
 > Web: https://your-freedeckcy-server.example (catalog, submissions, accounts, cloud saves, community, covers and update delivery)
-> Current versions: plugin **0.58.34** / Windows **0.12.38** / Web **1.85.5**
+> Current versions: plugin **0.58.34** / Windows **0.12.39** / Web **1.85.6**
 
 > ⚠️ **Disclaimer**
 > This project collects game resource share links from the Internet; it constitutes **distribution of pirated resources**, violates cloud-drive terms of service, and involves copyright risk. The engineering work in this repository only covers dependencies, packaging, bug fixes, documentation and tests, and does **not recommend or endorse** deploying or using it on actual devices. Please support genuine copies.
@@ -70,7 +71,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 | CI | Python tests / UI build / frontend hooks scope check / x86_64 and aarch64 runtime smoke tests |
 | Data directory | `~/.local/share/freedeckCY/` (`state.json` permissions 0600, directory 0700) |
 | Game catalog data | **CSV is no longer synced to this repository**; clients/plugin fetch the Web catalog on first run (about 12k live entries, continuously updated) |
-| Web system | A separate project, not in this repository and not included in the plugin package; currently **Web 1.85.5** (game catalog, four cloud providers, accounts and cloud saves, community comments, cover proxy, plugin/Windows update delivery); the plugin only pulls and verifies the server CSV via `catalog_url` |
+| Web system | A separate project, not in this repository and not included in the plugin package; currently **Web 1.85.6** (game catalog, four cloud providers, accounts and cloud saves, community comments, cover proxy, plugin/Windows update delivery); the plugin only pulls and verifies the server CSV via `catalog_url` |
 
 ### Documentation Index
 
