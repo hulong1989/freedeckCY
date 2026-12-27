@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * QAM 原生扫码登录面板（Quark / Xunlei QrLoginPanel）离线 UI harness。
+ * QAM 原生扫码登录面板（天翼 / Quark / Xunlei QrLoginPanel）离线 UI harness。
  *
  * 与 link_health_harness.cjs 同款：不依赖浏览器 / Decky 运行时，用仓库的
  * TypeScript 把 src/index.tsx 转成 CommonJS，mock react hooks / jsx-runtime /
@@ -20,6 +20,11 @@
  *  8. 扫码会话丢失（poll 返回 idle）时：此前未登录且 logged_in=true → 视为成功恢复；
  *     否则提示会话失效而不是静默回到 idle。
  *  9. 卸载后迟到的成功结果不触发 onSuccess。
+ * 10. 天翼扩展：原始 running/completed stage 归一、poll 不丢 start 的 base64 图片、
+ *     image RPC 兜底与失败重试、session_id 透传、expires_at 本地自动过期 + 清理、
+ *     start 直接 completed、失败阈值后「重新扫码」重试、autoStart 只 start 一次。
+ * 11. 卸载清理：waiting/scanned 的会话在组件卸载时带 session_id 调 stop；成功后的
+ *     会话不会被误取消；start 在飞期间卸载也会清理已建好的孤儿会话。
  *
  * 运行：node tests/ui/qr_login_harness.cjs
  */
@@ -357,7 +362,10 @@ function buttonByText(runtime, needle) {
     return buttons(runtime).find((node) => buttonLabel(node).includes(needle)) || null;
 }
 function startButton(runtime) {
-    return buttons(runtime).find((node) => buttonLabel(node) === '扫码登录' || buttonLabel(node) === '获取中...') || null;
+    return buttons(runtime).find((node) => {
+        const label = buttonLabel(node);
+        return label === '扫码登录' || label === '获取中...' || label === '重新扫码';
+    }) || null;
 }
 function cancelButton(runtime) {
     return buttons(runtime).find((node) => buttonLabel(node).includes('取消')) || null;
@@ -501,6 +509,30 @@ function mount(app, props) {
     const runtime = createRuntime(app.mod.QrLoginPanel, Object.assign(callableProps, props || {}), app.hookBridge);
     runtime.render();
     return runtime;
+}
+
+function mountTianyi(app, props) {
+    // 与 SettingsPage 的天翼账号区一致：原生 QrLoginPanel + 天翼 RPC + base64 图片兜底。
+    const callableProps = {
+        appLabel: '天翼云盘 App',
+        startLabel: '扫码登录天翼云盘',
+        retryLabel: '重新扫码',
+        hint: '使用手机天翼云盘 App 扫描二维码登录；无法扫码时可使用备用网页登录。',
+        startCall: app.api.callable('start_tianyi_qr_login'),
+        pollCall: app.api.callable('poll_tianyi_qr_login'),
+        cancelCall: app.api.callable('stop_tianyi_qr_login'),
+        imageCall: app.api.callable('get_tianyi_qr_login_image'),
+    };
+    const runtime = createRuntime(app.mod.QrLoginPanel, Object.assign(callableProps, props || {}), app.hookBridge);
+    runtime.render();
+    return runtime;
+}
+
+function tianyiStartButton(runtime) {
+    return buttons(runtime).find((node) => {
+        const label = buttonLabel(node);
+        return label === '扫码登录天翼云盘' || label === '重新扫码' || label === '获取中...';
+    }) || null;
 }
 
 function waiting(extra) {
@@ -869,6 +901,340 @@ async function scenarioUnmountIgnoresLateSuccess() {
     assertEqual(app.successCalls || 0, 0, 'late success after unmount must not call onSuccess');
 }
 
+async function scenarioTianyiRawStagesAndImageFallback() {
+    const scannedPoll = deferred();
+    const confirmPoll = deferred();
+    let pollIndex = 0;
+    const pollArgs = [];
+    const imageArgs = [];
+    const app = createApp({
+        start_tianyi_qr_login: async () => ok({
+            stage: 'running',
+            reason: 'waiting_scan',
+            message: '请使用天翼云盘 App 扫码登录',
+            session_id: 'ty-raw-1',
+            image_url: '/api/tianyi/login/qr/image?session_id=ty-raw-1',
+            expires_at: Math.floor(Date.now() / 1000) + 300,
+        }),
+        get_tianyi_qr_login_image: async (payload) => {
+            imageArgs.push(payload);
+            return ok({ data_url: 'data:image/png;base64,UVJfRlJPTV9SUEM=', content_type: 'image/png', size: 9 });
+        },
+        poll_tianyi_qr_login: async (payload) => {
+            pollArgs.push(payload);
+            pollIndex += 1;
+            if (pollIndex === 1) return scannedPoll.promise;
+            if (pollIndex === 2) return confirmPoll.promise;
+            return ok({
+                stage: 'completed',
+                reason: '',
+                message: '登录成功：TianyiRaw',
+                session_id: 'ty-raw-1',
+                user_account: 'TianyiRaw',
+                expires_at: Math.floor(Date.now() / 1000) + 300,
+            });
+        },
+        stop_tianyi_qr_login: async () => ok({ stage: 'idle' }),
+    });
+    const runtime = mountTianyi(app, { onSuccess: () => { app.successCalls = (app.successCalls || 0) + 1; } });
+    click(app, tianyiStartButton(runtime));
+    await settle([runtime]);
+
+    assertEqual(callCount(app, 'start_tianyi_qr_login'), 1, 'Tianyi start called once');
+    assertEqual(pollIndex, 1, 'first Tianyi poll in flight');
+    assertEqual(callCount(app, 'get_tianyi_qr_login_image'), 1, 'image RPC called when start lacks qr_data_url');
+    assertEqual(imageArgs[0] && imageArgs[0].session_id, 'ty-raw-1', 'image RPC receives session_id');
+    assertEqual(images(runtime).length, 1, 'QR from image RPC rendered');
+    assertEqual(images(runtime)[0].props.src, 'data:image/png;base64,UVJfRlJPTV9SUEM=', 'image RPC data URL used as img src');
+    assertEqual(pollArgs[0] && pollArgs[0].session_id, 'ty-raw-1', 'poll forwards session_id');
+
+    scannedPoll.resolve(ok({
+        stage: 'running',
+        reason: 'await_confirm',
+        message: '已扫码，请在手机上确认登录',
+        session_id: 'ty-raw-1',
+        expires_at: Math.floor(Date.now() / 1000) + 300,
+    }));
+    await settle([runtime]);
+    assertEqual(pollIndex, 2, 'raw running/await_confirm continues polling');
+    assert(hasText(runtime.tree, '已扫码，请在手机上确认登录'), 'raw await_confirm mapped to scanned message');
+    assertEqual(images(runtime).length, 1, 'scanned poll without qr_data_url keeps the QR image');
+    assertEqual(app.successCalls || 0, 0, 'onSuccess not called before completed');
+
+    confirmPoll.resolve(ok({
+        stage: 'completed',
+        reason: '',
+        message: '登录成功：TianyiRaw',
+        session_id: 'ty-raw-1',
+        user_account: 'TianyiRaw',
+        expires_at: Math.floor(Date.now() / 1000) + 300,
+    }));
+    await settle([runtime]);
+    assertEqual(app.successCalls || 0, 1, 'raw completed triggers onSuccess once');
+    assert(hasText(runtime.tree, 'TianyiRaw'), 'success account rendered from user_account');
+    assertEqual(cancelButton(runtime), null, 'no cancel after success');
+    const pollsAfterSuccess = pollIndex;
+    await settle([runtime]);
+    assertEqual(pollIndex, pollsAfterSuccess, 'polling stops after raw completed');
+    runtime.unmount();
+    assertEqual(callCount(app, 'stop_tianyi_qr_login'), 0, 'completed session is not cancelled by unmount cleanup');
+}
+
+async function scenarioTianyiImageErrorRetry() {
+    let startIndex = 0;
+    let imageIndex = 0;
+    const app = createApp({
+        start_tianyi_qr_login: async () => {
+            startIndex += 1;
+            return ok({
+                stage: 'running',
+                reason: 'waiting_scan',
+                message: '请使用天翼云盘 App 扫码登录',
+                session_id: `ty-image-${startIndex}`,
+                expires_at: Math.floor(Date.now() / 1000) + 300,
+            });
+        },
+        get_tianyi_qr_login_image: async () => {
+            imageIndex += 1;
+            if (imageIndex === 1) throw new Error('image rpc down');
+            return ok({ data_url: 'data:image/png;base64,VE9QX0lNQUdF', content_type: 'image/png', size: 8 });
+        },
+        poll_tianyi_qr_login: async () => ok({
+            stage: 'running',
+            reason: 'waiting_scan',
+            message: '等待扫码登录',
+            session_id: 'ty-image-1',
+            expires_at: Math.floor(Date.now() / 1000) + 300,
+        }),
+        stop_tianyi_qr_login: async () => ok({ stage: 'idle' }),
+    });
+    const runtime = mountTianyi(app, {});
+    click(app, tianyiStartButton(runtime));
+    await settle([runtime]);
+    assertEqual(imageIndex, 1, 'first image RPC failed');
+    assert(hasText(runtime.tree, '二维码图片加载失败，请重试'), 'image RPC failure message shown');
+    assert(hasText(runtime.tree, 'image rpc down'), 'image RPC failure detail shown');
+    assertEqual(images(runtime).length, 0, 'no broken img rendered on image error');
+    assert(tianyiStartButton(runtime), 'start button remains available after image failure');
+
+    click(app, tianyiStartButton(runtime));
+    await settle([runtime]);
+    assertEqual(startIndex, 2, 'retry starts a new Tianyi QR session');
+    assertEqual(imageIndex, 2, 'retry re-fetches image');
+    assert(!hasText(runtime.tree, '二维码图片加载失败，请重试'), 'image error cleared after successful retry');
+    assertEqual(images(runtime).length, 1, 'QR image rendered after retry');
+    assertEqual(images(runtime)[0].props.src, 'data:image/png;base64,VE9QX0lNQUdF', 'retried image src');
+    runtime.unmount();
+}
+
+async function scenarioTianyiExpiryAutoPromptAndRetry() {
+    let startIndex = 0;
+    const stopArgs = [];
+    const app = createApp({
+        start_tianyi_qr_login: async () => {
+            startIndex += 1;
+            return ok({
+                stage: 'running',
+                reason: 'waiting_scan',
+                message: '请使用天翼云盘 App 扫码登录',
+                session_id: `ty-exp-${startIndex}`,
+                qr_data_url: 'data:image/png;base64,iVBORw0KGgo=',
+                expires_at: startIndex === 1
+                    ? Math.floor(Date.now() / 1000) + 1
+                    : Math.floor(Date.now() / 1000) + 300,
+            });
+        },
+        poll_tianyi_qr_login: async () => ok({ stage: 'running', reason: 'waiting_scan', message: '等待扫码登录' }),
+        stop_tianyi_qr_login: async (payload) => {
+            stopArgs.push(payload);
+            return ok({ stage: 'idle', message: '已停止二维码登录' });
+        },
+    });
+    // 不要 instant 化 1.8s 轮询：让本地过期定时器（约 1s）先于 poll 触发。
+    app.instantTimeoutDelays.delete(1800);
+    const runtime = mountTianyi(app, {});
+    click(app, tianyiStartButton(runtime));
+    await settle([runtime]);
+    assertEqual(startIndex, 1, 'first QR started');
+    assert(hasText(runtime.tree, '请使用天翼云盘 App 扫码登录'), 'waiting message shown');
+
+    await new Promise((resolve) => REAL_SET_TIMEOUT(resolve, 1600));
+    await settle([runtime]);
+    assert(hasText(runtime.tree, '二维码已过期，请重新获取二维码'), 'expired prompt shown automatically');
+    const retryBtn = tianyiStartButton(runtime);
+    assert(retryBtn && buttonLabel(retryBtn) === '重新扫码', 'expired state shows 重新扫码');
+    assertEqual(stopArgs.length, 1, 'expiry cleans up backend session');
+    assertEqual(stopArgs[0] && stopArgs[0].session_id, 'ty-exp-1', 'cleanup forwards session_id');
+    assertEqual(images(runtime).length, 0, 'QR image hidden after expiry');
+
+    click(app, retryBtn);
+    await settle([runtime]);
+    assertEqual(startIndex, 2, '重新扫码 starts a new session');
+    assert(hasText(runtime.tree, '请使用天翼云盘 App 扫码登录'), 'new QR shown after retry');
+    assertEqual(images(runtime).length, 1, 'new QR image shown after retry');
+    runtime.unmount();
+}
+
+async function scenarioTianyiStartAlreadyCompleted() {
+    const app = createApp({
+        start_tianyi_qr_login: async () => ok({
+            stage: 'completed',
+            reason: '',
+            message: '检测到有效登录态：AlreadyIn',
+            session_id: '',
+            user_account: 'AlreadyIn',
+            expires_at: 0,
+        }),
+    });
+    const runtime = mountTianyi(app, { onSuccess: () => { app.successCalls = (app.successCalls || 0) + 1; } });
+    click(app, tianyiStartButton(runtime));
+    await settle([runtime]);
+    assertEqual(app.successCalls || 0, 1, 'start returning completed triggers onSuccess once');
+    assert(hasText(runtime.tree, 'AlreadyIn'), 'completed on start renders account');
+    assertEqual(cancelButton(runtime), null, 'no cancel for already-completed start');
+    assertEqual(callCount(app, 'poll_tianyi_qr_login'), 0, 'no polling for already-completed start');
+    runtime.unmount();
+}
+
+async function scenarioRetryAfterTerminalFailure() {
+    let pollIndex = 0;
+    let failPhase = true;
+    const app = createApp({
+        start_quark_qr_login: async () => ok(waiting()),
+        poll_quark_qr_login: async () => {
+            pollIndex += 1;
+            if (failPhase) throw new Error('network down');
+            return ok(success({ account: 'Recovered', message: '夸克网盘登录成功' }));
+        },
+        cancel_quark_qr_login: async () => ok({ stage: 'idle' }),
+    });
+    const runtime = mount(app, { onSuccess: () => { app.successCalls = (app.successCalls || 0) + 1; } });
+    click(app, startButton(runtime));
+    await settle([runtime]);
+    const failedPolls = pollIndex;
+    assertEqual(failedPolls, app.mod.QR_LOGIN_POLL_FAILURE_LIMIT, 'terminal failure after limit');
+    const retryBtn = startButton(runtime);
+    assert(retryBtn && buttonLabel(retryBtn) === '重新扫码', 'terminal failure swaps start label to 重新扫码');
+    failPhase = false;
+    click(app, retryBtn);
+    await settle([runtime]);
+    assertEqual(callCount(app, 'start_quark_qr_login'), 2, '重新扫码 issues a new start');
+    assert(pollIndex > failedPolls, 'polling resumes for the retried session');
+    assertEqual(app.successCalls || 0, 1, 'retried session succeeds');
+    assert(hasText(runtime.tree, 'Recovered'), 'retried session success account rendered');
+    runtime.unmount();
+}
+
+async function scenarioAutoStartStartsOnce() {
+    let startIndex = 0;
+    const app = createApp({
+        start_tianyi_qr_login: async () => {
+            startIndex += 1;
+            return ok({
+                stage: 'running',
+                reason: 'waiting_scan',
+                message: '请使用天翼云盘 App 扫码登录',
+                session_id: 'ty-auto-1',
+                qr_data_url: 'data:image/png;base64,iVBORw0KGgo=',
+                expires_at: Math.floor(Date.now() / 1000) + 300,
+            });
+        },
+        poll_tianyi_qr_login: async () => ok({ stage: 'running', reason: 'waiting_scan', message: '等待扫码登录', session_id: 'ty-auto-1' }),
+        stop_tianyi_qr_login: async () => ok({ stage: 'idle' }),
+    });
+    const runtime = mountTianyi(app, { autoStart: true });
+    await settle([runtime]);
+    assertEqual(startIndex, 1, 'autoStart triggers exactly one start');
+    assert(hasText(runtime.tree, '等待扫码登录') || hasText(runtime.tree, '请使用天翼云盘 App 扫码登录'), 'autoStart shows waiting QR');
+    assert(cancelButton(runtime), 'autoStart allows cancelling the QR session');
+    assertEqual(images(runtime).length, 1, 'autoStart renders QR image');
+    runtime.unmount();
+}
+
+async function scenarioUnmountCancelsActiveTianyiSession() {
+    const stopArgs = [];
+    const app = createApp({
+        start_tianyi_qr_login: async () => ok({
+            stage: 'running',
+            reason: 'waiting_scan',
+            message: '请使用天翼云盘 App 扫码登录',
+            session_id: 'ty-unmount-1',
+            qr_data_url: 'data:image/png;base64,iVBORw0KGgo=',
+            expires_at: Math.floor(Date.now() / 1000) + 300,
+        }),
+        poll_tianyi_qr_login: async () => ok({
+            stage: 'running',
+            reason: 'waiting_scan',
+            message: '等待扫码登录',
+            session_id: 'ty-unmount-1',
+        }),
+        stop_tianyi_qr_login: async (payload) => {
+            stopArgs.push(payload);
+            return ok({ stage: 'idle', message: '已停止二维码登录' });
+        },
+    });
+    const runtime = mountTianyi(app, {});
+    click(app, tianyiStartButton(runtime));
+    await settle([runtime]);
+    assertEqual(stopArgs.length, 0, 'no stop call while the Tianyi QR session is active');
+    runtime.unmount();
+    await settle([runtime]);
+    assertEqual(stopArgs.length, 1, 'unmount cleanup stops the active Tianyi QR session');
+    assertEqual(stopArgs[0] && stopArgs[0].session_id, 'ty-unmount-1', 'unmount cleanup forwards session_id');
+    assertEqual(callCount(app, 'stop_tianyi_qr_login'), 1, 'stop RPC called exactly once on unmount');
+}
+
+async function scenarioUnmountDuringStartCancelsOrphanSession() {
+    const startPending = deferred();
+    const stopArgs = [];
+    const app = createApp({
+        start_tianyi_qr_login: async () => startPending.promise,
+        stop_tianyi_qr_login: async (payload) => {
+            stopArgs.push(payload);
+            return ok({ stage: 'idle' });
+        },
+    });
+    const runtime = mountTianyi(app, {});
+    click(app, tianyiStartButton(runtime));
+    await settle([runtime]);
+    runtime.unmount();
+    startPending.resolve(ok({
+        stage: 'running',
+        reason: 'waiting_scan',
+        message: '请使用天翼云盘 App 扫码登录',
+        session_id: 'ty-orphan-1',
+        qr_data_url: 'data:image/png;base64,iVBORw0KGgo=',
+        expires_at: Math.floor(Date.now() / 1000) + 300,
+    }));
+    await settle([runtime]);
+    assertEqual(stopArgs.length, 1, 'unmount during start cancels the orphan Tianyi session');
+    assertEqual(stopArgs[0] && stopArgs[0].session_id, 'ty-orphan-1', 'orphan cleanup forwards session_id');
+}
+
+async function scenarioTianyiStartTimeoutMessage() {
+    const app = createApp({
+        start_tianyi_qr_login: async () => ok({
+            stage: 'failed',
+            backend_stage: 'failed',
+            reason: 'qr_start_timeout',
+            message: '二维码会话启动超时，请重试',
+            session_id: '',
+            image_url: '',
+            expires_at: 0,
+        }),
+        stop_tianyi_qr_login: async () => ok({ stage: 'idle' }),
+    });
+    const runtime = mountTianyi(app, {});
+    click(app, tianyiStartButton(runtime));
+    await settle([runtime]);
+    assert(hasText(runtime.tree, '二维码会话启动超时，请重试'), 'start timeout message shown');
+    const retryBtn = tianyiStartButton(runtime);
+    assert(retryBtn && buttonLabel(retryBtn) === '重新扫码', 'start timeout state offers 重新扫码');
+    assertEqual(callCount(app, 'poll_tianyi_qr_login'), 0, 'no polling after failed start');
+    assertEqual(callCount(app, 'get_tianyi_qr_login_image'), 0, 'no image RPC after failed start');
+    runtime.unmount();
+}
+
 async function main() {
     await scenarioScannedKeepsPollingAndAccountShown();
     console.log('PASS waiting → scanned → success keeps polling + account + single onSuccess');
@@ -892,6 +1258,24 @@ async function main() {
     console.log('PASS idle poll: success recovery / session-lost message');
     await scenarioUnmountIgnoresLateSuccess();
     console.log('PASS unmount ignores late success');
+    await scenarioTianyiRawStagesAndImageFallback();
+    console.log('PASS Tianyi raw running/completed normalization + base64 image RPC + session_id');
+    await scenarioTianyiImageErrorRetry();
+    console.log('PASS Tianyi image RPC error message + retry with a new session');
+    await scenarioTianyiExpiryAutoPromptAndRetry();
+    console.log('PASS Tianyi expires_at auto prompt + cleanup + 重新扫码');
+    await scenarioTianyiStartAlreadyCompleted();
+    console.log('PASS Tianyi start returning completed triggers onSuccess once');
+    await scenarioRetryAfterTerminalFailure();
+    console.log('PASS terminal failure shows 重新扫码 and a retry can succeed');
+    await scenarioAutoStartStartsOnce();
+    console.log('PASS autoStart (main panel 登录) starts exactly one QR session');
+    await scenarioUnmountCancelsActiveTianyiSession();
+    console.log('PASS unmount cleanup stops active Tianyi session with session_id');
+    await scenarioUnmountDuringStartCancelsOrphanSession();
+    console.log('PASS unmount during start cancels orphan Tianyi session');
+    await scenarioTianyiStartTimeoutMessage();
+    console.log('PASS Tianyi qr_start_timeout start failure shows message + 重新扫码 (no poll/image)');
     console.log(`QR_LOGIN_UI_HARNESS_OK checks=${checks}`);
 }
 

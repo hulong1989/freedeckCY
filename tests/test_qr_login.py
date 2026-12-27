@@ -31,6 +31,7 @@ from qr_login import (
     build_qr_svg_data_uri,
     build_quark_qr_content,
     build_xunlei_qr_content,
+    build_xunlei_qr_content_for,
     parse_quark_ticket_payload,
     parse_quark_token_payload,
     parse_xunlei_device_code_payload,
@@ -182,6 +183,55 @@ def test_qr_http_quark_cookie_header_merges_all_quark_domains():
     assert "__pus=pan-pus" not in header
     assert "__puus=broad-puus" not in header
     assert "unrelated" not in header
+
+
+def test_qr_http_follows_redirect_and_collects_set_cookie_from_302():
+    """account/info 可能 302 且 Set-Cookie 挂在 302 上：QrHttp 必须逐跳收进 jar。"""
+    import aiohttp.web as web
+
+    async def scenario():
+        async def start(request):
+            raise web.HTTPFound(
+                "/final", headers={"Set-Cookie": "__puus=from-302; Path=/; HttpOnly"}
+            )
+
+        async def final(request):
+            return web.json_response(
+                {"status": 2000000},
+                headers={"Set-Cookie": "ctoken=from-final; Path=/"},
+            )
+
+        app = web.Application()
+        app.router.add_get("/start", start)
+        app.router.add_get("/final", final)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        base = f"http://127.0.0.1:{port}"
+        try:
+            http = qr_login.QrHttp.create()
+            try:
+                status, payload, _text = await http.request_json("GET", f"{base}/start")
+                return status, payload, http.cookie_header_for_hosts([f"{base}/"])
+            finally:
+                await http.close()
+        finally:
+            await runner.cleanup()
+
+    status, payload, header = asyncio.run(scenario())
+    assert status == 200
+    assert payload["status"] == 2000000
+    assert "__puus=from-302" in header
+    assert "ctoken=from-final" in header
+
+
+def test_quark_auth_cookie_validators_require_non_empty_values():
+    assert qr_login._has_quark_puus("__pus=a; __puus=real") is True
+    assert qr_login._has_quark_puus("__pus=a; __puus=") is False
+    assert qr_login._has_quark_auth_cookie("__pus=; __puus=; ctoken=x") is False
+    assert qr_login._has_quark_auth_cookie("__pus=real") is True
 
 
 # ---------------------------------------------------------------------------
@@ -381,6 +431,60 @@ def test_quark_session_transient_poll_error_keeps_qr_alive():
     assert success["stage"] == "success"
 
 
+def test_quark_session_non_json_poll_keeps_qr_alive_then_succeeds():
+    """网关偶发 200 HTML（非 JSON）不能判二维码失效，下一轮仍能成功。"""
+    http = _quark_http(ticket_status=2000000, ticket="ticket-1")
+    session = QuarkQrSession(http=http, clock=lambda: 1000.0)
+    asyncio.run(session.start())
+    http.responses.insert(0, (200, {}, "<html><body>502 Bad Gateway</body></html>"))
+    transient = asyncio.run(session.poll())
+    assert transient["stage"] == "waiting"
+    assert transient["qr_svg"].startswith("data:image/svg+xml;base64,")
+    assert session.started is True
+    success = asyncio.run(session.poll())
+    assert success["stage"] == "success"
+
+
+def test_quark_session_repeated_non_json_poll_eventually_fails():
+    http = _quark_http(ticket_status=2000000, ticket="ticket-1")
+    session = QuarkQrSession(http=http, clock=lambda: 1000.0)
+    asyncio.run(session.start())
+    http.responses[:] = [
+        (200, {}, "<html>gateway error</html>") for _ in range(qr_login.QR_MAX_TRANSIENT_POLL_FAILURES)
+    ]
+    results = [asyncio.run(session.poll()) for _ in range(qr_login.QR_MAX_TRANSIENT_POLL_FAILURES)]
+    assert [item["stage"] for item in results[:-1]] == ["waiting"] * (
+        qr_login.QR_MAX_TRANSIENT_POLL_FAILURES - 1
+    )
+    assert results[-1]["stage"] == "failed"
+    assert session.started is False
+    assert http.closed is True
+
+
+def test_quark_session_json_without_status_keeps_qr_alive():
+    """200 JSON 但缺少 status（如网关错误信封）也不能直接判二维码失败。"""
+    http = _quark_http(ticket_status=2000000, ticket="ticket-1")
+    session = QuarkQrSession(http=http, clock=lambda: 1000.0)
+    asyncio.run(session.start())
+    http.responses.insert(0, (200, {"success": False, "message": "gateway error"}, ""))
+    transient = asyncio.run(session.poll())
+    assert transient["stage"] == "waiting"
+    assert session.started is True
+    success = asyncio.run(session.poll())
+    assert success["stage"] == "success"
+
+
+@pytest.mark.parametrize("status", [408, 425, 429])
+def test_quark_session_retryable_http_status_keeps_qr_alive(status):
+    http = _quark_http(ticket_status=2000000, ticket="ticket-1")
+    session = QuarkQrSession(http=http, clock=lambda: 1000.0)
+    asyncio.run(session.start())
+    http.responses.insert(0, (status, {}, "<html>retry later</html>"))
+    transient = asyncio.run(session.poll())
+    assert transient["stage"] == "waiting"
+    assert session.started is True
+
+
 def test_quark_session_expiry_does_not_poll():
     http = _quark_http()
     clock = {"now": 1000.0}
@@ -488,6 +592,7 @@ def test_quark_session_config_rejected_is_failure():
         (200, {"status": 2000000, "data": {"members": {"service_ticket": "tk"}}}, ""),
         *_quark_exchange_responses("Alice")[:5],
         (401, {"status": 401, "code": 31001, "message": "require login [guest]"}, "unauthorized"),
+        (401, {"status": 401, "code": 31001, "message": "require login [guest]"}, "unauthorized"),
     ]
     http = FakeHttp(responses, cookies="__pus=pus; __puus=puus")
     session = QuarkQrSession(http=http, clock=lambda: 1000.0)
@@ -496,6 +601,38 @@ def test_quark_session_config_rejected_is_failure():
     assert result["stage"] == "failed"
     assert "校验" in result["message"]
     assert session.take_credentials() == {}
+    urls = [call.get("url") for call in http.calls]
+    assert qr_login.QUARK_DRIVE_CONFIG_URL in urls
+    assert qr_login.QUARK_DRIVE_FILE_SORT_URL in urls
+    assert urls.index(qr_login.QUARK_DRIVE_CONFIG_URL) < urls.index(
+        qr_login.QUARK_DRIVE_FILE_SORT_URL
+    )
+
+
+def test_quark_session_config_failure_falls_back_to_file_sort_capability_check():
+    """config 端点失败/改版时，用最小 file/sort 列表再验一次 Cookie 能力。"""
+    http = _quark_http(ticket_status=2000000, ticket="ticket-1")
+    http.responses[-1] = (
+        401,
+        {"status": 401, "code": 31001, "message": "require login [guest]"},
+        "unauthorized",
+    )
+    http.responses.append(
+        (200, {"status": 200, "code": 0, "data": {"list": [], "total": 0}}, "")
+    )
+    session = QuarkQrSession(http=http, clock=lambda: 1000.0)
+    asyncio.run(session.start())
+    result = asyncio.run(session.poll())
+    assert result["stage"] == "success"
+    urls = [call.get("url") for call in http.calls]
+    assert urls.index(qr_login.QUARK_DRIVE_CONFIG_URL) < urls.index(
+        qr_login.QUARK_DRIVE_FILE_SORT_URL
+    )
+    sort_call = next(call for call in http.calls if call.get("url") == qr_login.QUARK_DRIVE_FILE_SORT_URL)
+    assert sort_call["params"]["pdir_fid"] == "0"
+    assert sort_call["params"]["_size"] == 1
+    credentials = session.take_credentials()
+    assert "__puus=puus-secret" in credentials["cookie"]
 
 
 def test_quark_session_cancel_closes_http():
@@ -523,6 +660,37 @@ def test_build_xunlei_qr_content_urlencodes_redirect():
     assert "https%3A%2F%2Fpan.xunlei.com%2Fqr%3Fa%3D1%26b%3D2" in content
     with pytest.raises(QrLoginError):
         build_xunlei_qr_content("")
+    with pytest.raises(QrLoginError):
+        build_xunlei_qr_content("javascript:alert(1)")
+
+
+def test_build_xunlei_qr_content_for_prefers_verification_url_qrcode():
+    """最新协议若给 verification_url_qrcode，必须原样编码，不能再套 redirect_uri。"""
+    qr_url = "https://qr.xunlei.com/scan?code=abc&x=1"
+    content = build_xunlei_qr_content_for(
+        {
+            "verification_url_qrcode": qr_url,
+            "verification_uri_complete": "https://i.xunlei.com/center/account/personal/qrcode-login/?user_code=x",
+        }
+    )
+    assert content == qr_url
+    with pytest.raises(QrLoginError):
+        build_xunlei_qr_content_for({"verification_url_qrcode": "javascript:alert(1)"})
+
+
+def test_build_xunlei_qr_content_for_wraps_complete_without_qrcode():
+    content = build_xunlei_qr_content_for(
+        {"verification_uri_complete": "https://i.xunlei.com/qr?a=1&b=2"}
+    )
+    assert content.startswith(qr_login.XUNLEI_QR_URL + "?redirect_uri=")
+    assert "https%3A%2F%2Fi.xunlei.com%2Fqr%3Fa%3D1%26b%3D2" in content
+
+
+def test_xunlei_qr_client_constants_keep_account_client_default():
+    """默认必须仍是账号中心 XW5…（真扫验证可用）；NAS client 只保留常量。"""
+    assert qr_login.XUNLEI_QR_CLIENT_ID == "XW5SkOhLDjnOZP7J"
+    assert qr_login.XUNLEI_QR_NAS_CLIENT_ID == "X9ibISwpIp8jQ4Ya"
+    assert qr_login.XUNLEI_QR_CLIENT_ID != qr_login.XUNLEI_QR_NAS_CLIENT_ID
 
 
 def test_parse_xunlei_device_code_payload_and_ttl_bounds():
@@ -548,6 +716,29 @@ def test_parse_xunlei_device_code_payload_and_ttl_bounds():
         parse_xunlei_device_code_payload({"verification_uri_complete": "u"})
     with pytest.raises(QrLoginError):
         parse_xunlei_device_code_payload({"device_code": "d"})
+
+
+def test_parse_xunlei_device_code_payload_supports_qrcode_and_legacy_fields():
+    info = parse_xunlei_device_code_payload(
+        {
+            "device_code": "dev-1",
+            "user_code": "uc-1",
+            "verification_url": "https://i.xunlei.com/page?client_id=x",
+            "verification_uri_complete": "https://i.xunlei.com/page?user_code=uc-1",
+            "verification_url_qrcode": "https://qr.xunlei.com/scan/abc",
+            "expires_in": 120,
+            "interval": 2,
+        }
+    )
+    assert info["verification_url_qrcode"] == "https://qr.xunlei.com/scan/abc"
+    assert info["verification_uri_complete"] == "https://i.xunlei.com/page?user_code=uc-1"
+    assert info["verification_url"] == "https://i.xunlei.com/page?client_id=x"
+
+    qr_only = parse_xunlei_device_code_payload(
+        {"device_code": "dev-2", "verification_url_qrcode": "https://qr.xunlei.com/scan/def"}
+    )
+    assert qr_only["verification_url_qrcode"] == "https://qr.xunlei.com/scan/def"
+    assert qr_only["verification_uri_complete"] == "https://qr.xunlei.com/scan/def"
 
 
 @pytest.mark.parametrize(
@@ -618,6 +809,54 @@ def test_xunlei_session_start_returns_svg_and_no_device_code_leak():
     assert call["payload"] == {"client_id": "XW5SkOhLDjnOZP7J"}
     assert call["headers"]["Origin"] == "https://pan.xunlei.com"
     assert call["headers"]["Referer"] == "https://pan.xunlei.com/"
+
+
+def test_xunlei_session_default_qr_content_uses_v3_wrapper(monkeypatch):
+    """旧 client 必须用官方 SDK v3 包装（直接编码裸 URI 会落到 404 死页）。"""
+    captured = {}
+
+    def fake_svg(content):
+        captured["content"] = content
+        return "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="
+
+    monkeypatch.setattr(qr_login, "build_qr_svg_data_uri", fake_svg)
+    http = _xunlei_http()
+    session = XunleiQrSession(http=http, clock=lambda: 2000.0)
+    result = asyncio.run(session.start())
+    assert result["stage"] == "waiting"
+    assert captured["content"].startswith(qr_login.XUNLEI_QR_URL + "?redirect_uri=")
+    assert "https%3A%2F%2Fpan.xunlei.com%2Fqr%3Fcode%3Dabc" in captured["content"]
+
+
+def test_xunlei_session_uses_verification_url_qrcode_directly(monkeypatch):
+    """上游返回 verification_url_qrcode 时优先直接编码该 URL。"""
+    captured = {}
+
+    def fake_svg(content):
+        captured["content"] = content
+        return "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="
+
+    monkeypatch.setattr(qr_login, "build_qr_svg_data_uri", fake_svg)
+    http = FakeHttp(
+        [
+            (
+                200,
+                {
+                    "device_code": "dev-1",
+                    "verification_uri_complete": "https://i.xunlei.com/page?user_code=x",
+                    "verification_url_qrcode": "https://qr.xunlei.com/scan/abc",
+                    "expires_in": 120,
+                    "interval": 2,
+                },
+                "",
+            ),
+            (200, {"error": "authorization_pending"}, ""),
+        ]
+    )
+    session = XunleiQrSession(http=http, clock=lambda: 2000.0)
+    result = asyncio.run(session.start())
+    assert result["stage"] == "waiting"
+    assert captured["content"] == "https://qr.xunlei.com/scan/abc"
 
 
 def test_xunlei_session_pending_then_success_saves_bearer_and_refresh():
@@ -703,6 +942,67 @@ def test_xunlei_session_transient_poll_error_keeps_qr_alive():
     assert session.take_credentials()["authorization"] == "Bearer AT-OK"
 
 
+def test_xunlei_session_non_json_poll_keeps_qr_alive_then_succeeds():
+    http = _xunlei_http(
+        token_payload={"access_token": "AT-OK", "refresh_token": "RT-OK", "user_name": "Bob"}
+    )
+    session = XunleiQrSession(http=http, clock=lambda: 2000.0)
+    asyncio.run(session.start())
+    http.responses.insert(0, (200, {}, "<html><body>502 Bad Gateway</body></html>"))
+    transient = asyncio.run(session.poll())
+    assert transient["stage"] == "waiting"
+    assert transient["qr_svg"].startswith("data:image/svg+xml;base64,")
+    assert session.started is True
+    success = asyncio.run(session.poll())
+    assert success["stage"] == "success"
+    assert session.take_credentials()["authorization"] == "Bearer AT-OK"
+
+
+def test_xunlei_session_repeated_non_json_poll_eventually_fails():
+    http = _xunlei_http()
+    session = XunleiQrSession(http=http, clock=lambda: 2000.0)
+    asyncio.run(session.start())
+    http.responses[:] = [
+        (200, {}, "<html>gateway error</html>") for _ in range(qr_login.QR_MAX_TRANSIENT_POLL_FAILURES)
+    ]
+    results = [asyncio.run(session.poll()) for _ in range(qr_login.QR_MAX_TRANSIENT_POLL_FAILURES)]
+    assert [item["stage"] for item in results[:-1]] == ["waiting"] * (
+        qr_login.QR_MAX_TRANSIENT_POLL_FAILURES - 1
+    )
+    assert results[-1]["stage"] == "failed"
+    assert session.started is False
+    assert http.closed is True
+
+
+def test_xunlei_session_unrecognized_json_poll_keeps_qr_alive():
+    """200 JSON 但无协议字段（如网关错误信封）同样按瞬时故障保留二维码。"""
+    http = _xunlei_http(token_payload={"hello": "gateway"})
+    session = XunleiQrSession(http=http, clock=lambda: 2000.0)
+    asyncio.run(session.start())
+    transient = asyncio.run(session.poll())
+    assert transient["stage"] == "waiting"
+    assert session.started is True
+    http.responses.append(
+        (200, {"access_token": "AT-OK", "refresh_token": "RT-OK", "user_name": "Bob"}, "")
+    )
+    success = asyncio.run(session.poll())
+    assert success["stage"] == "success"
+    assert session.take_credentials()["authorization"] == "Bearer AT-OK"
+
+
+@pytest.mark.parametrize("status", [408, 425, 429, 500, 502, 503])
+def test_xunlei_session_retryable_http_status_keeps_qr_alive(status):
+    http = _xunlei_http(
+        token_payload={"access_token": "AT-OK", "refresh_token": "RT-OK", "user_name": "Bob"}
+    )
+    session = XunleiQrSession(http=http, clock=lambda: 2000.0)
+    asyncio.run(session.start())
+    http.responses.insert(0, (status, {}, "<html>retry later</html>"))
+    transient = asyncio.run(session.poll())
+    assert transient["stage"] == "waiting"
+    assert session.started is True
+
+
 def test_xunlei_session_slow_down_backs_off_before_next_upstream_poll():
     http = _xunlei_http(
         token_payload={"error": "slow_down"},
@@ -738,6 +1038,44 @@ def test_xunlei_session_error_is_redacted(caplog):
     assert "DEV-SECRET" not in dumped and "AT-SECRET" not in dumped
     assert "DEV-SECRET" not in caplog.text
     assert "<redacted>" in result["message"]
+
+
+def test_xunlei_qr_token_reaches_pan_files_health_probe(monkeypatch):
+    """post-login 能力校验：QR 得到的 Bearer 必须原样进入 pan /drive/v1/files 探测。"""
+    import xunlei_client
+
+    http = _xunlei_http(
+        token_payload={"access_token": "AT-OK", "refresh_token": "RT-OK", "user_name": "Bob"}
+    )
+    session = XunleiQrSession(http=http, clock=lambda: 2000.0)
+    asyncio.run(session.start())
+    assert asyncio.run(session.poll())["stage"] == "success"
+    credentials = session.take_credentials()
+
+    async def fake_captcha(*args, **kwargs):
+        return "cap-health"
+
+    seen: list[dict] = []
+
+    async def fake_request_json(method, url, *, headers=None, params=None, json_body=None, timeout=None):
+        seen.append({"method": method, "url": url, "headers": dict(headers or {})})
+        if str(url).endswith("/drive/v1/files"):
+            return {"files": []}
+        raise AssertionError(f"unexpected url: {url}")
+
+    monkeypatch.setattr(xunlei_client, "_create_captcha_token", fake_captcha)
+    monkeypatch.setattr(xunlei_client, "_request_json", fake_request_json)
+    health = asyncio.run(
+        xunlei_client.check_xunlei_health(
+            credentials["authorization"], device_id="a" * 32
+        )
+    )
+    assert health["ok"] is True
+    files_call = next(call for call in seen if call["url"].endswith("/drive/v1/files"))
+    assert files_call["headers"]["Authorization"] == "Bearer AT-OK"
+    assert files_call["headers"]["X-Client-Id"] == xunlei_client.XUNLEI_CLIENT_ID
+    assert files_call["headers"]["X-Device-Id"] == "a" * 32
+    assert files_call["headers"]["X-Captcha-Token"] == "cap-health"
 
 
 # ---------------------------------------------------------------------------
@@ -830,6 +1168,7 @@ def test_login_flow_quark_qr_idle_and_cancel(tmp_path, monkeypatch):
 def test_login_flow_xunlei_qr_success_saves_store(tmp_path, monkeypatch):
     monkeypatch.setattr(login_flow, "XunleiQrSession", _FakeXunleiSession)
     service = _service(tmp_path)
+    service.store.xunlei_login.cookie = "xlly=stale-old-account-cookie"
     started = asyncio.run(service.start_xunlei_qr_login())
     assert started["provider"] == "xunlei"
     session = service._xunlei_qr_session
@@ -844,6 +1183,8 @@ def test_login_flow_xunlei_qr_success_saves_store(tmp_path, monkeypatch):
     assert service.store.xunlei_login.authorization == "Bearer AT-SECRET"
     assert service.store.xunlei_login.refresh_token == "RT-SECRET"
     assert service.store.xunlei_login.user_account == "Bob"
+    # 旧手动 Cookie 不能残留到新扫码登录态（否则后续请求会同时带新旧账号 Cookie）。
+    assert service.store.xunlei_login.cookie == ""
     assert "AT-SECRET" not in json.dumps(result, ensure_ascii=False)
     reloaded = TianyiStateStore(str(tmp_path / "state.json"))
     reloaded.load()

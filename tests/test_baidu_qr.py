@@ -14,6 +14,30 @@ import baidu_openapi_client as openapi
 import baidu_qr
 from baidu_qr import parse_qr_poll_payload
 
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+
+def _stub_verify_ok(monkeypatch, *, user="", update=None):
+    """complete_login 现会调 verify_pan_login 验活；成功路径单测里 stub 成通过。"""
+
+    async def _verify(cookie, *, stoken_candidates=None, **kwargs):
+        cookies = baidu_qr._parse_cookie_map(cookie)
+        if update:
+            cookies.update(update)
+        return {
+            "ok": True,
+            "stage": "ok",
+            "message": "ok",
+            "user": user,
+            "vip_type": 0,
+            "bdstoken_ok": True,
+            "stoken_ok": True,
+            "list_ok": True,
+            "cookie": baidu_qr._join_cookie_map(cookies),
+        }
+
+    monkeypatch.setattr(baidu_qr, "verify_pan_login", _verify)
+
 
 def _capture_warnings(monkeypatch, logger) -> list:
     records = []
@@ -234,14 +258,14 @@ def test_fetch_qr_image_unverified_fallback_with_explicit_env(monkeypatch):
             return False
 
         def read(self):
-            return b"QRBYTES"
+            return PNG_BYTES
 
     def _fake_urlopen(request, timeout=0, context=None):
         contexts.append(context)
         return _Resp()
 
     monkeypatch.setattr(baidu_qr.urllib.request, "urlopen", _fake_urlopen)
-    assert asyncio.run(baidu_qr.fetch_qr_image("https://passport.baidu.com/qr.png")) == b"QRBYTES"
+    assert asyncio.run(baidu_qr.fetch_qr_image("https://passport.baidu.com/qr.png")) == PNG_BYTES
     assert len(contexts) == 1
     assert contexts[0] is not None
     assert contexts[0].verify_mode == ssl.CERT_NONE
@@ -274,11 +298,18 @@ def test_request_qr_keeps_cookies_from_urllib_fallback(monkeypatch):
     assert result["cookies"] == {"BAIDUID": "cookie-1"}
 
 
-def test_poll_qr_connection_timeout_is_error(monkeypatch):
+def test_poll_qr_connection_timeout_is_transient_then_error(monkeypatch):
+    baidu_qr._reset_qr_runtime_state()
     _install_fake_session(monkeypatch, attempts=[aiohttp.ConnectionTimeoutError("passport.baidu.com", 443)])
-    result = asyncio.run(baidu_qr.poll_qr("sign-1"))
+    result = asyncio.run(baidu_qr.poll_qr("sign-timeout"))
+    assert result["status"] == "waiting"
+    assert result.get("transient") is True
+    for _ in range(3):
+        assert asyncio.run(baidu_qr.poll_qr("sign-timeout"))["status"] == "waiting"
+    result = asyncio.run(baidu_qr.poll_qr("sign-timeout"))
     assert result["status"] == "error"
     assert "超时" in result["error"]
+    baidu_qr._reset_qr_runtime_state()
 
 
 def test_poll_qr_read_timeout_is_waiting(monkeypatch):
@@ -302,6 +333,7 @@ def test_poll_qr_falls_back_to_urllib_without_tls_error(monkeypatch):
 
 def test_complete_login_falls_back_to_urllib(monkeypatch):
     _install_fake_session(monkeypatch, attempts=[OSError("tls stack broken")])
+    _stub_verify_ok(monkeypatch)
     seen_cookies = []
 
     async def _no_auth_hop(bduss, cookies=None):
@@ -326,9 +358,10 @@ def test_complete_login_falls_back_to_urllib(monkeypatch):
 
 def test_complete_login_urllib_fallback_also_fetches_pan_stoken(monkeypatch):
     _install_fake_session(monkeypatch, attempts=[OSError("aiohttp unavailable")])
+    _stub_verify_ok(monkeypatch)
     calls = []
 
-    def _fake_urllib_get_text(url, params=None, *, timeout=15.0, cookies=None):
+    def _fake_urllib_get_text(url, params=None, *, timeout=15.0, cookies=None, **kwargs):
         calls.append({"url": url, "params": dict(params or {}), "cookies": dict(cookies or {})})
         if "qrbdusslogin" in url:
             return '{"data":{"session":{"bduss":"BDUSS-1"}}}', {}
@@ -469,6 +502,7 @@ def test_complete_login_reports_real_expired_message(monkeypatch):
 
 def test_complete_login_parses_single_quoted_success_branch(monkeypatch):
     _install_fake_session(monkeypatch, attempts=[(200, _REAL_QR_LOGIN_SUCCESS)])
+    _stub_verify_ok(monkeypatch)
 
     async def _no_auth_hop(bduss, cookies=None):
         return {}
@@ -543,6 +577,7 @@ def _install_login_cookie_session(
 
 
 def test_complete_login_uses_pan_scoped_cookie_and_auth_hop_for_stoken(monkeypatch):
+    _stub_verify_ok(monkeypatch)
     login_cookies = {
         "BDUSS": "BDUSS-1",
         "STOKEN": "PASSPORT-STOKEN",
@@ -581,6 +616,7 @@ def test_complete_login_uses_pan_scoped_cookie_and_auth_hop_for_stoken(monkeypat
 
 
 def test_complete_login_prefers_auth_hop_pan_stoken_over_session_stoken(monkeypatch):
+    _stub_verify_ok(monkeypatch)
     captured = _install_login_cookie_session(
         monkeypatch,
         body='{"data":{"session":{"bduss":"BDUSS-1","stoken":"SESSION-STOKEN","ptoken":"SESSION-PTOKEN"}}}',
@@ -608,7 +644,7 @@ def test_fetch_pan_stoken_urllib_fallback_keeps_seed_cookies(monkeypatch):
     _install_fake_session(monkeypatch, attempts=[OSError("aiohttp unavailable")])
     seen = []
 
-    def _fake_urllib(url, params=None, *, timeout=15.0, cookies=None):
+    def _fake_urllib(url, params=None, *, timeout=15.0, cookies=None, **kwargs):
         seen.append({"url": url, "params": dict(params or {}), "cookies": dict(cookies or {})})
         return "text", {"STOKEN": "PAN-S", "PTOKEN": "PAN-P", "PASSID": "should-drop"}
 

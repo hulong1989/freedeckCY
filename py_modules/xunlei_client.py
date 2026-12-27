@@ -48,6 +48,13 @@ XUNLEI_TOKEN_URL = "https://xluser-ssl.xunlei.com/v1/auth/token"
 # 账号中心扫码专用 client（无 secret）：设备码发码、刷新 token 必须用同一个 client。
 # qr_login.XUNLEI_QR_CLIENT_ID 引用本常量，避免两处漂移。
 XUNLEI_AUTH_CLIENT_ID = "XW5SkOhLDjnOZP7J"
+# 官方 NAS 客户端（pan-xunlei-com）公开 client_id（空 secret）。device/code 与
+# token 轮询现网可用，scope 也更全（pan/*/file、pan/*/task 等）；但它的
+# verification_uri_complete 指向 https://xluser-ssl.xunlei.com/__/auth/device/
+# （现网 404，审批页未部署），裸链无法作为扫码入口。因此只保留常量供后续
+# 真机验证，默认扫码/刷新仍使用账号中心 client XW5…；换 client 时 refresh
+# 必须与发码 client 保持一致。
+XUNLEI_NAS_CLIENT_ID = "X9ibISwpIp8jQ4Ya"
 # 网页端使用的客户端凭据；captcha_sign 必须与它保持一致。
 XUNLEI_CLIENT_ID = "Xqp0kJBXWhwaTpB6"
 XUNLEI_CLIENT_VERSION = "1.92.89"
@@ -209,12 +216,18 @@ def is_xunlei_auth_error(exc: BaseException) -> bool:
     """判断异常是否为登录态失效（供安装链路决定是否提示重新填写凭据）。"""
     if not isinstance(exc, XunleiApiError):
         return False
-    if exc.stage in {"auth", "login", "refresh"}:
+    if exc.stage in {"auth", "login"}:
         return True
+    # refresh 阶段只有明确的鉴权失败才算登录失效；502/超时/网络抖动等瞬时错误
+    # 不能提示用户重新扫码（现网 /v1/auth/token 偶发 502 HTML）。
+    if exc.stage == "refresh" and exc.diagnostics.get("transient") is True:
+        return False
     if exc.status in {401, 403}:
         return True
     code = _coerce_code(exc.code)
-    return code in XUNLEI_AUTH_ERROR_CODES
+    if code in XUNLEI_AUTH_ERROR_CODES:
+        return True
+    return exc.stage == "refresh"
 
 
 def _is_captcha_error(exc: BaseException) -> bool:
@@ -879,6 +892,18 @@ async def _create_captcha_token(
     return token
 
 
+def _is_transient_refresh_error(exc: XunleiApiError) -> bool:
+    """refresh 失败是否为瞬时网络/网关错误（而非 refresh_token 失效）。"""
+    if exc.status is not None:
+        try:
+            status = int(exc.status)
+        except (TypeError, ValueError):
+            status = 0
+        if status >= 500 or status in {408, 425, 429}:
+            return True
+    return exc.stage in {"network", "parse", "empty_response", "http"}
+
+
 async def refresh_xunlei_access_token(
     refresh_token: str,
     *,
@@ -925,8 +950,14 @@ async def refresh_xunlei_access_token(
             "POST", XUNLEI_TOKEN_URL, headers=headers, json_body=body, timeout=timeout
         )
     except XunleiApiError as exc:
+        transient = _is_transient_refresh_error(exc)
+        hint = (
+            "服务或网络暂时不可用，请稍后重试"
+            if transient
+            else "refresh_token 可能已过期，请重新扫码登录"
+        )
         raise XunleiApiError(
-            f"迅雷 access_token 刷新失败（refresh_token 可能已过期，请重新扫码登录）：{exc}",
+            f"迅雷 access_token 刷新失败（{hint}）：{exc}",
             code=exc.code,
             status=exc.status,
             stage="refresh",
@@ -935,6 +966,7 @@ async def refresh_xunlei_access_token(
                 "status": exc.status,
                 "code": exc.code,
                 "upstream_stage": exc.stage,
+                "transient": transient,
             },
         ) from exc
 
@@ -2251,6 +2283,7 @@ __all__ = [
     "XUNLEI_CAPTCHA_API",
     "XUNLEI_TOKEN_URL",
     "XUNLEI_AUTH_CLIENT_ID",
+    "XUNLEI_NAS_CLIENT_ID",
     "XUNLEI_CLIENT_ID",
     "XUNLEI_CLIENT_VERSION",
     "XUNLEI_PACKAGE_NAME",

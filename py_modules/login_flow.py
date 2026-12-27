@@ -48,6 +48,7 @@ from xunlei_client import (
 # 天翼扫码登录会话超时 / HTTP 超时 / Cookie 采集超时上下限（秒）。
 QR_LOGIN_SESSION_TIMEOUT_SECONDS = 300
 QR_LOGIN_HTTP_TIMEOUT_SECONDS = 20
+QR_LOGIN_START_TIMEOUT_SECONDS = 30
 CAPTURE_DEFAULT_TIMEOUT_SECONDS = 240
 CAPTURE_MIN_TIMEOUT_SECONDS = 30
 CAPTURE_MAX_TIMEOUT_SECONDS = 600
@@ -196,7 +197,9 @@ class LoginFlowMixin:
         try:
             account = await get_user_account(cookie)
         except Exception as exc:
-            return False, "", f"登录态检查失败: {exc}"
+            # 网络/超时/5xx/未知响应属于“验证暂不可用”，不能清空仍然有效的本地登录。
+            cached = str(self.store.login.user_account or "").strip()
+            return True, cached, f"登录态校验暂不可用（已保留本地登录）：{exc}"
 
         if not account:
             self.store.clear_login()
@@ -674,6 +677,9 @@ class LoginFlowMixin:
                 credentials = session.take_credentials()
                 state = self.store.xunlei_login
                 state.authorization = str(credentials.get("authorization") or "").strip()
+                # 扫码只发 Authorization + refresh_token；旧的手动 Cookie 属于旧凭据，
+                # 必须清掉，避免后续请求同时带新旧两个账号的 Cookie。
+                state.cookie = ""
                 state.refresh_token = str(credentials.get("refresh_token") or "").strip()
                 state.expires_at = _safe_int(credentials.get("expires_at"), 0)
                 state.user_account = str(credentials.get("user_account") or "").strip()
@@ -1004,9 +1010,16 @@ class LoginFlowMixin:
         """启动后端二维码登录会话。"""
         async with self._qr_login_lock:
             await self._close_qr_login_context_locked()
+            start_deadline = time.monotonic() + QR_LOGIN_START_TIMEOUT_SECONDS
 
-            login_ok, account, message = await self.check_login_state()
-            if login_ok and account:
+            try:
+                check_timeout = max(0.2, min(8.0, start_deadline - time.monotonic()))
+                login_ok, account, message = await asyncio.wait_for(
+                    self.check_login_state(), timeout=check_timeout
+                )
+            except asyncio.TimeoutError:
+                login_ok, account, message = False, "", "登录态检查超时，继续扫码"
+            if login_ok and account and not str(message).startswith("登录态校验暂不可用"):
                 await self._set_qr_login_state(
                     session_id="",
                     stage="completed",
@@ -1041,7 +1054,10 @@ class LoginFlowMixin:
             }
 
             try:
-                bootstrap = await self._bootstrap_qr_login_context(context)
+                bootstrap = await asyncio.wait_for(
+                    self._bootstrap_qr_login_context(context),
+                    timeout=max(0.2, start_deadline - time.monotonic()),
+                )
                 context.update(bootstrap)
                 context["image_url"] = f"/api/tianyi/login/qr/image?session_id={session_id}&_ts={_now_wall_ts()}"
                 self._qr_login_context = context
@@ -1060,6 +1076,7 @@ class LoginFlowMixin:
                         "created_at": created_at,
                         "expires_at": expires_at,
                         "req_id": str(context.get("req_id", "")),
+                        "bootstrap": dict(context.get("bootstrap_diag") or {}),
                         "tls": tls_diag,
                     },
                 )
@@ -1067,13 +1084,14 @@ class LoginFlowMixin:
             except Exception as exc:
                 await self._safe_close_client_session(client)
                 error_text = str(exc)
-                reason = "qr_start_failed"
+                reason = "qr_start_timeout" if isinstance(exc, asyncio.TimeoutError) else "qr_start_failed"
                 if "CERTIFICATE_VERIFY_FAILED" in error_text.upper() or "certificate verify failed" in error_text.lower():
                     reason = "ssl_verify_failed"
+                message = "二维码会话启动超时，请重试" if reason == "qr_start_timeout" else f"二维码会话启动失败：{exc}"
                 await self._set_qr_login_state(
                     session_id="",
                     stage="failed",
-                    message=f"二维码会话启动失败：{exc}",
+                    message=message,
                     reason=reason,
                     next_action="retry",
                     user_account="",
@@ -1130,15 +1148,13 @@ class LoginFlowMixin:
                 await self._close_qr_login_context_locked()
                 return dict(self._qr_login_state)
 
-            state_payload = dict(context.get("state_payload") or {})
-            now_ms = str(int(time.time() * 1000))
-            state_payload["date"] = now_ms
-            state_payload["timeStamp"] = now_ms
-
-            req_id = str(context.get("req_id", ""))
-            lt = str(context.get("lt", ""))
-            login_page_url = str(context.get("login_page_url", ""))
-            headers = self._build_qr_headers(req_id=req_id, lt=lt, referer=login_page_url)
+            state_payload = self._refresh_qr_login_state_payload(context)
+            headers = self._build_qr_headers(
+                req_id=str(context.get("req_id", "")),
+                lt=str(context.get("lt", "")),
+                referer=str(context.get("login_page_url", "")),
+                user_finger=str(context.get("user_finger", "")),
+            )
 
             try:
                 async with client.post(
@@ -1193,7 +1209,8 @@ class LoginFlowMixin:
                     context=context,
                     redirect_url=redirect_url,
                 )
-                poll_diag["redirect_url"] = redirect_url
+                poll_diag["redirect"] = self._summarize_qr_redirect_url(redirect_url)
+                poll_diag["finalize"] = dict(context.get("finalize_diag") or {})
                 if verify_reason:
                     poll_diag["verify_reason"] = verify_reason
 
@@ -1349,6 +1366,7 @@ class LoginFlowMixin:
                 req_id=str(context.get("req_id", "")),
                 lt=str(context.get("lt", "")),
                 referer=str(context.get("login_page_url", "")),
+                user_finger=str(context.get("user_finger", "")),
             )
             async with client.get(image_remote_url, headers=headers) as resp:
                 if resp.status >= 400:
@@ -1388,7 +1406,7 @@ class LoginFlowMixin:
             # 优先走本地已存登录态的快速校验，避免用户已登录却仍等待超时。
             login_ok, account, login_message = await self.check_login_state()
             quick_diag["check_message"] = login_message
-            if login_ok and account:
+            if login_ok and account and not str(login_message).startswith("登录态校验暂不可用"):
                 await self._set_capture_state(
                     stage="completed",
                     message=f"检测到有效登录态：{account}",

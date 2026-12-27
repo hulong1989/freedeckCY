@@ -3,8 +3,9 @@
 纯离线：静态解析 ``src/index.tsx`` / ``login_bridge.js`` / ``i18n.en.ts``，
 并在有 node + typescript 时运行三个行为 harness：
 
-- ``tests/ui/qr_login_harness.cjs``：QrLoginPanel（Quark / Xunlei QAM 扫码面板）
-- ``tests/ui/baidu_qr_harness.cjs``：SettingsPage 的百度扫码 + 天翼扫码入口
+- ``tests/ui/qr_login_harness.cjs``：QrLoginPanel（天翼 / Quark / Xunlei QAM 扫码面板）
+- ``tests/ui/baidu_qr_harness.cjs``：SettingsPage 百度扫码 + 天翼原生扫码接线 +
+  Quark/Xunlei section 登录后健康校验
 - ``tests/ui/login_bridge_harness.cjs``：天翼本地登录桥接页
 
 这些测试锁定本轮已复现并修复的回归：
@@ -16,6 +17,15 @@
 3. 登录桥接页 ``visibilitychange`` hidden / ``pagehide`` 会 ``/qr/stop`` 误杀会话；
    ``setInterval`` 轮询会在长 poll 时堆积并发请求。
 4. 天翼账号页缺少扫码登录入口（只能在 QAM 主页登录按钮打开外链）。
+
+本轮新增覆盖：
+5. 天翼账号区主路径改为 QAM 原生 QrLoginPanel（bridge 仅作备用小按钮）；主面板「登录」
+   也不再打开桥接页；base64 图片不依赖本地端口；running→waiting/scanned、expired 与
+   expires_at 本地兜底、取消/重试/session_id/快速连点均已锁定。
+6. 四家扫码成功后刷新登录态并自动做健康校验（百度/夸克/迅雷/天翼）。
+7. main.py 新增天翼 QR RPC wrappers 的单测见 ``tests/test_tianyi_qr_login_rpc.py``。
+8. 复审竞态：天翼 health epoch（注销/重扫/手动检查）与夸克/迅雷 onQrSuccess generation
+   守卫；QrLoginPanel 卸载时带 session_id 取消仍在 waiting/scanned 的会话。
 """
 
 from __future__ import annotations
@@ -120,7 +130,10 @@ def test_qr_login_panel_effect_uses_polling_stage_helper(source: str) -> None:
     )
     assert effect, "轮询 effect 必须用 isQrLoginPollingStage（waiting/scanned）判断，而不是只判断 waiting"
     assert "if (qr.stage !== \"waiting\")" not in source, "旧的 waiting-only 轮询判断应移除"
-    assert "QR_LOGIN_POLL_TIMEOUT_MS" in source and "withTimeout(pollCall({}), QR_LOGIN_POLL_TIMEOUT_MS" in source
+    assert "QR_LOGIN_POLL_TIMEOUT_MS" in source and "withTimeout(pollCall(pollPayload), QR_LOGIN_POLL_TIMEOUT_MS" in source
+    assert "const pollPayload = sessionId ? { session_id: sessionId } : {};" in source, (
+        "天翼扫码需把 session_id 传给 poll wrapper；Quark/Xunlei 没有 session_id 时仍传 {}"
+    )
 
 
 def test_qr_login_panel_race_guards_and_account(source: str) -> None:
@@ -174,6 +187,190 @@ def test_tianyi_account_tab_login_entry(source: str) -> None:
     assert "setBaiduWebLogin(result.data.baidu_login || EMPTY_BAIDU_WEB_STATE);" in source
 
 
+def test_tianyi_native_qr_ui_contract(source: str) -> None:
+    """天翼主路径必须是 QAM 原生二维码面板；原桥接页只保留为备用入口。"""
+    for callable_name in (
+        "start_tianyi_qr_login",
+        "poll_tianyi_qr_login",
+        "stop_tianyi_qr_login",
+        "get_tianyi_qr_login_image",
+        "check_tianyi_login_health",
+    ):
+        assert f'callable("{callable_name}")' in source, f"缺少天翼扫码 RPC 绑定: {callable_name}"
+    for local_name in (
+        "startTianyiQrLogin",
+        "pollTianyiQrLogin",
+        "cancelTianyiQrLogin",
+        "getTianyiQrLoginImage",
+        "checkTianyiLoginHealth",
+    ):
+        assert local_name in source, f"缺少天翼扫码 callable: {local_name}"
+
+    account_start = source.index('title: "\\u5929\\u7FFC\\u4E91\\u8D26\\u53F7"')
+    account_end = source.index('title: "\\u767E\\u5EA6\\u7F51\\u76D8\\uFF08\\u626B\\u7801\\u767B\\u5F55\\uFF09"', account_start)
+    account = source[account_start:account_end]
+    assert "SP_JSX.jsx(QrLoginPanel, { appLabel: \"天翼云盘 App\"" in account, "天翼账号区必须渲染原生 QrLoginPanel"
+    assert 'startLabel: "扫码登录天翼云盘"' in account
+    assert 'retryLabel: "重新扫码"' in account
+    assert "startCall: startTianyiQrLogin" in account
+    assert "pollCall: pollTianyiQrLogin" in account
+    assert "cancelCall: cancelTianyiQrLogin" in account
+    assert "imageCall: getTianyiQrLoginImage" in account
+    assert "onStart: onTianyiQrStart" in account and "onSuccess: onTianyiQrSuccess" in account
+    assert "startTimeoutMs: 40000" in account, "天翼 start 含内嵌图片抓取，超时应大于夸克/迅雷的 25s"
+    assert "打开登录桥接页（备用）" in account, "原桥接页入口仍作为备用小按钮保留"
+    assert "onOpenTianyiLogin" in account, "备用入口仍复用 onOpenTianyiLogin"
+    assert "QrLoginPanel" in account[: account.index("打开登录桥接页（备用）")], "原生二维码面板应排在桥接备用入口之前"
+    assert "检查登录状态" in account and "onCheckTianyiHealth" in account
+    assert "登录态有效" in account and "登录态检查失败" in account
+
+    success = source[source.index("const onTianyiQrSuccess = SP_REACT.useCallback"): source.index("const onCheckTianyiHealth = SP_REACT.useCallback")]
+    assert "await refreshLoginState();" in success, "扫码成功后必须刷新 login 状态（账号名/已登录）"
+    assert "toaster.toast({ title: \"FreedeckCY\", body: \"天翼云盘扫码登录成功\" });" in success
+    assert "checkTianyiLoginHealth({})" in success, "登录后必须做在线健康校验"
+    assert "setTianyiHealth(result.data)" in success and "setTianyiHealth({ ok: false" in success
+
+    tabs = source[source.index("const tabs = SP_REACT.useMemo") : source.index("const focusSettingsTabRow")]
+    for dep in ("tianyiHealth", "checkingTianyiHealth", "onCheckTianyiHealth", "onTianyiQrStart", "onTianyiQrSuccess"):
+        assert dep in tabs, f"天翼扫码新增状态/回调必须接入 tabs useMemo 依赖: {dep}"
+
+
+def test_qr_panel_tianyi_extensions(source: str) -> None:
+    """QrLoginPanel 支持天翼所需的 base64 图片、过期兜底、running 归一与重试文案。"""
+    panel = source[source.index("function QrLoginPanel("): source.index("function XunleiLoginSection()")]
+    for token in (
+        "imageCall",
+        "loadQrImage",
+        "qr_data_url",
+        "imageLoading",
+        "imageError",
+        "二维码加载中...",
+        "二维码图片加载失败，请重试",
+        "二维码已过期，请重新获取二维码",
+        "sessionIdRef",
+        "重新扫码",
+        "startLabel",
+        "retryLabel",
+        "autoStart",
+        "startTimeoutMs",
+        "activeSessionRef",
+        "cancelCallRef",
+    ):
+        assert token in panel, f"QrLoginPanel 缺少天翼 extensions 字段/文案: {token}"
+    assert "function normalizeQrLoginPayload(data)" in source
+    normalizer = source[source.index("function normalizeQrLoginPayload(data)"): source.index("function qrLoginImageSource(state)")]
+    assert 'rawStage === "running"' in normalizer and 'reason === "await_confirm" ? "scanned" : "waiting"' in normalizer
+    assert 'rawStage === "completed"' in normalizer and 'stage = "success"' in normalizer
+    assert 'rawStage === "failed"' in normalizer and 'stage = "expired"' in normalizer
+    assert 'rawStage === "stopped"' in normalizer
+    assert "function mergeQrLoginState(current, next)" in source
+    merge = source[source.index("function mergeQrLoginState(current, next)"): source.index("function QrLoginPanel(")]
+    assert "!incoming.qr_svg && !incoming.qr_data_url && !incoming.qr_image" in merge
+    assert "merged.qr_data_url = prev.qr_data_url || \"\";" in merge, "poll 响应不带图片时必须保留 start 的 data URL"
+    assert "if (next.stage === \"success\")" in panel
+    assert "notifyQrLoginSuccess(onSuccess)" in panel, "start/poll 成功都只触发一次 onSuccess 回调"
+    assert "const nextSessionId = String(next.session_id || \"\");" in panel
+    assert "const expiryTimer = setTimeout(() => {" in panel
+    assert "if (expiryTimer && typeof expiryTimer.unref === \"function\")" in panel, "过期定时器需 unref，避免测试/卸载后挂住"
+    assert "session_id: expiredSessionId" in panel, "自动过期后用带 session_id 的 cancel 清理后端会话"
+    assert "const activeSessionRef = SP_REACT.useRef(false);" in panel
+    assert "const cancelCallRef = SP_REACT.useRef(cancelCall);" in panel
+    assert "if (activeSessionRef.current) {" in panel, "卸载 cleanup 应只对仍在 waiting/scanned 的会话发 stop"
+    assert "cancelFn({ session_id: sessionId })" in panel, "卸载 cleanup 需带 session_id 调 cancel（避免天翼会话常驻）"
+    assert "orphanSessionId" in panel, "start 在飞期间卸载也需清理已创建的后端会话"
+    assert "activeSessionRef.current = isQrLoginPollingStage(next.stage);" in panel
+
+
+def test_main_panel_login_uses_native_qr(source: str) -> None:
+    """主面板「登录」也不再打开外部桥接页：展开 QAM 原生 QrLoginPanel 并自动取码。"""
+    content = source[source.index("function Content()"): source.index("function formatCommentTime(")]
+    assert "const onLogin = SP_REACT.useCallback(() => {" in content
+    assert "setTianyiQrOpen(true);" in content
+    assert "getTianyiLoginUrl()" not in content, "主面板登录不得再请求外部登录桥接页"
+    assert "openExternalUrl(" not in content, "主面板登录不得再打开外部浏览器"
+    assert "autoStart: true" in content, "主面板展开 QR 面板后应自动获取二维码（一次点击直达）"
+    assert "startCall: startTianyiQrLogin" in content and "imageCall: getTianyiQrLoginImage" in content
+    assert "onSuccess: onMainTianyiQrSuccess" in content
+    main_success = content[content.index("const onMainTianyiQrSuccess = SP_REACT.useCallback"): content.index("const onOpenLibrary = SP_REACT.useCallback")]
+    assert "await syncState();" in main_success, "主面板扫码成功后需刷新面板 login 状态"
+    assert "checkTianyiLoginHealth({})" in main_success, "主面板扫码成功后需做在线健康校验"
+    assert "天翼云盘扫码登录成功" in main_success
+    assert "if (state.login.logged_in)" in content, "登录成功后收起主面板 QR 面板"
+    assert "const mainTianyiHealthEpochRef = SP_REACT.useRef(0);" in content
+    assert "mainTianyiHealthEpochRef.current += 1;" in content, "重新登录/卸载需递增主面板 epoch"
+    assert "const epoch = ++mainTianyiHealthEpochRef.current;" in main_success
+    assert main_success.count("epoch !== mainTianyiHealthEpochRef.current") >= 2, (
+        "主面板在途 health 必须在 epoch 匹配时才落地"
+    )
+
+
+def test_qr_login_post_success_health_for_four_providers(source: str) -> None:
+    """四家扫码成功后都应刷新登录态并自动做一次健康校验（百度/夸克/迅雷 + 天翼）。"""
+    settings = source[source.index("function SettingsPage()"): source.index("function LibraryPage(")]
+    baidu_success = settings[settings.index('if (next.stage === "success") {'): settings.index("if (next.stage === \"waiting\" || next.stage === \"scanned\")", settings.index('if (next.stage === "success") {'))]
+    assert "checkBaiduWebHealth()" in baidu_success, "百度扫码成功后需自动检查登录健康"
+    assert "setBaiduHealth(" in baidu_success
+    assert "await refreshSettings();" in baidu_success
+    for provider in ("checkXunleiLoginHealth({})", "checkQuarkLoginHealth({})"):
+        assert provider in settings, f"扫码成功后缺少自动健康校验: {provider}"
+    for marker in ("登录后校验失败：", "检查天翼云登录状态超时", "天翼云盘扫码登录成功"):
+        assert marker in settings, f"缺少登录后校验/刷新相关文案: {marker}"
+
+
+def test_tianyi_health_epoch_and_busy_guards(source: str) -> None:
+    """天翼 health 必须受 epoch 保护：注销/重扫/新扫码会作废在途结果，手动检查用 ref 防连点。"""
+    settings = source[source.index("function SettingsPage()"): source.index("function Content()")]
+    assert "const tianyiHealthEpochRef = SP_REACT.useRef(0);" in settings
+    assert "const tianyiHealthBusyRef = SP_REACT.useRef(false);" in settings
+    success = settings[settings.index("const onTianyiQrSuccess = SP_REACT.useCallback"): settings.index("const onCheckTianyiHealth = SP_REACT.useCallback")]
+    assert "const epoch = ++tianyiHealthEpochRef.current;" in success
+    assert success.count("epoch !== tianyiHealthEpochRef.current") >= 2, (
+        "onTianyiQrSuccess 的 refresh 后/health 后/失败分支都要校验 epoch"
+    )
+    assert "void refreshLoginState();" in success, "epoch 失效后应重新同步最新登录态，避免旧刷新把 UI 留在已登录"
+    manual = settings[settings.index("const onCheckTianyiHealth = SP_REACT.useCallback"): settings.index("const onOpenTianyiLogin = SP_REACT.useCallback")]
+    assert "tianyiHealthBusyRef.current" in manual, "手动检查必须用 ref 同步防连点"
+    assert "const epoch = ++tianyiHealthEpochRef.current;" in manual
+    assert manual.count("epoch !== tianyiHealthEpochRef.current") >= 2
+    start = settings[settings.index("const onTianyiQrStart"): settings.index("const onTianyiQrSuccess")]
+    assert "tianyiHealthEpochRef.current += 1" in start, "新扫码开始需递增 epoch"
+    clear = settings[settings.index("const onClearLogin"): settings.index("SP_REACT.useEffect(() => {", settings.index("const onClearLogin"))]
+    assert "tianyiHealthEpochRef.current += 1" in clear, "注销开始必须递增 epoch"
+    assert "setTianyiHealth(null)" in clear
+    assert settings.count("tianyiHealthEpochRef.current += 1") >= 3, (
+        "新扫码 + 注销 + login.logged_in 变 false 都应递增 epoch"
+    )
+    assert "login.logged_in && tianyiHealth ?" in settings, "health 结果行必须受 logged_in 控制（注销后不显示旧结果）"
+
+
+def test_quark_xunlei_health_generation_guards(source: str) -> None:
+    """夸克/迅雷的 onQrSuccess health 必须有 generation 守卫，覆盖 load/setHealth/setError。"""
+    xunlei = source[source.index("function XunleiLoginSection()"): source.index("function QuarkLoginSection()")]
+    quark = source[source.index("function QuarkLoginSection()"): source.index("function WebSaveVaultPanel(")]
+    for label, section, health_call, end_marker in (
+        ("Xunlei", xunlei, "checkXunleiLoginHealth({})", "const configured = Boolean"),
+        ("Quark", quark, "checkQuarkLoginHealth({})", "const loggedIn = Boolean"),
+    ):
+        assert "const healthSeqRef = SP_REACT.useRef(0);" in section, f"{label} 缺少 health generation ref"
+        assert "const load = SP_REACT.useCallback(async (generation) => {" in section, (
+            f"{label} load 需支持 generation 守卫（避免旧 load 覆盖 status/error）"
+        )
+        assert "if (guarded && generation !== healthSeqRef.current)" in section
+        success = section[section.index("const onQrSuccess = SP_REACT.useCallback"): section.index(end_marker)]
+        assert "const generation = ++healthSeqRef.current;" in success
+        assert success.count("generation !== healthSeqRef.current") >= 3, (
+            f"{label} onQrSuccess 需在 load 后、health 后、catch 前检查 generation"
+        )
+        assert "await load(generation);" in success
+        assert health_call in success
+        assert "generation !== healthSeqRef.current" in success[success.index("catch (err)"):]
+        start = section[section.index("const onQrStart = SP_REACT.useCallback"): section.index("const onQrSuccess = SP_REACT.useCallback")]
+        assert "healthSeqRef.current += 1;" in start, f"{label} 重新扫码开始必须递增 generation"
+        assert section.count("const generation = ++healthSeqRef.current;") >= 4, (
+            f"{label} save/check/clear/onQrSuccess 都需递增 generation"
+        )
+
+
 # ---------------------------------------------------------------------------
 # 3) 天翼登录桥接页静态契约
 # ---------------------------------------------------------------------------
@@ -209,6 +406,17 @@ def test_new_en_i18n_keys_present(en_source: str) -> None:
         "取消中...",
         "打开二维码链接",
         "扫码登录天翼云盘",
+        "重新扫码",
+        "二维码加载中...",
+        "二维码图片加载失败，请重试",
+        "二维码已过期，请重新获取二维码",
+        "打开登录桥接页（备用）",
+        "使用手机天翼云盘 App 扫描二维码登录；无法扫码时可使用备用网页登录。",
+        "登录态有效",
+        "检查天翼云登录状态超时",
+        "检查天翼云登录状态失败：",
+        "天翼云盘扫码登录成功",
+        "登录后校验失败：",
     ):
         assert json.dumps(key, ensure_ascii=False) in en_source, f"新增文案缺少英文词条: {key}"
 
@@ -243,7 +451,7 @@ def _run_harness(harness: Path, marker: str, min_pass: int) -> None:
 def test_qr_login_panel_behaviour_harness() -> None:
     if not _typescript_available():
         pytest.skip("typescript package not installed (harness transpiles src/index.tsx)")
-    _run_harness(QR_HARNESS, "QR_LOGIN_UI_HARNESS_OK", 9)
+    _run_harness(QR_HARNESS, "QR_LOGIN_UI_HARNESS_OK", 18)
 
 
 @pytest.mark.skipif(NODE is None, reason="node executable not available")
@@ -251,7 +459,7 @@ def test_qr_login_panel_behaviour_harness() -> None:
 def test_baidu_qr_behaviour_harness() -> None:
     if not _typescript_available():
         pytest.skip("typescript package not installed (harness transpiles src/index.tsx)")
-    _run_harness(BAIDU_HARNESS, "BAIDU_QR_UI_HARNESS_OK", 9)
+    _run_harness(BAIDU_HARNESS, "BAIDU_QR_UI_HARNESS_OK", 15)
 
 
 @pytest.mark.skipif(NODE is None, reason="node executable not available")

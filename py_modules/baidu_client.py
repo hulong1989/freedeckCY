@@ -292,6 +292,22 @@ def _baidu_error_detail(errno: int, show_msg: str = "") -> str:
     return message or hint or "unknown"
 
 
+def _baidu_login_failure(errno: int, show_msg: str = "") -> Tuple[str, str]:
+    """登录健康检查的失效/风控分类，避免把风控或 Cookie 不完整都说成「登录已失效」。"""
+    errno = int(errno or 0)
+    message = str(show_msg or "").strip()[:160]
+    detail = f"：{message}" if message else ""
+    if errno == -20:
+        return "risk_control", f"百度网盘要求安全验证（风控 errno=-20{detail}），请稍后重试或重新扫码登录"
+    if errno == -7:
+        return "account_restricted", f"百度账号被限制（errno=-7{detail}），请检查账号状态后重试"
+    if errno in (-6, -9):
+        return "login_invalid", f"百度登录已失效（errno={errno}{detail}），请重新扫码登录"
+    if errno in (-4, 2):
+        return "login_invalid", f"百度登录 Cookie 不完整或已失效（errno={errno}{detail}），请重新扫码登录"
+    return "login_invalid", _baidu_error_detail(errno, message)
+
+
 def _extract_bdstoken_from_html(text: str) -> str:
     """从 pan 首页 HTML / 内嵌 JSON 中兜底提取 bdstoken。"""
     raw = str(text or "")
@@ -1945,9 +1961,26 @@ async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
                     raise BaiduApiError("百度登录已失效", diagnostics={"stage": "http", "status": 401})
                 if response.status >= 400:
                     body = await response.text()
+                    payload: Any = None
+                    try:
+                        payload = json.loads(body)
+                    except Exception:
+                        payload = None
+                    diag: Dict[str, Any] = {
+                        "stage": "http",
+                        "status": response.status,
+                        "body_head": body[:200],
+                    }
+                    if isinstance(payload, dict):
+                        diag["payload"] = payload
+                        errno_value = payload.get("errno")
+                        if errno_value is not None:
+                            raise BaiduApiError(
+                                f"百度接口 errno={errno_value}", diagnostics=diag
+                            )
                     raise BaiduApiError(
                         f"百度接口 HTTP {response.status}",
-                        diagnostics={"stage": "http", "status": response.status, "body_head": body[:200]},
+                        diagnostics=diag,
                     )
                 payload = await response.json(content_type=None)
                 return payload if isinstance(payload, dict) else {}
@@ -1956,10 +1989,27 @@ async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
             user_payload = await get_json("https://pan.baidu.com/rest/2.0/xpan/nas", {"method": "uinfo"})
         except BaiduApiError as exc:
             diag = getattr(exc, "diagnostics", {}) or {}
+            payload = diag.get("payload") if isinstance(diag, dict) else None
+            http_status = int(diag.get("status", 0) or 0) if isinstance(diag, dict) else 0
+            if isinstance(payload, dict) and payload.get("errno") is not None:
+                try:
+                    failure_errno = int(payload.get("errno"))
+                except Exception:
+                    failure_errno = 0
+                stage, message = _baidu_login_failure(
+                    failure_errno,
+                    str(payload.get("errmsg") or payload.get("msg") or payload.get("show_msg") or ""),
+                )
+            elif http_status == 401:
+                stage, message = "login_invalid", "百度登录已失效，请重新扫码登录"
+            else:
+                # 405/5xx/HTML 可能是网关或 WAF 临时拦截，不能直接断言 Cookie 失效。
+                stage = "unavailable"
+                message = f"百度登录状态检查暂不可用（{str(exc)[:120]}），请稍后重试"
             return {
                 "ok": False,
-                "stage": "login_invalid",
-                "message": "百度登录已失效，请重新扫码登录",
+                "stage": stage,
+                "message": message,
                 "user": "",
                 "vip_type": 0,
                 "checks": checks + [{"id": "user", "label": "账号信息", "status": "fail", "detail": str(exc)}],
@@ -1968,13 +2018,24 @@ async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
             }
         user_errno = int(user_payload.get("errno", 0) or 0)
         if user_errno != 0:
+            stage, message = _baidu_login_failure(
+                user_errno,
+                str(user_payload.get("errmsg") or user_payload.get("show_msg") or ""),
+            )
             return {
                 "ok": False,
-                "stage": "login_invalid",
-                "message": "百度登录已失效，请重新扫码登录",
+                "stage": stage,
+                "message": message,
                 "user": "",
                 "vip_type": 0,
-                "checks": checks + [{"id": "user", "label": "账号信息", "status": "fail", "detail": f"errno={user_errno}"}],
+                "checks": checks + [
+                    {
+                        "id": "user",
+                        "label": "账号信息",
+                        "status": "fail",
+                        "detail": f"errno={user_errno}" + (f"：{message}" if message else ""),
+                    }
+                ],
                 "tls": tls_diag,
             }
         user_name = str(user_payload.get("baidu_name") or user_payload.get("netdisk_name") or "").strip()
@@ -1985,7 +2046,12 @@ async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
         try:
             token_payload = await get_json(
                 "https://pan.baidu.com/api/gettemplatevariable",
-                {"fields": json.dumps(["bdstoken"], ensure_ascii=False)},
+                {
+                    "clienttype": "0",
+                    "app_id": "250528",
+                    "web": "1",
+                    "fields": json.dumps(["bdstoken"], ensure_ascii=False),
+                },
             )
             token_errno = int(token_payload.get("errno", 0) or 0)
             token_result = token_payload.get("result")
@@ -2027,8 +2093,20 @@ async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
         except BaiduApiError as exc:
             checks.append({"id": "tmp_folder", "label": "转存目录", "status": "warn", "detail": str(exc)})
 
-    login_ok = bool(bdstoken) and user_errno == 0
-    if not login_ok:
+    stoken_invalid = user_errno == 0 and token_errno == -6
+    if stoken_invalid:
+        # BDUSS 有效但 gettemplatevariable -6：常见于 Cookie 里带的是 passport 域
+        # STOKEN（或旧 STOKEN）；网盘接口只认 pan 域 STOKEN，转存必挂。
+        for check in checks:
+            if check.get("id") == "stoken":
+                check["status"] = "fail"
+                check["detail"] = "网盘 STOKEN 无效（errno=-6）；可能是 passport 域 STOKEN，请重新扫码"
+    login_ok = bool(bdstoken) and user_errno == 0 and not stoken_invalid
+    if stoken_invalid:
+        message = "百度登录 BDUSS 有效，但网盘 STOKEN 无效（errno=-6，可能拿到 passport 域值）；转存/列目录会失败，请重新扫码登录"
+    elif not login_ok and user_errno == 0 and token_errno == -1:
+        message = "百度登录有效，但获取 bdstoken 失败（接口暂时不可用），请稍后重试检查"
+    elif not login_ok:
         message = "百度登录已失效或 bdstoken 不可用，请重新扫码登录"
     elif not has_stoken:
         message = "登录可用，但缺少 STOKEN；转存失败时请重新扫码"
@@ -2038,7 +2116,7 @@ async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
         message = "百度登录正常，转存目录可用"
     return {
         "ok": login_ok,
-        "stage": "ok" if login_ok else "login_invalid",
+        "stage": "ok" if login_ok else ("stoken_invalid" if stoken_invalid else ("unavailable" if user_errno == 0 and token_errno == -1 else "login_invalid")),
         "message": message,
         "user": user_name,
         "vip_type": vip_type,

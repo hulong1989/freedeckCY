@@ -1,3 +1,15 @@
+## v0.58.35
+
+**FreedeckCY 天翼 / 百度 / 夸克 / 迅雷 四种网盘登录彻底修复；天翼改为 QAM 原生扫码。**
+
+- **天翼（根因：旧 appId）**：旧 `loginUrl.action?pageId=1` 落到 legacy `appId=cloud`，扫码会话与现网官方 PC 不一致 → 永不成功。现切 `unifyLoginForPC.action` → 官方 **appId 9317140619 / 7.2.4.0**、`clientType=10020`（登录入口）/`1`（QR 轮询）、`cb_SaveName=3`、`isOauth2=false`、`state=""`、`paramId`、`REQID/lt/Referer` + 持久化 **`user-finger`**；二维码用 `getUUID.uuid`（完整 qrClinentLogin URL，`image.do` 图片经解码校验一致），全程有状态 CookieJar。
+- **天翼成功换票**：状态 0 后 `getSessionForPC.action`（带 appId + TELEPC/7.2.4.0/web_cloud.189.cn，失败按 OpenList 不带 appId 再试）→ `ssoLogin.action`（不跟随 302 读 `COOKIE_LOGIN_USER`）→ `getUserBriefInfo` + portal 回退校验，通过才落盘；最终仍走现有 Cookie 下载链路；换不到有效 Cookie 不再假成功。`get_user_account/check_login_state` 区分明确失效与瞬态：portal 超时/5xx 保留本地登录；finalize 20s / start 30s 总预算；verify 瞬态重试。
+- **百度**：`stokenList` 解析（`netdisk#` 网盘域 STOKEN 优先，区别于 `pp#` passport）；`complete_login` 候选逐个验活（uinfo + gettemplatevariable + 带 bdstoken 的 list 补充探针），验证不过不写 store；`request_qr/poll_qr` 补 `gid`/`callback`/`logPage`；轮询 4xx/5xx/HTML/超时/未知 errno 前 4 次保持等待（5 次失败），`errno=50000` 风控直接失败；`fetch_qr_image` 拒绝 WAF HTML；health 分类 risk/restricted/login_invalid/stoken_invalid。
+- **夸克**：`_http_json_once` 合并 302 history 的 Set-Cookie（`__puus` 轮换不再丢）；扫码换票 7 步 + drive-pc `/config`→`/file/sort` 能力回退；`__puus` 空值拒绝；5xx/408/429/超时/200 非 JSON 保持 waiting（5 次上限）。
+- **迅雷**：**保留真扫验证过的旧 `XW5SkOhLDjnOZP7J` + v3 `qrlogin?redirect_uri=` 包装**（实测新 NAS client 的裸 verification URL 404，不作为主路径；仅保留常量）；支持 `verification_url_qrcode` 优先；refresh 5xx/429/网络归 transient 不误判登录失效；QR 成功清旧 Cookie；轮询瞬时错误 5 次上限。
+- **登录 UI**：**天翼账号区改为 QAM 原生 QrLoginPanel**（新增 RPC `start_tianyi_qr_login/poll_tianyi_qr_login/stop_tianyi_qr_login/get_tianyi_qr_login_image/check_tianyi_login_health`；stage 归一 running→waiting、await_confirm→scanned；图片 base64 不走本地端口；保留桥接页备用；主面板登录也走原生扫码）。百度/夸克/迅雷扫码成功自动健康校验并展示；health generation/epoch 保护防注销/重扫竞态；QrLoginPanel 卸载取消活跃 session；过期/重试/图片失败/取消竞态补测。i18n 15+ 新词条。
+- **测试**：全量 **5126 passed / 4 skipped**；UI harness QR **231 checks** / Baidu **202** / bridge 50；`tsc --noEmit` 0；ruff pass。新增 `test_tianyi_qr_login_new_appid.py`(17)、`test_tianyi_qr_login_rpc.py` 等。
+- **未验证**：真实手机扫码成功路径（无账号/手机；基于最新开源真扫实现与现网接口探测）、Steam Deck 真机（离线）、Windows 真机；天翼 getSessionForPC/ssoLogin 成功 302 为真机前最高风险点。
 ## v0.58.34
 
 **FreedeckCY 游戏库「自动换」：不用点「换一批」，停留时每 15 秒自动轮换。**

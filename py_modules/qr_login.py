@@ -12,12 +12,16 @@
    收集 Set-Cookie 拼成 Cookie header，并尽力读取昵称。
 
 迅雷（OAuth 2.0 Device Authorization Grant，官方 xluser 接口）：
-1. ``POST xluser-ssl.xunlei.com/v1/auth/device/code``（``client_id`` 固定）拿到
-   ``device_code`` / ``verification_uri_complete``；
-2. 二维码内容 ``.../xluser.core.login/v3/qrlogin?redirect_uri=<urlencode(vc)>``；
+1. ``POST xluser-ssl.xunlei.com/v1/auth/device/code``（账号中心 client
+   ``XW5SkOhLDjnOZP7J``）拿到 ``device_code`` / ``verification_uri_complete``；
+2. 若上游返回 ``verification_url_qrcode`` 则直接作为二维码内容；否则使用官方
+   SDK 的 v3 包装 ``.../xluser.core.login/v3/qrlogin?redirect_uri=<urlencode(vc)>``。
+   真机扫码验证表明迅雷 App 识别 v3 包装；裸 ``verification_uri_complete`` 会
+   打开到 ``/__/auth/device/`` 的 404 死页（NAS client 的验证页现网未部署）。
 3. 轮询 ``POST /v1/auth/token``：``authorization_pending`` / ``slow_down`` 等待，
    ``access_token`` 成功，``expired_token`` 过期，``access_denied`` 拒绝；
-4. 保存 ``Authorization: Bearer <access_token>`` 与 refresh_token。
+4. 保存 ``Authorization: Bearer <access_token>`` 与 refresh_token；刷新必须使用
+   与发码相同的 client（``XUNLEI_AUTH_CLIENT_ID``）。
 
 安全约束
 --------
@@ -45,7 +49,12 @@ from urllib.parse import quote
 import aiohttp
 from yarl import URL
 
-from xunlei_client import XUNLEI_AUTH_CLIENT_ID, XUNLEI_UA, xunlei_authorization_user_id
+from xunlei_client import (
+    XUNLEI_AUTH_CLIENT_ID,
+    XUNLEI_NAS_CLIENT_ID,
+    XUNLEI_UA,
+    xunlei_authorization_user_id,
+)
 from tianyi_client import build_tls_context
 
 _LOGGER = logging.getLogger("freedeckcy")
@@ -84,6 +93,7 @@ QUARK_LOGIN_METHOD_URL = "https://pan.quark.cn/account/user_login_method_info"
 QUARK_DRIVE_HOST = "https://drive-pc.quark.cn"
 QUARK_DRIVE_FLUSH_URL = f"{QUARK_DRIVE_HOST}/1/clouddrive/auth/pc/flush"
 QUARK_DRIVE_CONFIG_URL = f"{QUARK_DRIVE_HOST}/1/clouddrive/config"
+QUARK_DRIVE_FILE_SORT_URL = f"{QUARK_DRIVE_HOST}/1/clouddrive/file/sort"
 # 拼最终 Cookie 时的域顺序：宽域在前，drive-pc 最后（同名 cookie 以 drive-pc 为准）。
 QUARK_COOKIE_URLS: Tuple[str, ...] = (
     "https://quark.cn/",
@@ -108,7 +118,10 @@ QUARK_STATUS_FAILED = frozenset({QUARK_STATUS_EXPIRED, QUARK_STATUS_CANCELLED})
 XUNLEI_DEVICE_CODE_URL = "https://xluser-ssl.xunlei.com/v1/auth/device/code"
 XUNLEI_TOKEN_URL = "https://xluser-ssl.xunlei.com/v1/auth/token"
 XUNLEI_QR_URL = "https://xluser-ssl.xunlei.com/xluser.core.login/v3/qrlogin"
+# 默认仍用账号中心 client（XW5…）：它的 i.xunlei.com 活页 + v3 包装二维码经真机
+# 扫码验证可用；NAS client（X9ib…）的 verification URL 是 404 死页，仅保留常量。
 XUNLEI_QR_CLIENT_ID = XUNLEI_AUTH_CLIENT_ID
+XUNLEI_QR_NAS_CLIENT_ID = XUNLEI_NAS_CLIENT_ID
 XUNLEI_DEVICE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code"
 XUNLEI_REFERER = "https://pan.xunlei.com/"
 XUNLEI_QR_TTL_SECONDS = 180.0
@@ -122,6 +135,8 @@ XUNLEI_PROFILE_URLS = (
 QR_POLL_INTERVAL_SECONDS = 1.8
 # 扫码轮询遇到网络抖动/5xx 时保留二维码；连续失败超过该次数才终止会话。
 QR_MAX_TRANSIENT_POLL_FAILURES = 5
+# 网络抖动类 HTTP 状态（连同 >=500）应保留二维码继续轮询。
+_TRANSIENT_POLL_HTTP_STATUSES = frozenset({408, 425, 429})
 
 _HTTP_TIMEOUT_SECONDS = 12.0
 
@@ -532,15 +547,15 @@ def _quark_account_failure(payload: Mapping[str, Any]) -> str:
 
 
 def _has_quark_puus(cookie: str) -> bool:
-    return bool(re.search(r"(?i)(?:^|;\s*)__puus\s*=", str(cookie or "")))
+    return bool(re.search(r"(?i)(?:^|;\s*)__puus\s*=\s*[^;\s]+", str(cookie or "")))
 
 
 def _has_quark_auth_cookie(cookie: str) -> bool:
-    return bool(re.search(r"(?i)(?:^|;\s*)__pu(?:u)?s\s*=", str(cookie or "")))
+    return bool(re.search(r"(?i)(?:^|;\s*)__pu(?:u)?s\s*=\s*[^;\s]+", str(cookie or "")))
 
 
-def _quark_config_ok(payload: Mapping[str, Any]) -> bool:
-    """drive-pc /config 响应是否成功（兼容 status/code/success 三种信封）。"""
+def _quark_drive_envelope_ok(payload: Mapping[str, Any]) -> bool:
+    """drive-pc 业务接口响应是否成功（兼容 status/code/success 三种信封）。"""
     data = _as_dict(payload)
     if not data:
         return False
@@ -555,6 +570,11 @@ def _quark_config_ok(payload: Mapping[str, Any]) -> bool:
     if code is not None and str(code).strip().lower() not in {"", "0", "200", "ok"}:
         return False
     return bool(_as_dict(data.get("data"))) or data.get("success") is True or status is not None
+
+
+def _quark_config_ok(payload: Mapping[str, Any]) -> bool:
+    """drive-pc /config 响应是否成功（保留旧名，供既有调用/测试）。"""
+    return _quark_drive_envelope_ok(payload)
 
 
 def _extract_quark_account(payload: Mapping[str, Any]) -> str:
@@ -740,16 +760,21 @@ class QuarkQrSession:
             status, payload, text = await http.request_json(
                 "GET", QUARK_TICKET_URL, params=params, headers=_quark_headers()
             )
-            if status >= 500:
+            if status >= 500 or status in _TRANSIENT_POLL_HTTP_STATUSES:
                 transient = True
                 raise QrLoginError(f"夸克扫码状态接口暂时不可用（{_header_text(status, text)}）")
+            if not payload or payload.get("status") in (None, ""):
+                # 网关/WAF 偶发 200 HTML、空 JSON 或缺少 status：不能判二维码失效，
+                # 交给 _note_transient_failure 保留二维码重试（连续 5 次才终止）。
+                transient = True
+                raise QrLoginError("夸克扫码状态接口返回异常响应（非 JSON 或缺少 status）")
             if status >= 400:
                 raise QrLoginError(f"夸克扫码状态接口失败（{_header_text(status, text)}）")
             result = parse_quark_ticket_payload(payload)
         except Exception as exc:  # noqa: BLE001
             _LOGGER.warning("Quark QR poll failed: %s", _failure_detail(exc))
             if transient or isinstance(exc, (aiohttp.ClientError, asyncio.TimeoutError, OSError)):
-                snapshot = self._note_transient_failure("网络波动，正在重试扫码状态…")
+                snapshot = self._note_transient_failure("扫码状态暂时不可用，正在重试…")
                 if snapshot is not None:
                     return snapshot
             await self._close_http()
@@ -799,6 +824,51 @@ class QuarkQrSession:
             _LOGGER.info("Quark QR step %s HTTP %s", label or "get", status)
         return status, payload, text
 
+    async def _verify_quark_capability(self, http: Any) -> None:
+        """用 drive-pc 业务接口验证 Cookie 真能过鉴权（能力校验）。
+
+        先 ``/config``（xiaoya-alist 口径）；失败再退回最小 ``/file/sort`` 列表
+        （dvplayer PR#31 口径，能列根目录就说明 Cookie 有效）。两次都失败才判失败，
+        避免单个非鉴权端点改版把正常扫码误报成登录失败。
+        """
+        checks = (
+            (
+                "config",
+                QUARK_DRIVE_CONFIG_URL,
+                {"pr": "ucpro", "fr": "pc", "uc_param_str": ""},
+            ),
+            (
+                "file_sort",
+                QUARK_DRIVE_FILE_SORT_URL,
+                {
+                    "pr": "ucpro",
+                    "fr": "pc",
+                    "uc_param_str": "",
+                    "pdir_fid": "0",
+                    "_page": 1,
+                    "_size": 1,
+                    "_fetch_total": 1,
+                },
+            ),
+        )
+        failures: list[str] = []
+        for label, url, params in checks:
+            try:
+                status, payload, text = await http.request_json(
+                    "GET", url, params=params, headers=_quark_headers()
+                )
+            except Exception as exc:  # noqa: BLE001
+                failures.append(f"{label}: {_failure_detail(exc, 120)}")
+                continue
+            if status >= 400:
+                failures.append(f"{label}: {_header_text(status, text)}")
+                continue
+            if _quark_drive_envelope_ok(payload):
+                return
+            failures.append(f"{label}: 响应非成功信封")
+        detail = "；".join(failures[-2:])
+        raise QrLoginError(f"夸克登录 Cookie 校验未通过（drive-pc 能力校验：{detail}）")
+
     async def _complete_login(self, service_ticket: str) -> Dict[str, str]:
         ticket = str(service_ticket or "").strip()
         if not ticket:
@@ -830,7 +900,7 @@ class QuarkQrSession:
 
         # 3) 补齐业务 Cookie：只调 account/info 往往拿不到 __puus。现网实测需要
         #    account/user_login_method_info + drive-pc /auth/pc/flush，最后用
-        #    drive-pc /config 验一次 Cookie 真的能过业务接口。
+        #    drive-pc /config 或 /file/sort 验一次 Cookie 真的能过业务接口。
         await self._login_get(
             http,
             QUARK_LOGIN_METHOD_URL,
@@ -847,19 +917,7 @@ class QuarkQrSession:
         if not _has_quark_auth_cookie(cookie):
             raise QrLoginError("夸克登录未返回登录 Cookie（缺少 __pus/__puus），请重试")
 
-        try:
-            cfg_status, cfg_payload, cfg_text = await http.request_json(
-                "GET",
-                QUARK_DRIVE_CONFIG_URL,
-                params={"pr": "ucpro", "fr": "pc", "uc_param_str": ""},
-                headers=_quark_headers(),
-            )
-        except Exception as exc:  # noqa: BLE001
-            raise QrLoginError(f"夸克登录 Cookie 校验失败：{_failure_detail(exc, 160)}") from exc
-        if cfg_status >= 400:
-            raise QrLoginError(f"夸克登录 Cookie 校验失败（{_header_text(cfg_status, cfg_text)}）")
-        if not _quark_config_ok(cfg_payload):
-            raise QrLoginError("夸克登录 Cookie 校验未通过（drive-pc config），请重新扫码")
+        await self._verify_quark_capability(http)
 
         cookie = str(http.quark_cookie_header() or "").strip()
         if not _has_quark_puus(cookie):
@@ -899,32 +957,69 @@ def _quark_headers() -> Dict[str, str]:
 
 
 def build_xunlei_qr_content(verification_uri_complete: str) -> str:
-    """构造迅雷扫码二维码内容：redirect_uri=urlencode(verification_uri_complete)。"""
+    """构造迅雷扫码二维码内容：官方 SDK 的 v3 包装。
+
+    真机扫码验证：迅雷 App 识别 ``.../xluser.core.login/v3/qrlogin?redirect_uri=``
+    包装；直接把 ``verification_uri_complete`` 编成二维码，App/浏览器会打开到
+    ``/__/auth/device/`` 的 404 死页（NAS client 的审批页现网未部署）。
+    """
     value = str(verification_uri_complete or "").strip()
     if not value:
         raise QrLoginError("迅雷设备码缺少 verification_uri_complete")
+    if not (value.startswith("https://") or value.startswith("http://")):
+        raise QrLoginError("迅雷设备码 verification URI 无效")
     return f"{XUNLEI_QR_URL}?redirect_uri={quote(value, safe='')}"
 
 
+def build_xunlei_qr_content_for(info: Mapping[str, Any]) -> str:
+    """按设备码响应选择二维码内容：上游显式 ``verification_url_qrcode`` 优先。
+
+    最新协议可能直接给出可扫码 URL（``verification_url_qrcode``），此时原样编码；
+    否则仍用 ``verification_uri_complete`` 做 v3 包装（真机验证可用）。
+    """
+    data = _as_dict(info)
+    qrcode_url = str(data.get("verification_url_qrcode") or "").strip()
+    if qrcode_url:
+        if not (qrcode_url.startswith("https://") or qrcode_url.startswith("http://")):
+            raise QrLoginError("迅雷 verification_url_qrcode 无效")
+        return qrcode_url
+    complete = str(data.get("verification_uri_complete") or "").strip()
+    if not complete:
+        complete = str(data.get("verification_url") or "").strip()
+    return build_xunlei_qr_content(complete)
+
+
 def parse_xunlei_device_code_payload(payload: Mapping[str, Any]) -> Dict[str, Any]:
-    """解析 device/code 响应，返回 device_code / 二维码地址 / TTL / 轮询间隔。"""
+    """解析 device/code 响应，返回 device_code / 二维码地址 / TTL / 轮询间隔。
+
+    兼容三种地址字段：``verification_url_qrcode``（最新协议，优先当二维码内容）、
+    ``verification_uri_complete``（含 user_code 的完整审批地址）、``verification_url``。
+    """
     data = _as_dict(payload)
     device_code = str(data.get("device_code") or "").strip()
+    verification_url = str(data.get("verification_url") or "").strip()
+    verification_url_qrcode = str(data.get("verification_url_qrcode") or "").strip()
     verification = str(
-        data.get("verification_uri_complete") or data.get("verification_uri") or ""
+        data.get("verification_uri_complete")
+        or data.get("verification_uri")
+        or verification_url
+        or verification_url_qrcode
+        or ""
     ).strip()
     if not device_code:
         message = _safe_detail(data.get("error") or data.get("message") or "", 160)
         detail = f"：{message}" if message else ""
         raise QrLoginError(f"迅雷设备码响应缺少 device_code{detail}")
-    if not verification:
-        raise QrLoginError("迅雷设备码响应缺少 verification_uri_complete")
+    if not verification and not verification_url_qrcode:
+        raise QrLoginError("迅雷设备码响应缺少 verification_uri_complete / verification_url_qrcode")
     ttl = _as_int(data.get("expires_in"), int(XUNLEI_QR_TTL_SECONDS))
     ttl = max(XUNLEI_QR_MIN_TTL_SECONDS, min(XUNLEI_QR_MAX_TTL_SECONDS, float(ttl)))
     interval = max(1.0, min(10.0, float(_as_int(data.get("interval"), 2))))
     return {
         "device_code": device_code,
         "verification_uri_complete": verification,
+        "verification_url": verification_url,
+        "verification_url_qrcode": verification_url_qrcode,
         "expires_in": ttl,
         "interval": interval,
     }
@@ -1114,7 +1209,7 @@ class XunleiQrSession:
                 raise QrLoginError(f"迅雷设备码接口失败（{_header_text(status, text)}）")
             info = parse_xunlei_device_code_payload(payload)
             qr_svg = await asyncio.to_thread(
-                build_qr_svg_data_uri, build_xunlei_qr_content(info["verification_uri_complete"])
+                build_qr_svg_data_uri, build_xunlei_qr_content_for(info)
             )
             self._device_code = str(info["device_code"])
             self._qr_svg = qr_svg
@@ -1163,9 +1258,19 @@ class XunleiQrSession:
                 },
                 headers=_xunlei_headers(),
             )
-            if status >= 500:
+            if status >= 500 or status in _TRANSIENT_POLL_HTTP_STATUSES:
                 transient = True
                 raise QrLoginError(f"迅雷扫码状态接口暂时不可用（{_header_text(status, text)}）")
+            nested = _as_dict(payload.get("data"))
+            recognized = any(
+                key in payload or key in nested
+                for key in ("access_token", "error", "error_code", "code")
+            )
+            if not payload or not recognized:
+                # token 端点的协议错误必为 JSON；空/HTML/无协议字段的响应来自
+                # 网关/WAF，不能据此判二维码失败，保留二维码继续重试（连续 5 次才终止）。
+                transient = True
+                raise QrLoginError("迅雷扫码状态接口返回异常响应（非 JSON 或缺少协议字段）")
             result = parse_xunlei_token_payload(payload)
             # HTTP 4xx 只有在协议未识别出已知 error 时才当网络/接口错误；
             # authorization_pending 等 RFC 错误通常也以 400 返回，必须继续等待。
@@ -1179,7 +1284,7 @@ class XunleiQrSession:
         except Exception as exc:  # noqa: BLE001
             _LOGGER.warning("Xunlei QR poll failed: %s", _failure_detail(exc))
             if transient or isinstance(exc, (aiohttp.ClientError, asyncio.TimeoutError, OSError)):
-                snapshot = self._note_transient_failure("网络波动，正在重试扫码状态…")
+                snapshot = self._note_transient_failure("扫码状态暂时不可用，正在重试…")
                 if snapshot is not None:
                     return snapshot
             await self._close_http()
@@ -1315,9 +1420,13 @@ __all__ = [
     "QrLoginError",
     "QuarkQrSession",
     "XunleiQrSession",
+    "QUARK_DRIVE_FILE_SORT_URL",
+    "XUNLEI_QR_CLIENT_ID",
+    "XUNLEI_QR_NAS_CLIENT_ID",
     "build_qr_svg_data_uri",
     "build_quark_qr_content",
     "build_xunlei_qr_content",
+    "build_xunlei_qr_content_for",
     "parse_quark_token_payload",
     "parse_quark_ticket_payload",
     "parse_xunlei_device_code_payload",

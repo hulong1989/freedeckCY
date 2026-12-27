@@ -1263,6 +1263,19 @@ def test_refresh_xunlei_access_token_uses_account_client_and_rotates(monkeypatch
     assert calls[0]["headers"]["X-Device-Id"] == DEVICE
 
 
+def test_xunlei_qr_and_refresh_share_the_account_client() -> None:
+    """扫码发码与 refresh 必须用同一个账号中心 client；NAS client 只保留常量。"""
+    module = _load_module()
+    import qr_login
+
+    assert module.XUNLEI_AUTH_CLIENT_ID == qr_login.XUNLEI_QR_CLIENT_ID
+    assert module.XUNLEI_AUTH_CLIENT_ID == "XW5SkOhLDjnOZP7J"
+    assert module.XUNLEI_NAS_CLIENT_ID == qr_login.XUNLEI_QR_NAS_CLIENT_ID
+    assert module.XUNLEI_NAS_CLIENT_ID == "X9ibISwpIp8jQ4Ya"
+    # 默认扫码/刷新都不带可选的 NAS client 常量。
+    assert module.XUNLEI_AUTH_CLIENT_ID != module.XUNLEI_NAS_CLIENT_ID
+
+
 def test_refresh_xunlei_access_token_accepts_top_level_fields(monkeypatch) -> None:
     module = _load_module()
 
@@ -1306,6 +1319,38 @@ def test_refresh_xunlei_access_token_error_is_auth_error(monkeypatch) -> None:
     assert excinfo.value.code == 4126
     assert module.is_xunlei_auth_error(excinfo.value) is True
     assert "刷新失败" in str(excinfo.value)
+
+
+def test_refresh_xunlei_access_token_transient_502_is_not_auth_error(monkeypatch) -> None:
+    """现网 /v1/auth/token 偶发 502 HTML：刷新失败不能提示用户重新扫码。"""
+    module = _load_module()
+
+    def handler(call):
+        raise module.XunleiApiError(
+            "迅雷网盘请求失败 status=502", code=502, status=502, stage="http"
+        )
+
+    _install_api(monkeypatch, module, handler)
+    with pytest.raises(module.XunleiApiError) as excinfo:
+        _run(module.refresh_xunlei_access_token("RT-VALID"))
+    assert excinfo.value.stage == "refresh"
+    assert excinfo.value.status == 502
+    assert excinfo.value.diagnostics["transient"] is True
+    assert module.is_xunlei_auth_error(excinfo.value) is False
+    assert "稍后重试" in str(excinfo.value)
+
+
+def test_refresh_xunlei_access_token_network_failure_is_not_auth_error(monkeypatch) -> None:
+    module = _load_module()
+
+    def handler(call):
+        raise module.XunleiApiError("network down", stage="network")
+
+    _install_api(monkeypatch, module, handler)
+    with pytest.raises(module.XunleiApiError) as excinfo:
+        _run(module.refresh_xunlei_access_token("RT-VALID"))
+    assert excinfo.value.diagnostics["transient"] is True
+    assert module.is_xunlei_auth_error(excinfo.value) is False
 
 
 def test_resolve_captures_sharer_id_and_ancestor_chain(monkeypatch) -> None:

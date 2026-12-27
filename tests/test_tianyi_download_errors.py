@@ -160,6 +160,7 @@ def test_fetch_access_token_follows_redirect_location_token(monkeypatch):
     assert len(calls) == 1
     assert calls[0]["allow_redirects"] is False
     assert calls[0]["headers"]["Cookie"] == "cookie=1"
+    assert calls[0]["headers"]["Referer"] == "https://cloud.189.cn/"
 
 
 def test_fetch_access_token_login_page_has_no_token_fails_clearly(monkeypatch):

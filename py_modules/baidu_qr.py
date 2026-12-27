@@ -8,12 +8,15 @@ import http.cookiejar
 import json
 import logging
 import os
+import random
 import re
 import ssl
 import time
+import urllib.error
 import urllib.request
-from typing import Any, Dict, Optional, Tuple
-from urllib.parse import urlencode
+import uuid
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import aiohttp
 from yarl import URL
@@ -21,7 +24,14 @@ from yarl import URL
 QRCODE_URL = "https://passport.baidu.com/v2/api/getqrcode"
 UNICAST_URL = "https://passport.baidu.com/channel/unicast"
 QR_LOGIN_URL = "https://passport.baidu.com/v3/login/main/qrbdusslogin"
+QR_AUTH_URL = "https://passport.baidu.com/v3/login/api/auth/"
+PAN_UINFO_URL = "https://pan.baidu.com/rest/2.0/xpan/nas"
+PAN_TEMPLATE_VARS_URL = "https://pan.baidu.com/api/gettemplatevariable"
+PAN_LIST_URL = "https://pan.baidu.com/api/list"
+PAN_HOME_URLS = ("https://pan.baidu.com/", "https://pan.baidu.com/disk/main")
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+# 网盘接口与 baidu_client.check_baidu_web_health 一样用朴素 UA，避免部分 WAF 对 Chrome UA 返回 405。
+PAN_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
 HEADERS = {
     "User-Agent": UA,
     "Accept": "application/json, text/plain, */*",
@@ -29,10 +39,58 @@ HEADERS = {
     "Referer": "https://passport.baidu.com/",
 }
 
+# 轮询遇到网关/WAF/网络抖动时保留二维码；连续失败达到上限才返回终态 error。
+QR_MAX_TRANSIENT_POLL_FAILURES = 5
+# getqrcode 下发的 gid 必须在 unicast 时带上，否则部分会话永远收不到确认票据。
+# login_flow 的 session 只存 sign/cookies（不改 login_flow）；这里按 sign 短期记忆 gid，
+# 过期/超过上限自动清理，不落盘。
+QR_GID_TTL_SECONDS = 300
+QR_GID_MAX_ENTRIES = 32
+_QR_GID_REGISTRY: Dict[str, Tuple[str, float]] = {}
+_QR_POLL_TRANSIENT: Dict[str, Dict[str, Any]] = {}
+
+# 登录后验活预算：配合 complete_login 的 16s + 15s(urllib 回退) + 8s(auth hop)
+# 与前端 70s poll 超时对齐（留出 8s 轮询 + 余量）。单次短超时、候选间不重试。
+PAN_VERIFY_TIMEOUT_SECONDS = 3.5
+PAN_VERIFY_TOTAL_BUDGET_SECONDS = 20.0
+PAN_VERIFY_OUTER_TIMEOUT_SECONDS = 22.0
+PAN_VERIFY_UINFO_ATTEMPTS = 2
+PAN_VERIFY_LIST_ATTEMPTS = 1
+
+_PAN_COOKIE_KEEP = {
+    "STOKEN",
+    "STOKEN_BFESS",
+    "PTOKEN",
+    "PTOKEN_BFESS",
+    "BDUSS",
+    "BDUSS_BFESS",
+    "BAIDUID",
+    "BAIDUID_BFESS",
+    "BDCLND",
+    "csrfToken",
+}
+
+# 网盘登录态/风控错误分类（errno 与 baidu_client 的下载链路保持一致）。
+_PAN_LOGIN_ERRNO_STAGES = {
+    -6: ("login_invalid", "百度登录已失效，请重新扫码登录"),
+    -9: ("login_invalid", "百度登录已失效，请重新扫码登录"),
+    -7: ("account_restricted", "百度账号被限制，请检查账号状态"),
+    -20: ("risk_control", "百度网盘要求安全验证（风控），请稍后重试或重新扫码登录"),
+    2: ("login_invalid", "百度登录 Cookie 不完整或参数错误，请重新扫码登录"),
+}
+
 # 上游错误正文可能回显 sign/cookie/token 等登录凭证，进入面板/日志前统一脱敏。
+_SENSITIVE_KEY_PATTERN = (
+    r"bduss(?:_bfess)?|stoken(?:_bfess)?|ptoken(?:_bfess)?|bdstoken|bdclnd|passid|"
+    r"access_token|refresh_token|client_secret|secret_key|session_key|session_secret|"
+    r"cookie|sign|pwd|randsk|sekey"
+)
 _SENSITIVE_TEXT_RE = re.compile(
-    r"(?i)\b(bduss|stoken|ptoken|bdstoken|access_token|refresh_token|client_secret|secret_key|"
-    r"session_key|session_secret|cookie|sign|pwd|randsk|sekey)\b(\s*[=:]\s*)([^\s&;，,]+)"
+    rf"(?i)\b({_SENSITIVE_KEY_PATTERN})\b(\s*[=:]\s*)([^\s&;，,]+)"
+)
+# JSON/JS 对象里的 `"bduss":"..."`：上面的 key=value 正则会漏掉引号，单独处理。
+_SENSITIVE_QUOTED_RE = re.compile(
+    rf"""(?i)(["'])({_SENSITIVE_KEY_PATTERN})\1\s*:\s*(["'])([^"']*)\3"""
 )
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _LOGGER = logging.getLogger("freedeckcy")
@@ -64,6 +122,13 @@ def _safe_detail(value: Any, limit: int = 200) -> str:
     """把上游响应/异常压成单行并遮蔽凭证类键值，避免错误信息泄露。"""
     text = _CONTROL_CHARS_RE.sub(" ", str(value or ""))
     text = re.sub(r"\s+", " ", text).strip()
+    text = _SENSITIVE_QUOTED_RE.sub(
+        lambda match: (
+            f"{match.group(1)}{match.group(2)}{match.group(1)}:"
+            f"{match.group(3)}<redacted>{match.group(3)}"
+        ),
+        text,
+    )
     text = _SENSITIVE_TEXT_RE.sub(lambda match: f"{match.group(1)}{match.group(2)}<redacted>", text)
     return text[: max(1, int(limit))]
 
@@ -273,6 +338,68 @@ def _build_urllib_opener(context: Optional[ssl.SSLContext], jar: http.cookiejar.
     return urllib.request.build_opener(*handlers)
 
 
+def _parse_passport_json(text: str) -> Dict[str, Any]:
+    """解析 passport 响应：兼容 JSON、JSONP、HTML 转义和 JS 单引号对象。"""
+    raw = str(text or "").strip()
+    if not raw:
+        return {}
+    candidates = [raw]
+    unescaped = html.unescape(raw)
+    if unescaped != raw:
+        candidates.append(unescaped)
+    for candidate in candidates:
+        data = _parse_jsonish(candidate)
+        if data:
+            return data
+    for candidate in candidates:
+        data = _parse_jsish_object(candidate)
+        if data:
+            return data
+    return {}
+
+
+def _cookie_domain_rank(domain: str, preferred_host: str = "") -> int:
+    """urllib CookieJar 按权威度挑同名 Cookie：pan 域永远优先（网盘只认它）。
+
+    auth hop / qrbdusslogin 的最终 URL 可能仍是 passport 域；若此时 `.baidu.com`
+    的 STOKEN 排在 `.pan.baidu.com` 之前，会恰好选到错误的 passport STOKEN。
+    """
+    host = str(domain or "").lstrip(".").lower()
+    preferred = str(preferred_host or "").lstrip(".").lower()
+    if host == "pan.baidu.com" or host.endswith(".pan.baidu.com"):
+        return 4
+    if preferred and (host == preferred or host.endswith("." + preferred)):
+        return 3
+    if host == "baidu.com" or host.endswith(".baidu.com"):
+        return 1
+    return 0
+
+
+def _collect_urllib_cookies(
+    jar: http.cookiejar.CookieJar, preferred_host: str = ""
+) -> Dict[str, str]:
+    """从 CookieJar 收集 Cookie；同名时按 pan > 通用 baidu.com > 其它 取权威值。
+
+    urllib 的 CookieJar 保留 Domain 属性，但旧实现直接 `{cookie.name: cookie.value}`
+    会把 passport/pan 两个同名 STOKEN 合并成任意一个。这里显式按域名排序。
+    """
+    best: Dict[str, Tuple[int, str]] = {}
+    for cookie in jar:
+        name = str(getattr(cookie, "name", "") or "").strip()
+        value = str(getattr(cookie, "value", "") or "")
+        if not name or not value:
+            continue
+        try:
+            if cookie.is_expired():
+                continue
+        except Exception:
+            pass
+        rank = _cookie_domain_rank(str(getattr(cookie, "domain", "") or ""), preferred_host)
+        if name not in best or rank > best[name][0]:
+            best[name] = (rank, value)
+    return {name: value for name, (_, value) in best.items()}
+
+
 def _urllib_fetch(
     url: str,
     params: Optional[Dict[str, Any]] = None,
@@ -280,6 +407,7 @@ def _urllib_fetch(
     timeout: float = 15.0,
     insecure: bool = False,
     cookies: Optional[Dict[str, str]] = None,
+    headers: Optional[Dict[str, str]] = None,
 ) -> Tuple[str, Dict[str, str]]:
     """urllib 回退：返回 (响应文本, Set-Cookie 收集到的 cookie)。
 
@@ -295,6 +423,9 @@ def _urllib_fetch(
     context = ssl._create_unverified_context() if insecure else _ssl_context()
     opener = _build_urllib_opener(context, jar)
     request_headers = dict(HEADERS)
+    for name, value in (headers or {}).items():
+        if str(name or "").strip() and str(value or "").strip():
+            request_headers[str(name)] = str(value)
     cookie_header = "; ".join(
         f"{str(name or '').strip()}={str(value or '').strip()}"
         for name, value in (cookies or {}).items()
@@ -305,7 +436,16 @@ def _urllib_fetch(
     request = urllib.request.Request(request_url, headers=request_headers)
     with opener.open(request, timeout=timeout) as response:
         text = response.read().decode("utf-8", "replace")
-    cookies = {cookie.name: cookie.value for cookie in jar}
+        try:
+            final_url = str(response.geturl() or request_url)
+        except Exception:
+            final_url = request_url
+    preferred_host = ""
+    try:
+        preferred_host = str(urlparse(final_url).hostname or "")
+    except Exception:
+        preferred_host = ""
+    cookies = _collect_urllib_cookies(jar, preferred_host=preferred_host)
     return text, cookies
 
 
@@ -315,15 +455,20 @@ def _urllib_get_text(
     *,
     timeout: float = 15.0,
     cookies: Optional[Dict[str, str]] = None,
+    headers: Optional[Dict[str, str]] = None,
 ) -> Tuple[str, Dict[str, str]]:
     """默认按内置 CA 校验；仅显式开关允许证书失败后不校验重试一次。"""
+    fetch_kwargs: Dict[str, Any] = {"timeout": timeout, "cookies": cookies}
+    if headers:
+        fetch_kwargs["headers"] = headers
     try:
-        return _urllib_fetch(url, params, timeout=timeout, cookies=cookies)
+        return _urllib_fetch(url, params, **fetch_kwargs)
     except Exception as exc:
         if not _is_cert_failure(exc) or not baidu_insecure_tls_enabled():
             raise
         _warn_baidu_insecure_tls("百度扫码 urllib 回退")
-        return _urllib_fetch(url, params, timeout=timeout, insecure=True, cookies=cookies)
+        fetch_kwargs["insecure"] = True
+        return _urllib_fetch(url, params, **fetch_kwargs)
 
 
 def _is_cert_failure(exc: BaseException) -> bool:
@@ -336,13 +481,52 @@ def _is_cert_failure(exc: BaseException) -> bool:
     )
 
 
+def _remember_qr_gid(sign: str, gid: str) -> None:
+    """记住 getqrcode 的 gid，供同一 sign 的 unicast 复用（仅内存、短期）。"""
+    key = str(sign or "").strip()
+    value = str(gid or "").strip()
+    if not key or not value:
+        return
+    now = time.monotonic()
+    cutoff = now - QR_GID_TTL_SECONDS
+    for stale in [name for name, (_, ts) in _QR_GID_REGISTRY.items() if ts < cutoff]:
+        _QR_GID_REGISTRY.pop(stale, None)
+    while len(_QR_GID_REGISTRY) >= QR_GID_MAX_ENTRIES:
+        oldest = min(_QR_GID_REGISTRY, key=lambda name: _QR_GID_REGISTRY[name][1])
+        _QR_GID_REGISTRY.pop(oldest, None)
+    _QR_GID_REGISTRY[key] = (value, now)
+
+
+def _lookup_qr_gid(sign: str) -> str:
+    entry = _QR_GID_REGISTRY.get(str(sign or "").strip())
+    if not entry:
+        return ""
+    gid, created = entry
+    if time.monotonic() - created > QR_GID_TTL_SECONDS:
+        _QR_GID_REGISTRY.pop(str(sign or "").strip(), None)
+        return ""
+    return gid
+
+
+def _reset_qr_runtime_state() -> None:
+    """清空进程内 QR 运行态（测试/诊断用，不会清 Cookie 或 store）。"""
+    _QR_GID_REGISTRY.clear()
+    _QR_POLL_TRANSIENT.clear()
+
+
 async def request_qr() -> Dict[str, Any]:
+    timestamp = str(int(time.time() * 1000))
+    gid = str(uuid.uuid4()).upper()
     params = {
         "lp": "pc",
         "qrloginfrom": "pc",
+        "gid": gid,
+        "callback": f"tangram_guid_{timestamp}",
         "apiver": "v3",
+        "tt": timestamp,
         "tpl": "netdisk",
-        "tt": str(int(time.time() * 1000)),
+        "logPage": f"traceId:pc_loginv5_{timestamp},logPage:loginv5",
+        "_": timestamp,
     }
     text = ""
     last_error = ""
@@ -377,22 +561,30 @@ async def request_qr() -> Dict[str, Any]:
         except Exception as exc:
             detail = last_error or f"{type(exc).__name__}: {_safe_detail(exc, 200)}"
             raise BaiduQrError(f"获取百度二维码失败（{_safe_detail(detail, 260)}）") from exc
-    data = _parse_jsonish(text)
+    data = _parse_passport_json(text)
     if not data:
         raise BaiduQrError(f"百度二维码响应异常: {_safe_detail(text, 300)}")
     if int(data.get("errno", 0) or 0) != 0:
         raise BaiduQrError(_safe_detail(data.get("prompt") or f"百度二维码 errno={data.get('errno')}", 300))
     sign = str(data.get("sign", "") or "").strip()
     imgurl = str(data.get("imgurl", "") or "").strip()
-    if not sign:
-        raise BaiduQrError("百度二维码缺少 sign")
     if imgurl and not imgurl.startswith(("http://", "https://")):
         imgurl = "https://" + imgurl.lstrip("/")
+    if not sign and imgurl:
+        # 兜底：部分响应只有 imgurl（sign 在图片 URL 的 query 里）。
+        try:
+            sign = str((parse_qs(urlparse(imgurl).query).get("sign") or [""])[0] or "").strip()
+        except Exception:
+            sign = ""
+    if not sign:
+        raise BaiduQrError("百度二维码缺少 sign")
+    _remember_qr_gid(sign, gid)
     return {
         "sign": sign,
         "imgurl": imgurl,
         "prompt": str(data.get("prompt", "") or ""),
         "cookies": cookies,
+        "gid": gid,
     }
 
 
@@ -406,7 +598,8 @@ async def fetch_qr_image(imgurl: str) -> bytes:
             async with session.get(url, headers=HEADERS) as response:
                 if response.status != 200:
                     return b""
-                return await response.read()
+                raw = await response.read()
+                return raw if _is_image_bytes(raw) else b""
     except Exception as exc:
         if not _is_cert_failure(exc):
             return b""
@@ -416,9 +609,20 @@ async def fetch_qr_image(imgurl: str) -> bytes:
         try:
             request = urllib.request.Request(url, headers=HEADERS)
             with urllib.request.urlopen(request, timeout=12, context=ssl._create_unverified_context()) as response:
-                return response.read()
+                raw = response.read()
+                return raw if _is_image_bytes(raw) else b""
         except Exception:
             return b""
+
+
+def _is_image_bytes(raw: bytes) -> bool:
+    """拒绝 WAF/302 登录页 HTML：data:image/png 里塞 HTML 只会显示破图。"""
+    data = bytes(raw or b"")
+    if not data:
+        return False
+    if data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"BM")):
+        return True
+    return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
 
 
 def parse_qr_poll_payload(text: str) -> Dict[str, Any]:
@@ -427,13 +631,17 @@ def parse_qr_poll_payload(text: str) -> Dict[str, Any]:
     百度约定：errno=1 未扫码；errno=0 + channel_v(status/v) 表示已扫/已确认；
     其余 errno 只有明确提示"失效/过期"才判 expired，其余按 error 处理，
     避免把风控/临时错误误判成二维码过期而丢掉会话。
+
+    返回值里的 ``transient=True`` 表示网关/WAF/临时接口异常，调用方应保留
+    二维码继续轮询（``poll_qr`` 连续 5 次才终止）。未知 status 仅在同时带 ``v``
+    时按确认（``v`` 才是登录票据）；无 ``v`` 的未知 status 只按临时异常重试。
     """
     raw = str(text or "").strip()
     if not raw:
-        return {"status": "error", "error": "轮询响应为空"}
-    data = _parse_jsonish(raw)
+        return {"status": "error", "error": "轮询响应为空", "transient": True}
+    data = _parse_passport_json(raw)
     if not data:
-        return {"status": "error", "error": f"响应不是 JSON: {_safe_detail(raw, 120)}"}
+        return {"status": "error", "error": f"响应不是 JSON: {_safe_detail(raw, 120)}", "transient": True}
     try:
         errno = int(data.get("errno", 0) or 0)
     except Exception:
@@ -442,33 +650,77 @@ def parse_qr_poll_payload(text: str) -> Dict[str, Any]:
     if errno == 1:
         return {"status": "waiting"}
     if errno != 0:
+        if errno == 50000:
+            # 扫码通道风控拦截（DuMate 2026 逆向记录）：继续轮询也不会成功。
+            return {
+                "status": "error",
+                "error": "百度扫码登录被风控拦截（errno=50000），请稍后重试或改用其它登录方式",
+                "risk_control": True,
+            }
         expired_markers = ("失效", "过期", "超时", "expired", "timeout")
         prompt_lower = prompt.lower()
         if errno == 2 or any(marker in prompt_lower for marker in expired_markers):
             return {"status": "expired", "error": prompt or f"errno={errno}"}
-        return {"status": "error", "error": prompt or f"百度轮询 errno={errno}"}
+        return {"status": "error", "error": prompt or f"百度轮询 errno={errno}", "transient": True}
     channel_v = data.get("channel_v")
+    payload: Any = {}
     try:
-        payload = json.loads(channel_v) if isinstance(channel_v, str) else (channel_v or {})
+        if isinstance(channel_v, str):
+            channel_text = html.unescape(channel_v).strip()
+            if channel_text:
+                payload = json.loads(channel_text)
+        elif channel_v:
+            payload = channel_v
     except Exception:
-        payload = {}
+        payload = _parse_passport_json(html.unescape(str(channel_v or ""))) or {}
     if not isinstance(payload, dict):
         payload = {}
+    raw_status = payload.get("status")
     try:
-        status = int(payload.get("status", -1))
+        status: Optional[int] = int(raw_status) if raw_status not in (None, "") else None
     except Exception:
-        status = -1
+        status = None
     value = str(payload.get("v", "") or "").strip()
     # 先看 status：status=1 是“已扫码未确认”，此时 channel_v 也可能带临时 v，
     # 绝不能提前当 confirmed 去换 BDUSS（会让扫码后直接登录失败）。
     if status == 1:
         return {"status": "scanned"}
-    if status == 0:
-        return {"status": "confirmed", "v": value} if value else {"status": "waiting"}
-    # 兼容没有 status 字段、只返回 v 的历史响应。
-    if value:
+    if status in (-1, -2):
+        return {"status": "expired", "error": "二维码已失效，请重新获取"}
+    # 兼容没有 status 字段、只返回 v 的历史响应；status=0 且带 v 为确认成功。
+    if value and status != 1:
         return {"status": "confirmed", "v": value}
-    return {"status": "waiting"}
+    if status is None or status == 0:
+        return {"status": "waiting"}
+    # 不认识的非零 status（如 2）不能当登录成功，也不能判过期丢掉有效码：按临时异常重试。
+    return {"status": "error", "error": f"未知扫码状态 status={status}", "transient": True}
+
+
+def _reset_poll_transient(sign: str) -> None:
+    _QR_POLL_TRANSIENT.pop(str(sign or "").strip(), None)
+
+
+def _poll_transient_failure(sign: str, detail: Any) -> Dict[str, Any]:
+    """记录一次临时轮询失败；前 4 次返回 waiting，第 5 次才返回 error。"""
+    key = str(sign or "").strip()
+    now = time.monotonic()
+    # 防止异常 sign 无限堆积（正常只有当前二维码一个）。
+    for stale in [
+        name
+        for name, state in _QR_POLL_TRANSIENT.items()
+        if now - float(state.get("ts", 0.0) or 0.0) > QR_GID_TTL_SECONDS
+    ]:
+        _QR_POLL_TRANSIENT.pop(stale, None)
+    count = int((_QR_POLL_TRANSIENT.get(key) or {}).get("count", 0) or 0) + 1
+    message = _safe_detail(detail, 200) or "百度轮询接口暂时不可用"
+    if count >= QR_MAX_TRANSIENT_POLL_FAILURES:
+        _QR_POLL_TRANSIENT.pop(key, None)
+        return {
+            "status": "error",
+            "error": f"{message}（连续 {count} 次轮询异常，请重新获取二维码）",
+        }
+    _QR_POLL_TRANSIENT[key] = {"count": count, "ts": now}
+    return {"status": "waiting", "transient": True, "error": message}
 
 
 async def poll_qr(
@@ -476,24 +728,37 @@ async def poll_qr(
     *,
     timeout: float = 8.0,
     cookies: Optional[Dict[str, str]] = None,
+    gid: Optional[str] = None,
 ) -> Dict[str, Any]:
     """单次轮询；百度长轮询超时/空 body 视为仍在等待。
 
     - 读超时（长轮询没消息）→ waiting；
-    - TCP 连接超时 → error（网络不可达，不能一直显示"等待扫码"）；
+    - 网关/WAF/网络抖动/连接超时 → 前 4 次 waiting（保留二维码），连续 5 次才 error；
+    - 证书校验失败默认仍直接 error（不静默降级）；
+    - 复用 getqrcode 的 cookie 与 gid（gid 按 sign 短期记忆，见 request_qr）；
     - aiohttp 整体不可用时回退 urllib，并复用 getqrcode 的 cookie。
     """
+    timestamp = str(int(time.time() * 1000))
     params = {
         "channel_id": str(sign or "").strip(),
         "tpl": "netdisk",
         "apiver": "v3",
-        "tt": str(int(time.time() * 1000)),
-        "_": str(int(time.time() * 1000)),
+        "tt": timestamp,
+        "_": timestamp,
     }
+    resolved_gid = str(gid or "").strip() or _lookup_qr_gid(str(sign or ""))
+    if resolved_gid:
+        # 与 getqrcode 保持同一 gid；callback/U 参数与当前网页端扫码一致。
+        params.update(
+            {
+                "gid": resolved_gid,
+                "callback": f"tangram_guid_{timestamp}",
+                "_sdkFrom": "1",
+            }
+        )
     headers = {"User-Agent": UA, "Referer": "https://passport.baidu.com/"}
     text = ""
     last_error = ""
-    login_cookies: Dict[str, str] = {}
     attempts = [True]
     for verify in attempts:
         try:
@@ -511,17 +776,18 @@ async def poll_qr(
                         text = ""
                         break
                     if not text.strip():
-                        return {"status": "waiting"}
+                        return _poll_transient_failure(sign, "百度轮询返回空响应")
                     break
         except aiohttp.ConnectionTimeoutError:
-            # TCP 连接超时是网络不可达，不是"还没扫码"：不要反复显示等待。
-            return {"status": "error", "error": "连接 passport.baidu.com 超时（网络不可达）"}
+            return _poll_transient_failure(sign, "连接 passport.baidu.com 超时（网络可能不可达）")
         except asyncio.TimeoutError:
             # 长轮询读超时属于正常等待。
+            _reset_poll_transient(sign)
             return {"status": "waiting"}
         except Exception as exc:
             last_error = f"{type(exc).__name__}: {_safe_detail(exc, 200)}"
             if "timeout" in str(exc).lower():
+                _reset_poll_transient(sign)
                 return {"status": "waiting"}
             if verify and _is_cert_failure(exc):
                 if baidu_insecure_tls_enabled():
@@ -540,10 +806,17 @@ async def poll_qr(
             )
         except Exception as exc:
             detail = last_error or f"{type(exc).__name__}: {_safe_detail(exc, 200)}"
-            return {"status": "error", "error": _safe_detail(detail, 300)}
+            if _is_cert_failure(exc):
+                _reset_poll_transient(sign)
+                return {"status": "error", "error": _safe_detail(detail, 300)}
+            return _poll_transient_failure(sign, detail)
         if not text.strip():
-            return {"status": "waiting"}
-    return parse_qr_poll_payload(text)
+            return _poll_transient_failure(sign, "百度轮询返回空响应")
+    result = parse_qr_poll_payload(text)
+    if result.get("status") == "error" and result.get("transient"):
+        return _poll_transient_failure(sign, result.get("error") or "百度轮询返回异常")
+    _reset_poll_transient(sign)
+    return result
 
 
 def _parse_login_payload(text: str) -> Dict[str, Any]:
@@ -572,11 +845,215 @@ def _parse_login_payload(text: str) -> Dict[str, Any]:
     return {}
 
 
-async def _fetch_pan_stoken(bduss: str, cookies: Optional[Dict[str, str]] = None) -> Dict[str, str]:
-    """登录后走 passport auth hop，拿 pan.baidu.com 自己的 STOKEN。
+_PAN_STOKEN_FAMILY = {"STOKEN", "STOKEN_BFESS"}
+_PAN_PTOKEN_FAMILY = {"PTOKEN", "PTOKEN_BFESS"}
 
-    aiohttp 不可用（SteamOS/proot 老 TLS 栈）时回退 urllib；回退没有域名
-    过滤能力，但 auth hop 下发的 STOKEN/PTOKEN 仍可用于拼 Cookie Header。
+
+def _strip_stoken_prefix(value: Any) -> str:
+    """去掉 stokenList 条目的产品前缀（`netdisk#...` / `pp#...` / `tb#...`）。"""
+    text = str(value or "").strip()
+    if not text or "#" not in text:
+        return text
+    prefix, _, rest = text.partition("#")
+    if prefix.strip().lower() in {"netdisk", "pan", "pan.baidu.com", "pp", "tb", "pcs"}:
+        return rest.strip()
+    return text
+
+
+def _cookie_value(cookies: Optional[Mapping[str, Any]], name: str) -> str:
+    """按 Cookie 名取值，兼容主名与 `_BFESS` 变体（大小写不敏感）。"""
+    if not isinstance(cookies, Mapping) or not name:
+        return ""
+    upper = str(name).strip().upper()
+    candidates = (upper, upper + "_BFESS")
+    for candidate in candidates:
+        for key, value in cookies.items():
+            if str(key or "").strip().upper() == candidate and str(value or "").strip():
+                return str(value).strip()
+    return ""
+
+
+def _set_cookie_value(cookies: Dict[str, str], name: str, value: str) -> None:
+    """更新 Cookie 主名；若已有 `_BFESS` 变体则同步，避免新旧值并存。"""
+    token = str(value or "").strip()
+    if not token or not name:
+        return
+    cookies[name] = token
+    bfess = f"{name}_BFESS"
+    if bfess in cookies:
+        cookies[bfess] = token
+
+
+def _sync_cookie_family(cookies: Dict[str, str], base: str) -> None:
+    bfess = f"{base}_BFESS"
+    if cookies.get(base) and cookies.get(bfess):
+        cookies[bfess] = cookies[base]
+    elif cookies.get(bfess) and not cookies.get(base):
+        cookies[base] = cookies[bfess]
+
+
+def _parse_cookie_map(cookie: Any) -> Dict[str, str]:
+    """把 Cookie 头/映射归一化为 {name: value}（去掉 `Cookie:` 前缀与空值）。"""
+    if isinstance(cookie, Mapping):
+        out: Dict[str, str] = {}
+        for name, value in cookie.items():
+            key = str(name or "").strip()
+            item = str(value or "").strip()
+            if key and item:
+                out[key] = item
+        return out
+    text = str(cookie or "").strip()
+    if text.lower().startswith("cookie:"):
+        text = text[len("cookie:") :].strip()
+    out = {}
+    for part in re.split(r"[;\r\n]+", text):
+        if "=" not in part:
+            continue
+        name, value = part.split("=", 1)
+        key = name.strip()
+        item = value.strip()
+        if key and item:
+            out[key] = item
+    return out
+
+
+def _join_cookie_map(cookies: Mapping[str, Any]) -> str:
+    return "; ".join(
+        f"{str(name).strip()}={str(value).strip()}"
+        for name, value in cookies.items()
+        if str(name or "").strip() and str(value or "").strip()
+    )
+
+
+def _unique_strings(values: Iterable[Any]) -> List[str]:
+    out: List[str] = []
+    for value in values:
+        text = str(value or "").strip()
+        if text and text not in out:
+            out.append(text)
+    return out
+
+
+def _netdisk_stokens_from_value(value: Any) -> List[str]:
+    """解析 stokenList（HTML 转义的 JSON 数组）里的 `netdisk#...` 条目。"""
+    tokens: List[str] = []
+    if isinstance(value, str):
+        text = html.unescape(value).strip()
+        if not text:
+            return []
+        parsed: Any = None
+        try:
+            parsed = json.loads(text)
+        except Exception:
+            parsed = None
+        if isinstance(parsed, (list, dict)):
+            return _netdisk_stokens_from_value(parsed)
+        if not parsed:
+            parsed = _parse_passport_json(text)
+        if isinstance(parsed, (list, dict)) and parsed:
+            return _netdisk_stokens_from_value(parsed)
+        items = re.findall(r"""["']([^"']+)["']""", text)
+        if not items:
+            items = [part.strip() for part in re.split(r"[\s,]+", text) if part.strip()]
+    elif isinstance(value, Mapping):
+        items = []
+        for key, item in value.items():
+            key_text = str(key or "").strip()
+            item_text = str(item or "").strip()
+            if key_text.lower() in {"netdisk", "pan", "pan.baidu.com"} and item_text:
+                tokens.append(_strip_stoken_prefix(item_text))
+                continue
+            items.extend([key_text, item_text])
+    elif isinstance(value, (list, tuple, set)):
+        items = [str(item) for item in value]
+    else:
+        return []
+    for item in items:
+        text = str(item or "").strip()
+        lowered = text.lower()
+        for prefix in ("netdisk#", "pan.baidu.com#", "pan#"):
+            index = lowered.find(prefix)
+            if index < 0:
+                continue
+            tail = text[index + len(prefix) :]
+            match = re.match(r"[A-Za-z0-9_\-~+/=]+", tail)
+            token = match.group(0) if match else tail.strip().strip("\"'<>&, ")
+            token = token.split("#")[0].strip()
+            if token:
+                tokens.append(token)
+            break
+    return _unique_strings(tokens)
+
+
+def _netdisk_stokens_from_login(session_data: Mapping[str, Any], raw_text: str = "") -> List[str]:
+    """从 qrbdusslogin 的 data.session 与原始正文提取网盘域 STOKEN。
+
+    实测响应形如：
+      session.stoken     = "7fed..."（stokenList 中 `pp#7fed...`，passport 域）
+      session.stokenList = "[&quot;pp#...&quot;,&quot;netdisk#07ae...&quot;]"
+    旧实现只取 session.stoken（passport），导致网盘接口 errno=-6；这里优先
+    `netdisk#` 条目，并兼容旧版 HTML `<stoken>netdisk#...</stoken>`。
+    """
+    tokens: List[str] = []
+    for key in ("stokenList", "stoken_list"):
+        tokens.extend(_netdisk_stokens_from_value(session_data.get(key)))
+    # 某些版本 session.stoken 本身就是 netdisk#...；普通裸 token 不在此处采信。
+    tokens.extend(_netdisk_stokens_from_value(session_data.get("stoken")))
+    if not tokens and raw_text:
+        text = html.unescape(str(raw_text))
+        for match in re.finditer(r"<stoken>\s*(?:netdisk|pan|pan\.baidu\.com)#([^<\"'\s&]+)", text, re.I):
+            tokens.append(match.group(1).strip())
+        for match in re.finditer(r"(?:netdisk|pan|pan\.baidu\.com)#([A-Za-z0-9_\-~+/=]{8,})", text, re.I):
+            tokens.append(match.group(1).strip())
+    return _unique_strings(tokens)
+
+
+def _filter_pan_cookies(cookies: Optional[Mapping[str, Any]]) -> Dict[str, str]:
+    kept_names = {name.upper() for name in _PAN_COOKIE_KEEP}
+    out: Dict[str, str] = {}
+    for name, value in (cookies or {}).items():
+        key = str(name or "").strip()
+        item = str(value or "").strip()
+        if key and item and key.upper() in kept_names:
+            out[key] = item
+    return out
+
+
+def _pan_cookie_view(jar: Any) -> Dict[str, str]:
+    try:
+        view = jar.filter_cookies(URL("https://pan.baidu.com/"))
+    except Exception:
+        return {}
+    return {
+        str(key): str(getattr(morsel, "value", "") or "")
+        for key, morsel in view.items()
+        if str(key or "").strip() and str(getattr(morsel, "value", "") or "").strip()
+    }
+
+
+def _auth_hop_headers() -> Dict[str, str]:
+    return {"User-Agent": UA, "Referer": "https://pan.baidu.com/"}
+
+
+def _pan_home_headers() -> Dict[str, str]:
+    return {
+        "User-Agent": UA,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "Referer": "https://pan.baidu.com/",
+    }
+
+
+async def _fetch_pan_stoken(bduss: str, cookies: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """登录后走 passport auth hop（并兜底访问 pan 首页）拿 pan.baidu.com 自己的 STOKEN。
+
+    关键：百度会在 passport 与 pan 域各发一个同名不同值的 STOKEN；网盘接口只认
+    pan 域。qrbdusslogin 后必须让网盘「来要」一次 STOKEN（WebSignIn.followUp /
+    访问 pan 首页），只守 BDUSS 会显示已登录但网盘接口 errno=-6。
+
+    aiohttp 不可用时回退 urllib；urllib 的 CookieJar 按 pan > baidu.com 的域名
+    权威度收集，避免同名 STOKEN 随便取一个。返回的 Cookie 可能不含 STOKEN
+    （调用方会结合 stokenList/校验结果决定）。
     """
     params = {
         "return_type": "5",
@@ -587,63 +1064,638 @@ async def _fetch_pan_stoken(bduss: str, cookies: Optional[Dict[str, str]] = None
     for name, value in (cookies or {}).items():
         key = str(name or "").strip()
         text = str(value or "").strip()
-        if key and text:
-            seed_cookies[key] = text
+        if not key or not text:
+            continue
+        # 旧的/只属于 passport 域的同名 STOKEN/PTOKEN 不能喂给 auth hop，
+        # 否则它会被当成本次会话的网盘 STOKEN 带回。
+        if key.upper() in (_PAN_STOKEN_FAMILY | _PAN_PTOKEN_FAMILY):
+            continue
+        seed_cookies[key] = text
     if bduss:
         seed_cookies["BDUSS"] = str(bduss)
+
+    partial: Dict[str, str] = {}
     try:
         jar = aiohttp.CookieJar(unsafe=True)
         if seed_cookies:
             jar.update_cookies(seed_cookies)
         connector = aiohttp.TCPConnector(ssl=_ssl_context())
         async with aiohttp.ClientSession(
-            timeout=_timeout(15), cookie_jar=jar, connector=connector
+            timeout=_timeout(12), cookie_jar=jar, connector=connector
         ) as session:
-            async with session.get(
-                "https://passport.baidu.com/v3/login/api/auth/",
-                params=params,
-                headers={"User-Agent": UA, "Referer": "https://pan.baidu.com/"},
-            ) as response:
+            async with session.get(QR_AUTH_URL, params=params, headers=_auth_hop_headers()) as response:
                 await response.text()
-            pan_cookies = jar.filter_cookies(URL("https://pan.baidu.com/"))
-            result = {
-                str(key): str(getattr(morsel, "value", "") or "")
-                for key, morsel in pan_cookies.items()
-                if str(key or "").strip() and str(getattr(morsel, "value", "") or "").strip()
-            }
-            if result.get("STOKEN"):
+            result = _pan_cookie_view(jar)
+            if _cookie_value(result, "STOKEN"):
                 return result
+            partial = result
+            for home_url in PAN_HOME_URLS:
+                try:
+                    async with session.get(home_url, headers=_pan_home_headers()) as response:
+                        await response.text()
+                except Exception:
+                    continue
+                result = _pan_cookie_view(jar)
+                if _cookie_value(result, "STOKEN"):
+                    return result
+                if result:
+                    partial = result
     except Exception:
         pass
+
     try:
         _text, raw_cookies = await asyncio.to_thread(
             _urllib_get_text,
-            "https://passport.baidu.com/v3/login/api/auth/",
+            QR_AUTH_URL,
             params,
-            timeout=15,
+            timeout=12,
             cookies=seed_cookies,
+            headers=_auth_hop_headers(),
         )
     except Exception:
-        return {}
+        return _filter_pan_cookies(partial)
+    allowed = _filter_pan_cookies(raw_cookies)
+    if _cookie_value(allowed, "STOKEN"):
+        return {**partial, **allowed}
+    # urllib auth hop 没给 STOKEN 时，像 mediafans renew_session 一样直接访问 pan 首页。
+    home_seed = dict(seed_cookies)
+    for key, value in allowed.items():
+        if key.upper() not in _PAN_STOKEN_FAMILY:
+            home_seed[key] = value
+    for home_url in PAN_HOME_URLS:
+        try:
+            _home_text, home_raw = await asyncio.to_thread(
+                _urllib_get_text,
+                home_url,
+                None,
+                timeout=12,
+                cookies=home_seed,
+                headers=_pan_home_headers(),
+            )
+        except Exception:
+            continue
+        home_allowed = _filter_pan_cookies(home_raw)
+        merged = {**partial, **allowed, **home_allowed}
+        if _cookie_value(merged, "STOKEN"):
+            return merged
+        if home_allowed:
+            allowed = {**allowed, **home_allowed}
+    return _filter_pan_cookies({**partial, **allowed})
+
+
+class _PanApiTransportError(RuntimeError):
+    pass
+
+
+def _pan_api_headers() -> Dict[str, str]:
     return {
-        str(key): str(value)
-        for key, value in (raw_cookies or {}).items()
-        if str(key or "").strip()
-        and str(value or "").strip()
-        and str(key).upper() in {"STOKEN", "PTOKEN", "STOKEN_BFESS", "BAIDUID", "BAIDUID_BFESS", "BDUSS"}
+        "User-Agent": PAN_UA,
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "Referer": "https://pan.baidu.com/disk/home",
     }
 
 
-async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
-    """用 unicast 返回的 v 换取 BDUSS/STOKEN/PTOKEN。
+async def _pan_api_get_json(
+    url: str,
+    params: Optional[Dict[str, Any]],
+    cookie_header: str,
+    *,
+    timeout: float = 8.0,
+) -> Tuple[int, Dict[str, Any], str]:
+    """带 Cookie 的网盘 GET：返回 (HTTP status, JSON dict, 原始文本)；失败抛 transport。
 
-    aiohttp 不可用（SteamOS/proot 老 TLS 栈）时回退到 urllib，并带上
-    getqrcode 下发的 cookie，保证换登录态与二维码是同一会话。
+    ``timeout`` 是**整个调用**（aiohttp 尝试 + 可选 urllib 回退）的总预算，不是每
+    次 socket 的预算；aiohttp 超时后不再叠加一次 urllib 超时，避免最坏 2×timeout。
+    """
+    timeout = max(0.5, float(timeout))
+    deadline = time.monotonic() + timeout
+    headers = _pan_api_headers()
+    if cookie_header:
+        headers["Cookie"] = cookie_header
+    try:
+        remaining = max(0.5, deadline - time.monotonic())
+        connector = aiohttp.TCPConnector(ssl=_ssl_context())
+        async with aiohttp.ClientSession(timeout=_timeout(remaining), connector=connector) as session:
+            async with session.get(url, params=params, headers=headers) as response:
+                status = int(getattr(response, "status", 0) or 0)
+                text = await response.text()
+    except Exception as exc:
+        remaining = deadline - time.monotonic()
+        # aiohttp 已经等到超时 / 预算用完时不再叠加 urllib 回退；只有快速失败
+        # （典型是 SteamOS 老 TLS 栈）才值得换 urllib 再试一次。
+        if _is_timeout_exception(exc) or remaining < 0.8:
+            raise _PanApiTransportError(
+                f"{type(exc).__name__}: {_safe_detail(exc, 160)}"
+            ) from exc
+        # aiohttp TLS 不可用/被代理拦截时回退 urllib（同样带 Cookie 头）。
+        try:
+            text, _cookies = await asyncio.to_thread(
+                _urllib_get_text,
+                url,
+                params,
+                timeout=max(0.5, remaining),
+                cookies=_parse_cookie_map(cookie_header),
+                headers=headers,
+            )
+            status = 200
+        except urllib.error.HTTPError as http_exc:
+            # 400 带 {"errno":-6} 时 urllib 会抛 HTTPError；必须保留状态码/正文供分类。
+            try:
+                text = http_exc.read().decode("utf-8", "replace")
+            except Exception:
+                text = ""
+            status = int(getattr(http_exc, "code", 0) or 0)
+            if not status:
+                raise _PanApiTransportError(f"HTTPError: {_safe_detail(http_exc, 160)}") from http_exc
+        except Exception as exc2:
+            raise _PanApiTransportError(
+                f"{type(exc).__name__}: {_safe_detail(exc, 160)}"
+            ) from exc2
+    return status, _parse_passport_json(text), text
+
+
+def _is_timeout_exception(exc: BaseException) -> bool:
+    if isinstance(exc, asyncio.TimeoutError):
+        return True
+    name = type(exc).__name__.lower()
+    return "timeout" in name or "timed out" in str(exc).lower()
+
+
+async def _pan_api_get_json_retry(
+    url: str,
+    params: Optional[Dict[str, Any]],
+    cookie_header: str,
+    *,
+    timeout: float = PAN_VERIFY_TIMEOUT_SECONDS,
+    attempts: int = 2,
+) -> Tuple[int, Dict[str, Any], str]:
+    """单次短超时重试器；候选 STOKEN 探针固定传 attempts=1（候选间不重试）。"""
+    attempts = max(1, int(attempts or 1))
+    last = ""
+    for attempt in range(attempts):
+        try:
+            status, payload, text = await asyncio.wait_for(
+                _pan_api_get_json(url, params, cookie_header, timeout=timeout),
+                timeout=max(0.5, float(timeout)) + 0.25,
+            )
+        except _PanApiTransportError as exc:
+            last = str(exc)
+        except asyncio.TimeoutError:
+            last = "百度网盘接口请求超时"
+        else:
+            if status < 500:
+                return status, payload, text
+            last = f"HTTP {status}"
+        if attempt + 1 < attempts:
+            await asyncio.sleep(0.15)
+    raise _PanApiTransportError(last or "百度网盘接口暂时不可用")
+
+
+def _payload_errno(payload: Optional[Mapping[str, Any]]) -> Optional[int]:
+    if not isinstance(payload, Mapping) or not payload:
+        return None
+    for key in ("errno", "error_code", "code"):
+        if key in payload:
+            try:
+                return int(payload[key])
+            except Exception:
+                continue
+    return 0
+
+
+def _upstream_error_detail(payload: Optional[Mapping[str, Any]]) -> str:
+    if not isinstance(payload, Mapping):
+        return ""
+    for key in ("errmsg", "msg", "show_msg", "message"):
+        value = payload.get(key)
+        if value:
+            detail = _safe_detail(value, 120)
+            if detail:
+                return detail
+    return ""
+
+
+def _classify_pan_login_error(
+    errno: Optional[int], status: int, payload: Optional[Mapping[str, Any]]
+) -> Tuple[str, str]:
+    """把网盘 API errno 归类成可操作文案（登录失效 vs 风控/账号限制）。"""
+    detail = _upstream_error_detail(payload)
+    if errno == 0 and status >= 400:
+        # 明确收口：HTTP 失败却带 errno=0 的畸形响应不能当 ok。
+        return "transport", f"百度网盘接口 HTTP {status}（响应 errno=0 异常），请稍后重试"
+    if errno is not None and errno in _PAN_LOGIN_ERRNO_STAGES:
+        stage, base = _PAN_LOGIN_ERRNO_STAGES[errno]
+        return stage, f"{base}（errno={errno}{'；' + detail if detail else ''}）"
+    if errno is None:
+        if status >= 400:
+            return "transport", f"百度网盘接口暂时不可用（HTTP {status}），请稍后重试"
+        return "transport", "百度网盘接口返回异常响应（非 JSON），请稍后重试"
+    if errno != 0:
+        detail_part = f"：{detail}" if detail else ""
+        return "error", f"百度网盘接口返回错误（errno={errno}{detail_part}）"
+    return "ok", ""
+
+
+async def _refresh_pan_stoken(
+    bduss: str, cookies: Mapping[str, str], *, timeout: float = 6.0
+) -> Dict[str, str]:
+    """BDUSS 仍有效时访问 pan 域换一份新的 STOKEN（mediafans renew_session 思路）。"""
+    try:
+        return await asyncio.wait_for(
+            _fetch_pan_stoken(bduss, dict(cookies)), timeout=max(1.0, float(timeout))
+        )
+    except Exception:
+        return {}
+
+
+async def verify_pan_login(
+    cookie: Any,
+    *,
+    stoken_candidates: Optional[Sequence[str]] = None,
+    timeout: float = PAN_VERIFY_TIMEOUT_SECONDS,
+    budget: float = PAN_VERIFY_TOTAL_BUDGET_SECONDS,
+    check_list: bool = True,
+) -> Dict[str, Any]:
+    """登录成功后真实验活：uinfo（BDUSS）+ gettemplatevariable（pan STOKEN）+ 可选 list。
+
+    预算控制（复审 P1-3）：
+    - 单次短超时默认 3.5s（aiohttp + urllib 回退共享同一个 deadline，不会 2×）；
+    - 总预算默认 20s，每个候选按剩余预算公平分配；候选之间不重试；
+    - uinfo 失败可重试 1 次；STOKEN 候选逐个单次短超时，-6/未知 errno 继续下一个，
+      仅明确风控/账号限制（-20/-7）立即终止；全部候选失败后若拿到过 -6，才访问
+      pan 域续一份 STOKEN 再复验（受剩余预算限制）；
+    - uinfo 成功 + gettemplatevariable 成功 = 强验活；/api/list 只是补充探针，
+      任何失败/超时/预算不足都降级 warning，不推翻强验活结论。
+    返回带 ``ok`` 的字典（含 ``cookie``，STOKEN 续期/候选切换后会更新；不用于日志）。
+    只做只读 GET，不写 store；错误信息不含 Cookie 值。
+    """
+    cookies = _parse_cookie_map(cookie)
+    checks: List[Dict[str, Any]] = []
+    base: Dict[str, Any] = {
+        "ok": False,
+        "stage": "error",
+        "errno": 0,
+        "message": "",
+        "user": "",
+        "vip_type": 0,
+        "bdstoken_ok": False,
+        "stoken_ok": False,
+        "list_ok": False,
+        "checks": checks,
+        "cookie": _join_cookie_map(cookies),
+    }
+    budget = max(1.0, float(budget))
+    deadline = time.monotonic() + budget
+
+    def _remaining() -> float:
+        return max(0.0, deadline - time.monotonic())
+
+    bduss = _cookie_value(cookies, "BDUSS")
+    if not bduss:
+        checks.append({"id": "bduss", "label": "BDUSS", "status": "fail", "detail": "缺少 BDUSS"})
+        base.update({"stage": "login_invalid", "message": "百度登录 Cookie 不完整（缺少 BDUSS），请重新扫码登录"})
+        return base
+    checks.append({"id": "bduss", "label": "BDUSS", "status": "ok", "detail": "已获取 BDUSS"})
+    header = _join_cookie_map(cookies)
+
+    # 1) xpan nas uinfo：证明 BDUSS 真实可调；同时取权威账号名。可短重试 1 次。
+    uinfo_timeout = min(float(timeout), max(0.5, _remaining() / PAN_VERIFY_UINFO_ATTEMPTS))
+    try:
+        status, payload, _text = await _pan_api_get_json_retry(
+            PAN_UINFO_URL,
+            {"method": "uinfo"},
+            header,
+            timeout=uinfo_timeout,
+            attempts=PAN_VERIFY_UINFO_ATTEMPTS,
+        )
+    except _PanApiTransportError as exc:
+        checks.append({"id": "uinfo", "label": "账号信息", "status": "fail", "detail": "网络/接口不可用"})
+        base.update(
+            {
+                "stage": "transport",
+                "message": f"百度网盘登录态校验暂不可用（{_safe_detail(exc, 160)}），请稍后重试或重新扫码",
+            }
+        )
+        return base
+    errno = _payload_errno(payload)
+    if status == 200 and errno == 0:
+        user = str(
+            payload.get("baidu_name")
+            or payload.get("netdisk_name")
+            or payload.get("username")
+            or ""
+        ).strip()
+        try:
+            vip_type = int(payload.get("vip_type", 0) or 0)
+        except Exception:
+            vip_type = 0
+        checks.append({"id": "uinfo", "label": "账号信息", "status": "ok", "detail": user or "已登录"})
+        base.update({"user": user, "vip_type": vip_type})
+    else:
+        stage, message = _classify_pan_login_error(errno, status, payload)
+        checks.append(
+            {
+                "id": "uinfo",
+                "label": "账号信息",
+                "status": "fail",
+                "detail": message,
+            }
+        )
+        base.update({"stage": stage, "errno": int(errno or 0), "message": message})
+        return base
+
+    # 2) gettemplatevariable：只有正确/网盘域 STOKEN 才返回 errno=0 + bdstoken。
+    candidates: List[str] = []
+    for item in stoken_candidates or []:
+        token = _strip_stoken_prefix(item)
+        if token and token not in candidates:
+            candidates.append(token)
+    cookie_token = _cookie_value(cookies, "STOKEN")
+    if cookie_token and cookie_token not in candidates:
+        candidates.append(cookie_token)
+
+    tmpl_params = {
+        "clienttype": "0",
+        "app_id": "250528",
+        "web": "1",
+        "fields": json.dumps(["bdstoken", "username"], ensure_ascii=False),
+    }
+
+    async def _try_stoken(token: str, call_timeout: float):
+        """返回 (outcome, trial_cookie, errno, payload, http_status)。
+
+        outcome: ok | stoken_invalid(-6) | fatal(明确风控/账号限制) | transport | other。
+        only -20/-7 are fatal；-9/2/-1/0+HTTP>=400 等未知/非明确风控 errno 不终止，
+        继续尝试下一个候选（复审 P1-3）。
+        """
+        trial = dict(cookies)
+        _set_cookie_value(trial, "STOKEN", token)
+        trial_header = _join_cookie_map(trial)
+        try:
+            tstatus, tpayload, _ttext = await _pan_api_get_json_retry(
+                PAN_TEMPLATE_VARS_URL,
+                tmpl_params,
+                trial_header,
+                timeout=call_timeout,
+                attempts=1,
+            )
+        except _PanApiTransportError:
+            return "transport", trial, 0, {}, 0
+        if tstatus >= 500 or tstatus in (408, 425, 429):
+            return "transport", trial, 0, tpayload, tstatus
+        terror = _payload_errno(tpayload)
+        if tstatus == 200 and terror == 0:
+            return "ok", trial, 0, tpayload, tstatus
+        if terror == -6:
+            return "stoken_invalid", trial, -6, tpayload, tstatus
+        if terror in (-20, -7):
+            return "fatal", trial, int(terror), tpayload, tstatus
+        if terror is None:
+            return "transport", trial, 0, tpayload, tstatus
+        return "other", trial, int(terror), tpayload, tstatus
+
+    working: Optional[Tuple[Dict[str, str], Dict[str, Any]]] = None
+    saw_stoken_invalid = False
+    saw_transport = False
+    other_failure: Optional[Tuple[Dict[str, str], int, Dict[str, Any], int]] = None
+    auth_failure: Optional[Tuple[Dict[str, str], int, Dict[str, Any]]] = None
+    for index, token in enumerate(candidates):
+        remaining = _remaining()
+        if remaining < 0.8:
+            saw_transport = True
+            break
+        left = max(1, len(candidates) - index)
+        call_timeout = min(float(timeout), max(0.5, remaining / left))
+        outcome, trial, terror, tpayload, tstatus = await _try_stoken(token, call_timeout)
+        if outcome == "ok":
+            working = (trial, tpayload)
+            break
+        if outcome == "stoken_invalid":
+            saw_stoken_invalid = True
+            continue
+        if outcome == "fatal":
+            auth_failure = (trial, terror, tpayload)
+            break
+        if outcome == "transport":
+            saw_transport = True
+            continue
+        # outcome == "other"：未知/非明确风控 errno，记住后继续试其它候选。
+        other_failure = (trial, terror, tpayload, tstatus)
+
+    if working is None and auth_failure is None and (saw_stoken_invalid or not candidates):
+        # 候选全是 -6（或压根没有候选）：BDUSS 还活着就访问 pan 域续一份 STOKEN。
+        remaining = _remaining()
+        if remaining > 1.2:
+            refresh_timeout = min(6.0, max(0.5, remaining - 0.8))
+            renewed = await _refresh_pan_stoken(bduss, cookies, timeout=refresh_timeout)
+            fresh = _cookie_value(renewed, "STOKEN")
+            if fresh and fresh not in candidates:
+                candidates.append(fresh)
+                trial = dict(cookies)
+                for name, value in _filter_pan_cookies(renewed).items():
+                    if name.upper() not in _PAN_STOKEN_FAMILY:
+                        trial.setdefault(name, value)
+                _set_cookie_value(trial, "STOKEN", fresh)
+                remaining = _remaining()
+                if remaining >= 0.8:
+                    try:
+                        tstatus, tpayload, _ttext = await _pan_api_get_json_retry(
+                            PAN_TEMPLATE_VARS_URL,
+                            tmpl_params,
+                            _join_cookie_map(trial),
+                            timeout=min(float(timeout), remaining),
+                            attempts=1,
+                        )
+                    except _PanApiTransportError:
+                        saw_transport = True
+                    else:
+                        if tstatus >= 500 or tstatus in (408, 425, 429):
+                            saw_transport = True
+                        else:
+                            terror = _payload_errno(tpayload)
+                            if tstatus == 200 and terror == 0:
+                                working = (trial, tpayload)
+                            elif terror == -6:
+                                saw_stoken_invalid = True
+                            elif terror in (-20, -7):
+                                auth_failure = (trial, int(terror), tpayload)
+                            elif terror is None:
+                                saw_transport = True
+                            else:
+                                other_failure = (trial, int(terror), tpayload, tstatus)
+                else:
+                    saw_transport = True
+        else:
+            saw_transport = True
+
+    if working is None:
+        if auth_failure is not None:
+            trial, terror, tpayload = auth_failure
+            stage, message = _classify_pan_login_error(terror, 200, tpayload)
+            checks.append({"id": "stoken", "label": "网盘 STOKEN", "status": "fail", "detail": message})
+            base.update(
+                {
+                    "stage": stage,
+                    "errno": int(terror or 0),
+                    "message": message,
+                    "cookie": _join_cookie_map(trial),
+                }
+            )
+            return base
+        if other_failure is not None:
+            trial, terror, tpayload, tstatus = other_failure
+            stage, message = _classify_pan_login_error(terror, tstatus, tpayload)
+            if stage == "ok":
+                stage, message = "error", "百度网盘 STOKEN 校验返回异常响应，请稍后重试"
+            checks.append({"id": "stoken", "label": "网盘 STOKEN", "status": "fail", "detail": message})
+            base.update(
+                {
+                    "stage": stage,
+                    "errno": int(terror or 0),
+                    "message": message,
+                    "cookie": _join_cookie_map(trial),
+                }
+            )
+            return base
+        if saw_transport:
+            checks.append({"id": "stoken", "label": "网盘 STOKEN", "status": "warn", "detail": "接口暂时不可用或超时"})
+            base.update(
+                {
+                    "stage": "transport",
+                    "message": "百度登录已确认，但校验网盘 STOKEN 时接口暂时不可用或超时，请稍后重试或重新扫码",
+                }
+            )
+            return base
+        checks.append(
+            {
+                "id": "stoken",
+                "label": "网盘 STOKEN",
+                "status": "fail",
+                "detail": "未取得网盘域 STOKEN（passport STOKEN 不可用）",
+            }
+        )
+        base.update(
+            {
+                "stage": "stoken_invalid",
+                "errno": -6,
+                "message": "百度登录已确认，但未取得有效的网盘 STOKEN（errno=-6），转存/列表会失败，请重新扫码登录",
+            }
+        )
+        return base
+
+    cookies, tmpl_payload = working
+    result = tmpl_payload.get("result") if isinstance(tmpl_payload, dict) else None
+    bdstoken = ""
+    tmpl_user = ""
+    if isinstance(result, dict):
+        bdstoken = str(result.get("bdstoken") or "").strip()
+        tmpl_user = str(result.get("username") or result.get("displayname") or "").strip()
+    checks.append(
+        {
+            "id": "stoken",
+            "label": "网盘 STOKEN",
+            "status": "ok",
+            "detail": "gettemplatevariable 可用（网盘域 STOKEN 有效）",
+        }
+    )
+    if not base.get("user") and tmpl_user:
+        base["user"] = tmpl_user
+    base.update(
+        {
+            "ok": True,
+            "stage": "ok",
+            "bdstoken_ok": bool(bdstoken),
+            "stoken_ok": True,
+            "cookie": _join_cookie_map(cookies),
+        }
+    )
+
+    # 3) /api/list 只读补充探针：必须带 template 拿到的 bdstoken；任何失败仅 warning，
+    #    不推翻 uinfo + gettemplatevariable 的强验活结论（复审 P1-4/P1-3）。
+    if check_list:
+        if not bdstoken:
+            checks.append(
+                {
+                    "id": "list",
+                    "label": "文件列表",
+                    "status": "warn",
+                    "detail": "未取得 bdstoken，跳过列表探针（不影响登录态判定）",
+                }
+            )
+        else:
+            list_params = {
+                "dir": "/",
+                "order": "name",
+                "desc": "0",
+                "start": "0",
+                "limit": "1",
+                "web": "1",
+                "clienttype": "0",
+                "app_id": "250528",
+                "bdstoken": bdstoken,
+            }
+            remaining = _remaining()
+            if remaining < 0.5:
+                checks.append(
+                    {
+                        "id": "list",
+                        "label": "文件列表",
+                        "status": "warn",
+                        "detail": "登录态校验预算不足，跳过列表探针（不影响登录态判定）",
+                    }
+                )
+            else:
+                try:
+                    lstatus, lpayload, _ltext = await _pan_api_get_json_retry(
+                        PAN_LIST_URL,
+                        list_params,
+                        _join_cookie_map(cookies),
+                        timeout=min(float(timeout), remaining),
+                        attempts=PAN_VERIFY_LIST_ATTEMPTS,
+                    )
+                except Exception:
+                    # list 只是补充探针，任何异常（含超时/解析/未知实现错误）都只 warning。
+                    checks.append(
+                        {"id": "list", "label": "文件列表", "status": "warn", "detail": "列表接口暂时不可用（不影响登录态判定）"}
+                    )
+                else:
+                    lerrno = _payload_errno(lpayload)
+                    if lstatus == 200 and lerrno == 0:
+                        base["list_ok"] = True
+                        checks.append({"id": "list", "label": "文件列表", "status": "ok", "detail": "api/list 可用"})
+                    else:
+                        _lstage, lmessage = _classify_pan_login_error(lerrno, lstatus, lpayload)
+                        checks.append(
+                            {
+                                "id": "list",
+                                "label": "文件列表",
+                                "status": "warn",
+                                "detail": lmessage or "列表接口返回异常（不影响登录态判定）",
+                            }
+                        )
+
+    if base.get("ok"):
+        base["message"] = "百度网盘登录态校验通过"
+        base["checks"] = checks
+    return base
+
+
+async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """用 unicast 返回的 v 换取 BDUSS/STOKEN/PTOKEN，并真实验活后才返回 success。
+
+    关键修复（对照 tvbox-silicon PR #7531 / 现网 qrbdusslogin 样例）：
+    - data.session.stoken 是 passport 域 STOKEN（stokenList `pp#...`），
+      网盘域是 `stokenList` 里的 `netdisk#...`；旧实现只取 session.stoken 会误用；
+    - 登录后必须补 pan 域 STOKEN 并用 gettemplatevariable 验证（-6 会再续一次）；
+    - Cookie 需含 BDUSS + pan STOKEN（+PTOKEN/BAIDUID 等），并通过 uinfo/list 验活；
+    - 兼容只有 BDUSS_BFESS / STOKEN_BFESS 的账号，以及 aiohttp 不可用时的 urllib 回退。
     """
     value = str(v or "").strip()
     if not value:
         raise BaiduQrError("百度登录凭证 v 为空")
     ts = str(int(time.time() * 1000))
+    sec = str(int(time.time()))
     params = {
         "v": ts,
         "bduss": value,
@@ -653,6 +1705,10 @@ async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) ->
         "tpl": "netdisk",
         "apiver": "v3",
         "tt": ts,
+        "traceid": "",
+        "time": sec,
+        "alg": "v3",
+        "callback": f"bd__cbs__{random.randint(100000, 999999)}",
     }
     headers = {"User-Agent": UA, "Referer": "https://passport.baidu.com/"}
     text = ""
@@ -680,18 +1736,9 @@ async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) ->
                         for cookie in jar
                         if str(getattr(cookie, "key", "") or "").strip()
                     }
-                    try:
-                        # 只保留对 pan.baidu.com 生效的 Cookie；passport 专属的
-                        # STOKEN/UBI/PASSID 不能拼进后续发往网盘的 Cookie Header。
-                        pan_view = jar.filter_cookies(URL("https://pan.baidu.com/"))
-                    except Exception:
-                        pan_view = {}
-                    pan_cookies = {
-                        str(key): str(getattr(morsel, "value", "") or "")
-                        for key, morsel in pan_view.items()
-                        if str(key or "").strip()
-                        and str(getattr(morsel, "value", "") or "").strip()
-                    }
+                    # 只保留对 pan.baidu.com 生效的 Cookie；passport 专属的
+                    # STOKEN/UBI/PASSID 不能拼进后续发往网盘的 Cookie Header。
+                    pan_cookies = _pan_cookie_view(jar)
                     break
         except aiohttp.ConnectionTimeoutError as exc:
             raise BaiduQrError("百度登录连接超时（网络不可达），请检查网络后重新扫码") from exc
@@ -716,20 +1763,20 @@ async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) ->
         if not text.strip():
             raise BaiduQrError("百度登录响应为空")
     data = _parse_login_payload(text)
-    session_data = data.get("data", {}).get("session") if isinstance(data.get("data"), dict) else {}
+    data_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
+    session_data = data_obj.get("session") if isinstance(data_obj.get("session"), dict) else {}
     if not isinstance(session_data, dict):
         session_data = {}
+    user = data_obj.get("user") if isinstance(data_obj.get("user"), dict) else {}
+    if not isinstance(user, dict):
+        user = {}
+
     bduss = (
         str(session_data.get("bduss", "") or "").strip()
-        or str(pan_cookies.get("BDUSS", "") or "").strip()
-        or str(login_cookies.get("BDUSS", "") or "").strip()
+        or str(session_data.get("bduss_bfess", "") or "").strip()
+        or _cookie_value(pan_cookies, "BDUSS")
+        or _cookie_value(login_cookies, "BDUSS")
     )
-    session_stoken = str(session_data.get("stoken", "") or "").strip()
-    session_ptoken = str(session_data.get("ptoken", "") or "").strip()
-    # 优先使用响应 JSON 里的 stoken；Cookie 只在确认对 pan.baidu.com 生效时
-    # 才采信。仅拿到 passport 域的 STOKEN 时不能跳过 auth hop。
-    stoken = session_stoken or str(pan_cookies.get("STOKEN", "") or "").strip()
-    ptoken = session_ptoken or str(pan_cookies.get("PTOKEN", "") or "").strip()
     if not bduss:
         message = ""
         if isinstance(data.get("errInfo"), dict):
@@ -738,7 +1785,14 @@ async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) ->
             message = _safe_detail(data.get("message") or data.get("errmsg") or "", 200)
         errno = data.get("errno", data.get("code", ""))
         raise BaiduQrError(message or f"百度扫码登录未返回 BDUSS（errno={errno}）")
-    auth_cookies: Dict[str, str] = {}
+
+    session_stoken = _strip_stoken_prefix(session_data.get("stoken"))
+    session_ptoken = str(session_data.get("ptoken", "") or "").strip()
+    netdisk_tokens = _netdisk_stokens_from_login(session_data, text)
+    if not netdisk_tokens:
+        # 兜底：某些响应把 `<stoken>netdisk#...</stoken>` 放在 HTML 片段里。
+        netdisk_tokens = _netdisk_stokens_from_login({}, text)
+
     seed: Dict[str, str] = {}
     for source in (cookies or {}, login_cookies):
         if not isinstance(source, dict):
@@ -750,46 +1804,63 @@ async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) ->
                 continue
             # 旧的/只属于 passport 域的同名 token 不能喂给 auth hop，
             # 否则它会被当成本次会话的 STOKEN 带回。
-            if key.upper() in {"STOKEN", "PTOKEN"}:
+            if key.upper() in (_PAN_STOKEN_FAMILY | _PAN_PTOKEN_FAMILY):
                 continue
             seed[key] = item
     seed["BDUSS"] = bduss
-    # qrbdusslogin 的 data.session.stoken / Set-Cookie 不保证是 pan.baidu.com
-    # 域的 STOKEN（Go 客户端也总是在登录后再走一次 passport auth hop）。因此
-    # 始终尝试 auth hop，拿到 pan 域 STOKEN 时优先采用；失败再回退到 JSON/Cookie。
+
+    # qrbdusslogin 的 data.session.stoken 不保证是 pan 域 STOKEN（实测是 passport
+    # 的 pp# 值），因此始终走一次 auth hop + pan 首页补 STOKEN，拿到 pan 域值优先。
     try:
-        # 控制登录总耗时：前端单次 poll 超时 15s，auth hop 不能无限拖住。
         auth_cookies = await asyncio.wait_for(_fetch_pan_stoken(bduss, seed), timeout=8)
     except Exception:
         auth_cookies = {}
+    if not isinstance(auth_cookies, dict):
+        auth_cookies = {}
     if auth_cookies:
         pan_cookies = {**pan_cookies, **auth_cookies}
-        auth_stoken = str(pan_cookies.get("STOKEN", "") or "").strip()
-        auth_ptoken = str(pan_cookies.get("PTOKEN", "") or "").strip()
-        if auth_stoken:
-            stoken = auth_stoken
+        auth_bduss = _cookie_value(auth_cookies, "BDUSS")
+        if auth_bduss and auth_bduss != bduss:
+            # auth hop/pan 首页可能轮换 BDUSS；采用最新值（最终由 uinfo 验活）。
+            bduss = auth_bduss
+        auth_ptoken = _cookie_value(auth_cookies, "PTOKEN")
         if auth_ptoken:
-            ptoken = auth_ptoken
-    if not stoken:
-        # auth hop 失败时保留旧行为兜底（例如 Set-Cookie 里带的是 .baidu.com 的 STOKEN，
-        # urllib 回退无法做域名过滤）。
-        stoken = (
-            str(pan_cookies.get("STOKEN", "") or "").strip()
-            or str(login_cookies.get("STOKEN", "") or "").strip()
-        )
-    if not ptoken:
-        ptoken = (
-            str(pan_cookies.get("PTOKEN", "") or "").strip()
-            or str(login_cookies.get("PTOKEN", "") or "").strip()
-        )
+            session_ptoken = auth_ptoken
+
+    # STOKEN 候选优先级（复审 P1-3）：stokenList 的 netdisk# 是明确的网盘域值，
+    # 放最前；其次 auth/pan 域 Cookie（可能是通用 .baidu.com/passport 值）、
+    # session.stoken（实测常为 pp#）、登录 Cookie。verify_pan_login 会用
+    # gettemplatevariable 逐个短超时验活，验不过会自动切到下一个候选。
+    candidates: List[str] = []
+
+    def _add_candidate(token: Any) -> None:
+        item = _strip_stoken_prefix(token)
+        if item and item not in candidates:
+            candidates.append(item)
+
+    for token in netdisk_tokens:
+        _add_candidate(token)
+    _add_candidate(_cookie_value(pan_cookies, "STOKEN"))
+    _add_candidate(session_stoken)
+    _add_candidate(_cookie_value(login_cookies, "STOKEN"))
+    if not candidates:
+        _add_candidate(_cookie_value(cookies, "STOKEN"))
+
+    ptoken = (
+        _cookie_value(pan_cookies, "PTOKEN")
+        or session_ptoken
+        or _cookie_value(login_cookies, "PTOKEN")
+        or _cookie_value(cookies, "PTOKEN")
+    )
+
     cookie_map: Dict[str, str] = {"BDUSS": bduss}
-    if stoken:
-        cookie_map["STOKEN"] = stoken
+    if candidates:
+        cookie_map["STOKEN"] = candidates[0]
     if ptoken:
         cookie_map["PTOKEN"] = ptoken
     # 保留扫码会话里的 BAIDUID 等 Cookie，降低后续 share/verify 的风控概率。
-    # 顺序：登录/auth 后对 pan 生效的 Cookie（最新）→ 登录响应 → getqrcode
-    # 原始 Cookie；只补缺不覆盖已解析出的 BDUSS/STOKEN/PTOKEN。
+    # 顺序：pan/auth 后对 pan 生效的 Cookie（最新）→ 登录响应 → getqrcode 原始
+    # Cookie；只补缺不覆盖已解析出的 BDUSS/STOKEN/PTOKEN。
     for source in (pan_cookies, login_cookies, cookies or {}):
         if not isinstance(source, dict):
             continue
@@ -798,11 +1869,50 @@ async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) ->
             item = str(value or "").strip()
             if key and item and key not in cookie_map:
                 cookie_map[key] = item
-    user = data.get("data", {}).get("user") if isinstance(data.get("data"), dict) else {}
-    if not isinstance(user, dict):
-        user = {}
+    for base in ("BDUSS", "STOKEN", "PTOKEN"):
+        _sync_cookie_family(cookie_map, base)
+
+    user_account = str(
+        user.get("displayName") or user.get("username") or user.get("userId") or ""
+    ).strip()
+    if not user_account:
+        alternate = str(data_obj.get("userName") or data_obj.get("username") or "").strip()
+        if alternate and not alternate.startswith(("http://", "https://")):
+            user_account = alternate
+
+    # 登录成功后真实验活：uinfo（BDUSS）+ gettemplatevariable（pan STOKEN）+ list。
+    # 任意一步明确登录失效/风控/STOKEN 不可用都不落盘，避免“显示已登录但每条线又要扫码”。
+    # 预算：20s 验活 + 22s 外层兜底；与 16s qrbdusslogin + 15s urllib 回退 + 8s
+    # auth hop + 8s 轮询一起仍小于前端 70s（见 PAN_VERIFY_* 常量）。
+    try:
+        verified = await asyncio.wait_for(
+            verify_pan_login(
+                cookie_map,
+                stoken_candidates=candidates,
+                timeout=PAN_VERIFY_TIMEOUT_SECONDS,
+                budget=PAN_VERIFY_TOTAL_BUDGET_SECONDS,
+            ),
+            timeout=PAN_VERIFY_OUTER_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError as exc:
+        raise BaiduQrError("百度扫码已确认，但校验网盘登录态超时，请重新扫码登录") from exc
+    except Exception as exc:
+        raise BaiduQrError(f"百度扫码已确认，但校验网盘登录态失败：{_safe_detail(exc, 200)}") from exc
+    if not isinstance(verified, dict) or not verified.get("ok"):
+        message = str((verified or {}).get("message") or "百度网盘登录态校验失败，请重新扫码登录")
+        raise BaiduQrError(message)
+    verified_cookie = _parse_cookie_map(verified.get("cookie"))
+    if verified_cookie:
+        cookie_map = verified_cookie
+    final_bduss = _cookie_value(cookie_map, "BDUSS") or bduss
+    if not _cookie_value(cookie_map, "STOKEN"):
+        raise BaiduQrError("百度扫码已确认，但未取得有效的网盘 STOKEN，请重新扫码登录")
+    final_user = str(verified.get("user") or "").strip() or user_account
     return {
-        "cookie": "; ".join(f"{key}={value}" for key, value in cookie_map.items()),
-        "BDUSS": bduss,
-        "user_account": str(user.get("displayName") or user.get("username") or user.get("userId") or "").strip(),
+        "cookie": _join_cookie_map(cookie_map),
+        "BDUSS": final_bduss,
+        "user_account": final_user,
+        "verified": True,
+        "bdstoken_ok": bool(verified.get("bdstoken_ok")),
+        "vip_type": int(verified.get("vip_type") or 0),
     }

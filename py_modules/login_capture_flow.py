@@ -9,11 +9,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import secrets
 import shutil
 import sqlite3
 import ssl
 import tempfile
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, quote, urlparse
@@ -23,7 +25,16 @@ import config
 from yarl import URL
 
 from service_common import LocalWebNotReadyError, _now_wall_ts
-from tianyi_client import TianyiApiError, get_user_account
+from tianyi_client import (
+    QR_FAST_HTTP_TIMEOUT, QR_LOGIN_FINALIZE_TIMEOUT_SECONDS, QR_LOGIN_VERIFY_TIMEOUT_SECONDS,
+    TIANYI_PC_CHANNEL_ID, TIANYI_PC_CLIENT_TYPE, TIANYI_PC_VERSION,
+    TIANYI_QR_APP_CONF_URL, TIANYI_QR_APP_ID, TIANYI_QR_CLIENT_TYPE, TIANYI_QR_IMAGE_URL,
+    TIANYI_QR_LOGIN_CLIENT_TYPE, TIANYI_QR_LOGIN_URL, TIANYI_QR_MAIN_URL, TIANYI_QR_RETURN_URL,
+    TIANYI_QR_SESSION_URL, TIANYI_QR_SSO_LOGIN_FALLBACK_URL, TIANYI_QR_SSO_LOGIN_URL,
+    TIANYI_QR_STATE_URL, TIANYI_QR_UA, TIANYI_QR_UUID_URL, TIANYI_USER_FINGER_FILE,
+    TianyiApiError, _format_tianyi_login_date, _parse_qr_login_page_params, _qr_bool_text,
+    _qr_result_is_success, get_user_account,
+)
 
 # 登录模块尚未拆分前的共用成功码（值与主文件 QR_STATUS_SUCCESS 一致）。
 QR_STATUS_SUCCESS = 0
@@ -157,10 +168,12 @@ class LoginCaptureFlowMixin:
 
         return context, diagnostics
 
-    def _build_qr_headers(self, *, req_id: str, lt: str, referer: str) -> Dict[str, str]:
-        """构建二维码相关请求头。"""
+    def _build_qr_headers(
+        self, *, req_id: str, lt: str, referer: str, user_finger: str = ""
+    ) -> Dict[str, str]:
+        """构建二维码相关请求头（REQID/lt/user-finger/真实 Referer）。"""
         headers: Dict[str, str] = {
-            "User-Agent": "Mozilla/5.0 (freedeckCY/1.0)",
+            "User-Agent": TIANYI_QR_UA,
             "Accept": "application/json, text/plain, */*",
             "Referer": referer or "https://open.e.189.cn/",
         }
@@ -169,6 +182,8 @@ class LoginCaptureFlowMixin:
             headers["REQID"] = req_id
         if lt:
             headers["lt"] = lt
+        if user_finger:
+            headers["user-finger"] = str(user_finger)
         return headers
 
     def _parse_json_like_text(self, raw_text: str) -> Dict[str, Any]:
@@ -197,7 +212,7 @@ class LoginCaptureFlowMixin:
 
     def _extract_qr_redirect_url(self, payload: Dict[str, Any]) -> str:
         """提取扫码成功后的跳转地址。"""
-        direct_keys = ("redirectUrl", "redirectURL", "url", "targetUrl", "jumpUrl")
+        direct_keys = ("redirectUrl", "redirectURL", "toUrl", "url", "targetUrl", "jumpUrl")
         for key in direct_keys:
             value = str(payload.get(key, "") or "").strip()
             if value:
@@ -253,65 +268,276 @@ class LoginCaptureFlowMixin:
         ordered = [f"{k}={v}" for k, v in sorted(kv_map.items(), key=lambda item: item[0].lower())]
         return "; ".join(ordered)
 
+    def _get_or_create_user_finger(self, context: Optional[Dict[str, Any]] = None) -> str:
+        """官方日志盒设备指纹：10 位数字；优先持久化，失败退化为本进程内存且会话内稳定。"""
+        cached = str(getattr(self, "_tianyi_user_finger", "") or "").strip()
+        if cached.isdigit() and len(cached) == 10:
+            if isinstance(context, dict):
+                context["user_finger"] = cached
+            return cached
+
+        state_file = str(getattr(getattr(self, "store", None), "state_file", "") or "").strip()
+        state_dir = os.path.dirname(state_file) if state_file else ""
+        path = os.path.join(state_dir, TIANYI_USER_FINGER_FILE) if state_dir else ""
+        if path:
+            try:
+                persisted = Path(path).read_text(encoding="utf-8").strip()
+            except Exception:
+                persisted = ""
+            if persisted.isdigit() and len(persisted) == 10:
+                self._tianyi_user_finger = persisted
+                if isinstance(context, dict):
+                    context["user_finger"] = persisted
+                return persisted
+
+        value = str(secrets.randbelow(9_000_000_000) + 1_000_000_000)
+        self._tianyi_user_finger = value
+        if path:
+            tmp_path = ""
+            try:
+                os.makedirs(state_dir, exist_ok=True)
+                tmp_path = f"{path}.{os.getpid()}.tmp"
+                with open(tmp_path, "w", encoding="utf-8") as handle:
+                    handle.write(value)
+                try:
+                    os.chmod(tmp_path, 0o600)
+                except Exception:
+                    pass
+                os.replace(tmp_path, path)
+                tmp_path = ""
+            except Exception:
+                if tmp_path:
+                    try:
+                        os.remove(tmp_path)
+                    except Exception:
+                        pass
+        if isinstance(context, dict):
+            context["user_finger"] = value
+        return value
+
+    async def _exchange_qr_redirect_for_session(
+        self, client: aiohttp.ClientSession, *, redirect_url: str, include_app_id: bool = True
+    ) -> Dict[str, Any]:
+        """redirectUrl → getSessionForPC（新 appId=9317140619），取 sessionKey 等会话字段。"""
+        diag: Dict[str, Any] = {
+            "ok": False,
+            "status": 0,
+            "res_code": "",
+            "error": "",
+            "has_session_key": False,
+            "has_access_token": False,
+            "has_refresh_token": False,
+        }
+        redirect = str(redirect_url or "").strip()
+        if not redirect:
+            diag["error"] = "missing_redirect_url"
+            return {"session_key": "", "diag": diag}
+
+        params = {
+            "clientType": TIANYI_PC_CLIENT_TYPE,
+            "version": TIANYI_PC_VERSION,
+            "channelId": TIANYI_PC_CHANNEL_ID,
+            "rand": f"{secrets.randbelow(100000)}_{secrets.randbelow(10 ** 10)}",
+            "redirectURL": redirect,
+            "returnType": "JSON",
+        }
+        if include_app_id:
+            params["appId"] = TIANYI_QR_APP_ID
+        headers = {
+            "User-Agent": TIANYI_QR_UA,
+            "Accept": "application/json, text/plain, */*",
+            "Referer": "https://cloud.189.cn/",
+            "X-Request-ID": str(uuid.uuid4()),
+        }
+        try:
+            async with client.post(
+                TIANYI_QR_SESSION_URL, params=params, headers=headers, timeout=QR_FAST_HTTP_TIMEOUT
+            ) as resp:
+                status = int(resp.status)
+                text = await resp.text()
+        except Exception as exc:
+            diag["error"] = f"request_exception:{type(exc).__name__}"
+            return {"session_key": "", "diag": diag}
+        diag["status"] = status
+        try:
+            payload = self._parse_json_like_text(text)
+        except Exception:
+            diag["error"] = f"non_json_response:http_{status}"
+            return {"session_key": "", "diag": diag}
+
+        res_code = payload.get("res_code", payload.get("errorCode", ""))
+        session_key = str(payload.get("sessionKey") or payload.get("session_key") or "").strip()
+        access_token = str(payload.get("accessToken") or payload.get("access_token") or "").strip()
+        refresh_token = str(payload.get("refreshToken") or payload.get("refresh_token") or "").strip()
+        diag["res_code"] = str(res_code or "")[:64]
+        diag["has_session_key"] = bool(session_key)
+        diag["has_access_token"] = bool(access_token)
+        diag["has_refresh_token"] = bool(refresh_token)
+        if status >= 400 or not session_key:
+            diag["error"] = str(res_code or "") or f"http_{status}"
+            return {"session_key": "", "diag": diag}
+        diag["ok"] = True
+        return {
+            "session_key": session_key,
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "login_name": str(payload.get("loginName") or "").strip(),
+            "diag": diag,
+        }
+
+    async def _exchange_session_key_for_cookie(self, client: Any, *, session_key: str) -> Dict[str, Any]:
+        """sessionKey → ssoLogin.action，禁跟随重定向直读 302 的 COOKIE_LOGIN_USER。"""
+        diag: Dict[str, Any] = {"attempts": [], "error": "", "ok": False}
+        key = str(session_key or "").strip()
+        if not key:
+            diag["error"] = "missing_session_key"
+            return {"cookie": "", "diag": diag}
+        headers = {
+            "User-Agent": TIANYI_QR_UA,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Referer": "https://cloud.189.cn/",
+        }
+        targets = (
+            (
+                "api_portal_sso_login",
+                TIANYI_QR_SSO_LOGIN_URL,
+                {"sessionKey": key, "redirectUrl": TIANYI_QR_MAIN_URL},
+                False,
+            ),
+            (
+                "legacy_sso_login",
+                TIANYI_QR_SSO_LOGIN_FALLBACK_URL,
+                {"sessionKey": key, "redirectUrl": "main.action#recycle"},
+                True,
+            ),
+        )
+        for name, url, params, follow in targets:
+            attempt: Dict[str, Any] = {"name": name, "status": 0, "cookie_seen": False}
+            try:
+                async with client.get(
+                    url, params=params, headers=headers, allow_redirects=follow, timeout=QR_FAST_HTTP_TIMEOUT
+                ) as resp:
+                    attempt["status"] = int(resp.status)
+                    await resp.read()
+                    location = str(resp.headers.get("Location", "") or "")
+                if location:
+                    attempt["location_host"] = urlparse(location).hostname or ""
+                cookie = self._build_tianyi_cookie_from_cookie_jar(client.cookie_jar)
+                if "COOKIE_LOGIN_USER=" not in cookie:
+                    diag["attempts"].append(attempt)
+                    continue
+                attempt["cookie_seen"] = True
+                # 尽力访问主站收集 JSESSIONID 等伴随 Cookie；失败不阻断校验。
+                try:
+                    async with client.get(
+                        TIANYI_QR_MAIN_URL, headers=headers, allow_redirects=True, timeout=QR_FAST_HTTP_TIMEOUT
+                    ) as warm_resp:
+                        await warm_resp.read()
+                except Exception:
+                    pass
+                cookie = self._build_tianyi_cookie_from_cookie_jar(client.cookie_jar)
+                diag["attempts"].append(attempt)
+                if "COOKIE_LOGIN_USER=" in cookie:
+                    diag["ok"] = True
+                    return {"cookie": cookie, "diag": diag}
+                continue
+            except Exception as exc:
+                attempt["error"] = type(exc).__name__
+                diag["attempts"].append(attempt)
+                continue
+        diag["error"] = "sso_cookie_not_obtained"
+        return {"cookie": "", "diag": diag}
+
+    def _summarize_qr_redirect_url(self, redirect_url: str) -> Dict[str, Any]:
+        """只回传 redirectUrl 的主机/参数名/长度，绝不外泄其中的 ticket/token。"""
+        raw = str(redirect_url or "").strip()
+        if not raw:
+            return {}
+        parsed = urlparse(raw)
+        return {
+            "host": parsed.hostname or "",
+            "query_keys": sorted(parse_qs(parsed.query or "").keys()),
+            "has_fragment": bool(parsed.fragment),
+            "length": len(raw),
+        }
+
+    def _refresh_qr_login_state_payload(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        """每次轮询刷新 date/timeStamp（官方页面每次请求都会重新生成）。"""
+        payload = dict(context.get("state_payload") or {})
+        payload["date"] = _format_tianyi_login_date()
+        payload["timeStamp"] = str(int(time.time() * 1000))
+        return payload
+
     async def _bootstrap_qr_login_context(self, context: Dict[str, Any]) -> Dict[str, Any]:
-        """初始化二维码登录上下文。"""
+        """用官方 PC 登录入口（appId=9317140619）初始化二维码会话。"""
         client = context.get("client")
         if not isinstance(client, aiohttp.ClientSession):
             raise TianyiApiError("二维码会话未初始化")
 
-        redirect_url = quote("https://cloud.189.cn/web/main/", safe="")
-        bootstrap_url = f"https://cloud.189.cn/api/portal/loginUrl.action?redirectURL={redirect_url}&pageId=1"
-
+        user_finger = self._get_or_create_user_finger(context)
+        login_entry_url = (
+            f"{TIANYI_QR_LOGIN_URL}?appId={TIANYI_QR_APP_ID}"
+            f"&clientType={TIANYI_QR_LOGIN_CLIENT_TYPE}"
+            f"&returnURL={quote(TIANYI_QR_RETURN_URL, safe='')}"
+            f"&timeStamp={int(time.time() * 1000)}"
+        )
         base_headers = {
-            "User-Agent": "Mozilla/5.0 (freedeckCY/1.0)",
+            "User-Agent": TIANYI_QR_UA,
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         }
-        async with client.get(bootstrap_url, headers=base_headers, allow_redirects=False) as resp:
-            if resp.status in {301, 302, 303, 307, 308}:
-                login_entry_url = str(resp.headers.get("Location", "") or "").strip()
-            else:
-                login_entry_url = str(resp.url)
-            if not login_entry_url:
-                raise TianyiApiError("未获取到天翼登录入口地址")
+        async with client.get(
+            login_entry_url, headers=base_headers, allow_redirects=True, timeout=QR_FAST_HTTP_TIMEOUT
+        ) as resp:
+            entry_status = int(resp.status)
+            login_page_url = str(resp.url or "")
+            login_page_body = await resp.text()
+        if entry_status >= 400 or not login_page_url:
+            raise TianyiApiError(f"登录入口请求失败 status={entry_status}")
 
-        async with client.get(login_entry_url, headers=base_headers, allow_redirects=True) as resp:
-            login_page_url = str(resp.url)
-            await resp.text()
+        app_id, lt, req_id = _parse_qr_login_page_params(login_page_url, login_page_body)
+        app_id = app_id or TIANYI_QR_APP_ID
+        if app_id != TIANYI_QR_APP_ID:
+            raise TianyiApiError(f"登录入口 appId 异常：{app_id}（期望 {TIANYI_QR_APP_ID}）")
+        if not lt or not req_id:
+            raise TianyiApiError("登录页面参数缺失（lt/reqId）")
 
-        query = parse_qs(urlparse(login_page_url).query or "", keep_blank_values=True)
-        app_id = str((query.get("appId") or [""])[0] or "").strip()
-        lt = str((query.get("lt") or [""])[0] or "").strip()
-        req_id = str((query.get("reqId") or [""])[0] or "").strip()
-        if not app_id or not lt or not req_id:
-            raise TianyiApiError("登录页面参数缺失（appId/lt/reqId）")
-
-        api_headers = self._build_qr_headers(req_id=req_id, lt=lt, referer=login_page_url)
+        api_headers = self._build_qr_headers(
+            req_id=req_id, lt=lt, referer=login_page_url, user_finger=user_finger
+        )
 
         async with client.post(
-            "https://open.e.189.cn/api/logbox/oauth2/appConf.do",
+            TIANYI_QR_APP_CONF_URL,
             data={"version": "2.0", "appKey": app_id},
             headers=api_headers,
+            timeout=QR_FAST_HTTP_TIMEOUT,
         ) as resp:
             app_conf_text = await resp.text()
-            if resp.status >= 400:
-                raise TianyiApiError(f"appConf 请求失败 status={resp.status}")
+            app_conf_status = int(resp.status)
+        if app_conf_status >= 400:
+            raise TianyiApiError(f"appConf 请求失败 status={app_conf_status}")
         app_conf_payload = self._parse_json_like_text(app_conf_text)
+        if not _qr_result_is_success(app_conf_payload.get("result")):
+            raise TianyiApiError(f"appConf 返回失败：result={app_conf_payload.get('result')!r}")
         app_conf_data = app_conf_payload.get("data")
         if not isinstance(app_conf_data, dict):
             raise TianyiApiError("appConf 返回异常")
+        param_id = str(app_conf_data.get("paramId") or "").strip()
+        if not param_id:
+            raise TianyiApiError("appConf 未返回 paramId")
 
         async with client.post(
-            "https://open.e.189.cn/api/logbox/oauth2/getUUID.do",
+            TIANYI_QR_UUID_URL,
             data={"appId": app_id},
             headers=api_headers,
+            timeout=QR_FAST_HTTP_TIMEOUT,
         ) as resp:
             uuid_text = await resp.text()
-            if resp.status >= 400:
-                raise TianyiApiError(f"getUUID 请求失败 status={resp.status}")
+            uuid_status = int(resp.status)
+        if uuid_status >= 400:
+            raise TianyiApiError(f"getUUID 请求失败 status={uuid_status}")
         uuid_payload = self._parse_json_like_text(uuid_text)
         if self._extract_qr_status_code(uuid_payload) != QR_STATUS_SUCCESS:
-            msg = str(uuid_payload.get("msg", "") or "二维码生成失败")
-            raise TianyiApiError(msg)
+            raise TianyiApiError(str(uuid_payload.get("msg", "") or "二维码生成失败"))
 
         uuid_value = str(uuid_payload.get("uuid", "") or "").strip()
         encryuuid = str(uuid_payload.get("encryuuid", "") or "").strip()
@@ -319,21 +545,20 @@ class LoginCaptureFlowMixin:
         if not uuid_value or not encryuuid or not encodeuuid:
             raise TianyiApiError("二维码参数缺失（uuid/encryuuid/encodeuuid）")
 
-        image_remote_url = f"https://open.e.189.cn/api/logbox/oauth2/image.do?uuid={encodeuuid}&REQID={req_id}"
         state_payload = {
             "appId": app_id,
-            "encryuuid": encryuuid,
-            "date": str(int(time.time() * 1000)),
+            "clientType": TIANYI_QR_CLIENT_TYPE,
+            "returnUrl": str(app_conf_data.get("returnUrl") or TIANYI_QR_RETURN_URL),
+            "paramId": param_id,
             "uuid": uuid_value,
-            "returnUrl": str(app_conf_data.get("returnUrl") or ""),
-            "clientType": str(app_conf_data.get("clientType") or "1"),
-            "timeStamp": str(int(time.time() * 1000)),
-            "cb_SaveName": str(app_conf_data.get("defaultSaveName") or ""),
-            "isOauth2": "false" if str(app_conf_data.get("isOauth2")).lower() == "false" else "true",
+            "encryuuid": encryuuid,
+            "cb_SaveName": str(app_conf_data.get("defaultSaveName") or "3"),
+            "isOauth2": _qr_bool_text(app_conf_data.get("isOauth2")),
             "state": str(app_conf_data.get("state") or ""),
-            "paramId": str(app_conf_data.get("paramId") or ""),
+            "date": _format_tianyi_login_date(),
+            "timeStamp": str(int(time.time() * 1000)),
         }
-
+        image_remote_url = f"{TIANYI_QR_IMAGE_URL}?uuid={encodeuuid}&REQID={req_id}"
         return {
             "app_id": app_id,
             "lt": lt,
@@ -341,7 +566,41 @@ class LoginCaptureFlowMixin:
             "login_page_url": login_page_url,
             "image_remote_url": image_remote_url,
             "state_payload": state_payload,
+            "user_finger": user_finger,
+            "bootstrap_diag": {
+                "flow": "official_pc_qr",
+                "entry_status": entry_status,
+                "app_id": app_id,
+                "app_conf_result": app_conf_payload.get("result"),
+                "client_type": str(app_conf_data.get("clientType") or ""),
+                "default_save_name": str(app_conf_data.get("defaultSaveName") or ""),
+                "is_oauth2": state_payload["isOauth2"],
+                "return_url": state_payload["returnUrl"],
+                "param_id_len": len(param_id),
+                "uuid_len": len(uuid_value),
+                "fingerprint_set": bool(user_finger),
+            },
         }
+
+    async def _verify_qr_cookie_with_retry(self, cookie: str, *, attempts: int = 2) -> Tuple[str, str]:
+        """校验 Cookie；对超时/网络等瞬态失败短重试，明确失效立即返回。"""
+        account, reason = "", ""
+        total = max(1, int(attempts or 1))
+        for attempt in range(total):
+            try:
+                account, reason = await asyncio.wait_for(
+                    self._verify_cookie_candidate(cookie), timeout=QR_LOGIN_VERIFY_TIMEOUT_SECONDS
+                )
+            except asyncio.TimeoutError:
+                account, reason = "", "account_verify_exception:timeout"
+            except Exception as exc:
+                account, reason = "", f"account_verify_exception:{type(exc).__name__}"
+            transient = str(reason or "").startswith(("account_verify_exception", "account_verify_timeout"))
+            if account or not transient:
+                break
+            if attempt + 1 < total:
+                await asyncio.sleep(0.3)
+        return account, reason
 
     async def _finalize_qr_login_success(
         self,
@@ -349,50 +608,106 @@ class LoginCaptureFlowMixin:
         context: Dict[str, Any],
         redirect_url: str,
     ) -> Tuple[str, str, str]:
-        """扫码成功后拉起回调并验证账号。"""
+        """给扫码成功后的换票/校验总预算封顶，避免拖过前端轮询预算。"""
+        started = time.monotonic()
+        try:
+            return await asyncio.wait_for(
+                self._finalize_qr_login_success_inner(context=context, redirect_url=redirect_url),
+                timeout=QR_LOGIN_FINALIZE_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            diag = context.setdefault("finalize_diag", {})
+            if isinstance(diag, dict):
+                diag["timeout"] = True
+                diag["elapsed_ms"] = int((time.monotonic() - started) * 1000)
+            return "", "", "qr_finalize_timeout"
+
+    async def _finalize_qr_login_success_inner(
+        self,
+        *,
+        context: Dict[str, Any],
+        redirect_url: str,
+    ) -> Tuple[str, str, str]:
+        """扫码确认后换 getSessionForPC 会话与 COOKIE_LOGIN_USER 并校验；失败不落盘。"""
         client = context.get("client")
         if not isinstance(client, aiohttp.ClientSession):
             return "", "", "qr_client_invalid"
 
-        req_id = str(context.get("req_id", ""))
-        lt = str(context.get("lt", ""))
-        login_page_url = str(context.get("login_page_url", ""))
-        headers = self._build_qr_headers(req_id=req_id, lt=lt, referer=login_page_url)
-        headers["Accept"] = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
-
-        candidate_urls: List[str] = []
+        diag: Dict[str, Any] = {"cookie_source": "", "missing_redirect_url": False}
+        context["finalize_diag"] = diag
         redirect = str(redirect_url or "").strip()
-        if redirect:
-            candidate_urls.append(redirect)
-        candidate_urls.append("https://cloud.189.cn/web/main/")
+        if not redirect:
+            diag["missing_redirect_url"] = True
+        last_verified_cookie = ""
+        last_verify_reason = ""
 
-        for url in candidate_urls:
-            try:
-                async with client.get(url, headers=headers, allow_redirects=True) as resp:
-                    await resp.read()
-            except Exception:
-                continue
+        def _is_login_cookie(value: str) -> bool:
+            return "COOKIE_LOGIN_USER=" in value or "COOKIE_LOGIN_USER_SSO=" in value
 
-        cloud_scoped_count = 0
-        open_scoped_count = 0
-        try:
-            cloud_scoped_count = len(client.cookie_jar.filter_cookies(URL("https://cloud.189.cn/")).items())
-        except Exception:
-            cloud_scoped_count = 0
-        try:
-            open_scoped_count = len(client.cookie_jar.filter_cookies(URL("https://open.e.189.cn/")).items())
-        except Exception:
-            open_scoped_count = 0
+        # 1) 始终先换 app 会话，避免先 GET redirectUrl 消耗一次性 ticket。
+        exchange = await self._exchange_qr_redirect_for_session(client, redirect_url=redirect)
+        diag["session_exchange"] = exchange.get("diag") or {}
+        session_key = str(exchange.get("session_key") or "")
+        # PR 的 getSessionForPC 实际不带 appId；首次失败时用不带 appId 的原文参数再试一次。
+        if not session_key and redirect:
+            retry_exchange = await self._exchange_qr_redirect_for_session(
+                client, redirect_url=redirect, include_app_id=False
+            )
+            diag["session_exchange_no_appid"] = retry_exchange.get("diag") or {}
+            if retry_exchange.get("session_key"):
+                exchange = retry_exchange
+                session_key = str(exchange.get("session_key") or "")
 
+        # 2) 会话响应若已补种登录 Cookie，直接校验。
         cookie = self._build_tianyi_cookie_from_cookie_jar(client.cookie_jar)
-        if not cookie:
-            return "", "", f"cookie_missing:cloud={cloud_scoped_count},open={open_scoped_count}"
+        if _is_login_cookie(cookie):
+            last_verified_cookie = cookie
+            account, reason = await self._verify_qr_cookie_with_retry(cookie)
+            if account:
+                diag["cookie_source"] = "session_cookie_jar"
+                return account, cookie, ""
+            diag["session_cookie_verify"] = reason
+            last_verify_reason = reason
 
-        account, verify_reason = await self._verify_cookie_candidate(cookie)
-        if not account:
-            scoped = f"cloud={cloud_scoped_count},open={open_scoped_count}"
-            return "", cookie, f"{verify_reason or 'account_verify_failed'}:{scoped}"
-        return account, cookie, ""
+        # 3) sessionKey → ssoLogin.action → 302 Set-Cookie: COOKIE_LOGIN_USER。
+        cookie_exchange = await self._exchange_session_key_for_cookie(client, session_key=session_key)
+        diag["cookie_exchange"] = cookie_exchange.get("diag") or {}
+        cookie = str(cookie_exchange.get("cookie") or "")
+        if not cookie:
+            cookie = self._build_tianyi_cookie_from_cookie_jar(client.cookie_jar)
+        if _is_login_cookie(cookie) and cookie != last_verified_cookie:
+            last_verified_cookie = cookie
+            account, reason = await self._verify_qr_cookie_with_retry(cookie)
+            if account:
+                diag["cookie_source"] = "sso_login"
+                return account, cookie, ""
+            diag["cookie_verify_reason"] = reason
+            last_verify_reason = reason
+
+        # 4) 兜底：个别场景 redirectUrl 自身会下发 Cookie（放在换票之后，防止消耗 ticket）。
+        if redirect:
+            fallback_headers = {"User-Agent": TIANYI_QR_UA, "Referer": "https://cloud.189.cn/"}
+            for url in (redirect, TIANYI_QR_MAIN_URL):
+                try:
+                    async with client.get(
+                        url, headers=fallback_headers, allow_redirects=True, timeout=QR_FAST_HTTP_TIMEOUT
+                    ) as resp:
+                        await resp.read()
+                except Exception:
+                    continue
+            cookie = self._build_tianyi_cookie_from_cookie_jar(client.cookie_jar)
+            if _is_login_cookie(cookie) and cookie != last_verified_cookie:
+                last_verified_cookie = cookie
+                account, reason = await self._verify_qr_cookie_with_retry(cookie)
+                if account:
+                    diag["cookie_source"] = "redirect_cookie_jar"
+                    return account, cookie, ""
+                diag["redirect_cookie_verify"] = reason
+                last_verify_reason = reason
+
+        if str(last_verify_reason or "").startswith(("account_verify_exception", "account_verify_timeout")):
+            return "", cookie, "qr_verify_transient"
+        return "", cookie, "qr_cookie_exchange_failed"
 
     async def _set_capture_state(
         self,

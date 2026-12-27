@@ -455,21 +455,34 @@ def _ssl_context() -> Optional[ssl.SSLContext]:
 
 
 def _extract_cookie_updates(response: Any) -> Dict[str, str]:
-    """从 aiohttp 响应里抓取需要轮换的 Cookie 字段。"""
+    """从 aiohttp 响应及重定向历史里抓取需要轮换的 Cookie 字段。
+
+    ``pan.quark.cn/account/info`` 等接口可能先 302 并在 302 上下发 ``__puus``；
+    aiohttp 会自动跟随重定向，但 ``response.cookies`` 只含最终响应，必须把
+    ``response.history`` 一并合并（后出现的同名值覆盖先出现的）。
+    """
     updates: Dict[str, str] = {}
+    responses: List[Any] = []
     try:
-        cookies = getattr(response, "cookies", None)
-        items = cookies.items() if hasattr(cookies, "items") else []
+        history = getattr(response, "history", None) or ()
+        responses.extend(list(history))
     except Exception:
-        items = []
-    for raw_name, raw_value in items:
-        name = str(raw_name or "").strip()
-        if name not in _ROTATING_COOKIE_NAMES:
-            continue
-        value = getattr(raw_value, "value", raw_value)
-        text = str(value or "").strip()
-        if text:
-            updates[name] = text
+        pass
+    responses.append(response)
+    for item in responses:
+        try:
+            cookies = getattr(item, "cookies", None)
+            items = cookies.items() if hasattr(cookies, "items") else []
+        except Exception:
+            items = []
+        for raw_name, raw_value in items:
+            name = str(raw_name or "").strip()
+            if name not in _ROTATING_COOKIE_NAMES:
+                continue
+            value = getattr(raw_value, "value", raw_value)
+            text = str(value or "").strip()
+            if text:
+                updates[name] = text
     return updates
 
 

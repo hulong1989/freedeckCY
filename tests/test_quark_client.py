@@ -447,10 +447,17 @@ class _FakeCookieValue:
 
 
 class _FakeHttpResponse:
-    def __init__(self, status: int = 200, text: str = "", cookies: Optional[Dict[str, Any]] = None):
+    def __init__(
+        self,
+        status: int = 200,
+        text: str = "",
+        cookies: Optional[Dict[str, Any]] = None,
+        history: Optional[List[Any]] = None,
+    ):
         self.status = status
         self._text = text
         self.cookies = cookies or {}
+        self.history = list(history or [])
 
     async def __aenter__(self):
         return self
@@ -520,6 +527,70 @@ def test_http_json_once_real_adapter_offline(_fast_quark, monkeypatch) -> None:
     assert request["headers"]["Cookie"] == "__puus=old; __pus=pus1"
     assert request["headers"]["Referer"] == module.QUARK_REFERER
     assert request["headers"]["User-Agent"] == module.QUARK_UA
+
+
+def test_extract_cookie_updates_merges_redirect_history():
+    """302 上的 Set-Cookie 也必须进入轮换（response.cookies 只含最终响应）。"""
+    module = _load_module()
+    history = _FakeHttpResponse(
+        status=302,
+        cookies={"__puus": _FakeCookieValue("from-302"), "__uid": _FakeCookieValue("42")},
+    )
+    final = _FakeHttpResponse(
+        status=200,
+        cookies={"__puus": _FakeCookieValue("from-final"), "ctoken": _FakeCookieValue("ctoken-final")},
+        history=[history],
+    )
+    updates = module._extract_cookie_updates(final)
+    assert updates == {
+        "__puus": "from-final",
+        "__uid": "42",
+        "ctoken": "ctoken-final",
+    }
+
+
+def test_http_json_once_real_redirect_collects_302_cookie(_fast_quark):
+    """真实 aiohttp 302 跟随：history 上的 __puus 必须被 _http_json_once 收下。"""
+    import aiohttp.web as web
+
+    module = _fast_quark
+
+    async def scenario():
+        async def start(request):
+            raise web.HTTPFound(
+                "/final", headers={"Set-Cookie": "__puus=from-302; Path=/; HttpOnly"}
+            )
+
+        async def final(request):
+            return web.json_response(
+                {"status": 200, "code": 0},
+                headers={"Set-Cookie": "ctoken=from-final; Path=/"},
+            )
+
+        app = web.Application()
+        app.router.add_get("/start", start)
+        app.router.add_get("/final", final)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        try:
+            return await module._http_json_once(
+                "GET",
+                f"http://127.0.0.1:{port}/start",
+                headers={},
+                params=None,
+                json_body=None,
+                timeout=5,
+            )
+        finally:
+            await runner.cleanup()
+
+    status, _body, updates = _run(scenario())
+    assert status == 200
+    assert updates.get("__puus") == "from-302"
+    assert updates.get("ctoken") == "from-final"
 
 
 def test_http_json_once_real_adapter_maps_401(_fast_quark, monkeypatch) -> None:

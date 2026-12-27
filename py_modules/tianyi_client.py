@@ -17,6 +17,7 @@ import ssl
 import subprocess
 import time
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse
@@ -267,6 +268,82 @@ def parse_share_url(share_url: str) -> Tuple[str, str]:
 def _now_ms() -> int:
     """返回毫秒时间戳。"""
     return int(time.time() * 1000)
+
+
+def _format_tianyi_login_date(moment: Optional[datetime] = None) -> str:
+    """qrcodeLoginState 的 date：本地时间 ``YYYY-MM-DD%H:%M:%S.SSS``（无日期间隔）。"""
+    value = moment or datetime.now()
+    return f"{value.strftime('%Y-%m-%d%H:%M:%S')}.{value.microsecond // 1000:03d}"
+
+
+def _parse_qr_login_page_params(login_page_url: str, body: str = "") -> Tuple[str, str, str]:
+    """从最终登录页 URL（优先）或旧版页内变量提取 ``appId/lt/reqId``。"""
+    query = parse_qs(urlparse(str(login_page_url or "")).query or "", keep_blank_values=True)
+
+    def _pick(key: str) -> str:
+        return str((query.get(key) or [""])[0] or "").strip()
+
+    app_id, lt, req_id = _pick("appId"), _pick("lt"), _pick("reqId")
+    if (not lt or not req_id) and body:
+        text = str(body)
+        for name, pattern in (
+            ("lt", r"""lt\s*=\s*["']([^"']+)["']"""),
+            ("reqId", r"""reqId\s*=\s*["']([^"']+)["']"""),
+        ):
+            match = re.search(pattern, text)
+            if not match:
+                continue
+            if name == "lt":
+                lt = lt or str(match.group(1) or "").strip()
+            else:
+                req_id = req_id or str(match.group(1) or "").strip()
+        if not app_id:
+            match = re.search(r"""appKey\s*=\s*["']([^"']+)["']""", text)
+            if match:
+                app_id = str(match.group(1) or "").strip()
+    return app_id, lt, req_id
+
+
+def _qr_result_is_success(value: object) -> bool:
+    """兼容 result 为 0 / "0" / 缺失，以及布尔 False。"""
+    if value is None or value == "":
+        return True
+    if isinstance(value, bool):
+        return not value
+    return str(value).strip() in {"0", "false", "False"}
+
+
+def _qr_bool_text(value: object) -> str:
+    """把 appConf 的布尔/字符串字段规范成表单所需的 ``true/false``。"""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return "true" if str(value or "").strip().lower() in {"true", "1", "yes"} else "false"
+
+
+# 官方 PC 扫码登录（2026-12 现网）参数：登录入口 / 二维码 / 轮询 / 换票必须全程一致。
+TIANYI_QR_APP_ID = "9317140619"
+TIANYI_QR_LOGIN_CLIENT_TYPE = "10020"  # unifyLoginForPC / 密码登录
+TIANYI_QR_CLIENT_TYPE = "1"  # qrcodeLoginState 专用（与 10020 不同）
+TIANYI_PC_CLIENT_TYPE = "TELEPC"  # getSessionForPC（与 OpenList PR #3105 一致）
+TIANYI_PC_VERSION = "7.2.4.0"
+TIANYI_PC_CHANNEL_ID = "web_cloud.189.cn"
+TIANYI_QR_RETURN_URL = "https://m.cloud.189.cn/zhuanti/2020/loginErrorPc/index.html"
+TIANYI_QR_LOGIN_URL = "https://cloud.189.cn/api/portal/unifyLoginForPC.action"
+TIANYI_QR_APP_CONF_URL = "https://open.e.189.cn/api/logbox/oauth2/appConf.do"
+TIANYI_QR_UUID_URL = "https://open.e.189.cn/api/logbox/oauth2/getUUID.do"
+TIANYI_QR_STATE_URL = "https://open.e.189.cn/api/logbox/oauth2/qrcodeLoginState.do"
+TIANYI_QR_IMAGE_URL = "https://open.e.189.cn/api/logbox/oauth2/image.do"
+TIANYI_QR_SESSION_URL = "https://api.cloud.189.cn/getSessionForPC.action"
+TIANYI_QR_SSO_LOGIN_URL = "https://cloud.189.cn/api/portal/ssoLogin.action"
+TIANYI_QR_SSO_LOGIN_FALLBACK_URL = "https://cloud.189.cn/ssoLogin.action"
+TIANYI_QR_MAIN_URL = "https://cloud.189.cn/web/main.action"
+TIANYI_QR_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+TIANYI_USER_FINGER_FILE = "tianyi_user_finger.txt"
+
+# finalize / 子请求预算：前端每轮 poll 约 30s，失败 3 次即终态；总预算必须明显小于它。
+QR_LOGIN_FINALIZE_TIMEOUT_SECONDS = 20.0
+QR_LOGIN_VERIFY_TIMEOUT_SECONDS = 5.0
+QR_FAST_HTTP_TIMEOUT = aiohttp.ClientTimeout(total=7)
 
 
 def _get_json_value(payload: Dict[str, object], *keys: str) -> str:
@@ -1156,7 +1233,9 @@ def _is_success(payload: Dict[str, object]) -> bool:
     if code in {"0", "200"}:
         return True
     # 部分接口成功时仅返回数据，不含 code。
-    if _get_json_value(payload, "shareId", "shareID", "shareid", "userAccount", "name", "nickName"):
+    if _get_json_value(
+        payload, "shareId", "shareID", "shareid", "userAccount", "userName", "name", "nickName", "loginName"
+    ):
         return True
     stack: List[object] = [payload]
     visited_ids = set()
@@ -1180,19 +1259,52 @@ def _is_success(payload: Dict[str, object]) -> bool:
 
 
 async def get_user_account(cookie: str) -> Optional[str]:
-    """校验登录态并返回账号标识。"""
+    """校验登录态并返回账号标识。
+
+    只在服务端明确判定登录态失效时返回 None；网络/TLS/超时/5xx/未知响应会抛出异常，
+    调用方必须保留本地登录态，不能把“暂时无法验证”当成“未登录”去清 Cookie。
+    """
     cookie = (cookie or "").strip()
     if not cookie:
         return None
 
-    url = f"https://cloud.189.cn/api/portal/v2/getUserBriefInfo.action?noCache={_now_ms()}"
+    brief_url = f"https://cloud.189.cn/api/portal/v2/getUserBriefInfo.action?noCache={_now_ms()}"
+    portal_url = f"https://cloud.189.cn/api/open/user/getUserInfoForPortal.action?noCache={_now_ms()}"
     timeout = aiohttp.ClientTimeout(total=12)
     async with _create_session(timeout=timeout) as session:
-        payload = await _json_get(session, url, cookie, allow_redirects=False)
-    if not _is_success(payload):
-        return None
-    account = _get_json_value(payload, "userAccount", "name", "nickName")
-    return account or None
+        try:
+            payload = await _json_get(session, brief_url, cookie, allow_redirects=False)
+        except TianyiApiError as exc:
+            if is_login_rejected_error(str(exc)):
+                return None
+            raise
+        brief_has_session = bool(_get_json_value(payload, "sessionKey", "session_key"))
+        if _is_success(payload) or brief_has_session:
+            account = _get_json_value(
+                payload, "userAccount", "userName", "name", "nickName", "loginName"
+            )
+            if account:
+                return account
+        elif not payload or is_login_rejected_error(json.dumps(payload, ensure_ascii=False)):
+            return None
+        else:
+            raise TianyiApiError("登录态校验返回未知响应，暂无法确认登录状态")
+
+        # 现网 brief info 可能只回 sessionKey；账号名在门户用户信息接口里。
+        try:
+            info = await _json_get(session, portal_url, cookie, allow_redirects=False)
+        except TianyiApiError as exc:
+            if is_login_rejected_error(str(exc)):
+                return None
+            raise
+        account = _get_json_value(
+            info, "userAccount", "userName", "loginName", "name", "nickName"
+        )
+        if account:
+            return account
+        if info and is_login_rejected_error(json.dumps(info, ensure_ascii=False)):
+            return None
+    raise TianyiApiError("门户用户信息缺少账号字段，暂无法确认登录状态")
 
 
 async def _resolve_share_via_python(
@@ -1984,13 +2096,15 @@ async def fetch_access_token(cookie: str) -> str:
     """通过 ssoH5 跳转链获取 accessToken。"""
     timeout = aiohttp.ClientTimeout(total=20)
     current = "https://api.cloud.189.cn/open/oauth2/ssoH5.action"
+    headers = _headers(cookie)
+    headers["Referer"] = "https://cloud.189.cn/"
 
     async with _create_session(timeout=timeout) as session:
         for _ in range(12):
             try:
                 async with session.get(
                     current,
-                    headers=_headers(cookie),
+                    headers=headers,
                     allow_redirects=False,
                 ) as resp:
                     final_url = str(resp.url)
@@ -2238,6 +2352,14 @@ async def fetch_session_key(cookie: str, access_token: str = "") -> str:
 
     request_profiles: Tuple[Dict[str, str], ...] = (
         {
+            "name": "getSessionForPC_app9317140619",
+            "appId": "9317140619",
+            "clientType": "TELEPC",
+            "version": "7.2.4.0",
+            "channelId": "web_cloud.189.cn",
+            "returnType": "JSON",
+        },
+        {
             "name": "getSessionForPC_app600100422",
             "appId": "600100422",
             "clientType": "TELEPC",
@@ -2268,6 +2390,8 @@ async def fetch_session_key(cookie: str, access_token: str = "") -> str:
                         "rand": str(_now_ms()),
                         "accessToken": token,
                     }
+                    if profile.get("returnType"):
+                        params["returnType"] = profile["returnType"]
                     try:
                         if method == "GET":
                             async with session.get(

@@ -277,3 +277,79 @@ def test_filemetas_auth_errno_has_actionable_hint(monkeypatch):
     assert "获取直链失败" in message
     assert "重新扫码" in message
     assert "errno=-6" in message
+
+
+# ---- 登录健康检查：Cookie 失效 / 风控 / STOKEN 错误分类 ----
+
+
+def test_health_risk_control_is_classified(monkeypatch):
+    calls = []
+
+    def _handler(method, url, kwargs):
+        calls.append(url)
+        if "/rest/2.0/xpan/nas" in url:
+            return _Response(payload={"errno": -20, "show_msg": "安全验证"})
+        raise AssertionError(f"uinfo 风控后不应继续请求 {url}")
+
+    _install_fake_aiohttp(monkeypatch, _handler)
+    result = asyncio.run(baidu_client.check_baidu_web_health("BDUSS=OK; STOKEN=PAN-STOKEN"))
+
+    assert result["ok"] is False
+    assert result["stage"] == "risk_control"
+    assert "风控" in result["message"] and "安全验证" in result["message"]
+    assert len(calls) == 1
+
+
+def test_health_uinfo_400_errno_minus6_is_login_invalid(monkeypatch):
+    def _handler(method, url, kwargs):
+        if "/rest/2.0/xpan/nas" in url:
+            return _Response(
+                status=400,
+                body=json.dumps({"errno": -6, "errmsg": "Invalid Bduss"}),
+            )
+        raise AssertionError(f"uinfo -6 后不应继续请求 {url}")
+
+    _install_fake_aiohttp(monkeypatch, _handler)
+    result = asyncio.run(baidu_client.check_baidu_web_health("BDUSS=BAD; STOKEN=PAN-STOKEN"))
+
+    assert result["ok"] is False
+    assert result["stage"] == "login_invalid"
+    assert "已失效" in result["message"]
+    assert "errno=-6" in result["message"]
+
+
+def test_health_405_html_is_unavailable_not_login_expired(monkeypatch):
+    def _handler(method, url, kwargs):
+        if "/rest/2.0/xpan/nas" in url:
+            return _Response(status=405, body="<html>405 Not Allowed</html>")
+        raise AssertionError(f"405 后不应继续请求 {url}")
+
+    _install_fake_aiohttp(monkeypatch, _handler)
+    result = asyncio.run(baidu_client.check_baidu_web_health("BDUSS=OK; STOKEN=PAN-STOKEN"))
+
+    assert result["ok"] is False
+    assert result["stage"] == "unavailable"
+    assert "登录已失效" not in result["message"]
+    assert "暂不可用" in result["message"]
+
+
+def test_health_stoken_invalid_is_distinguished_from_bduss_invalid(monkeypatch):
+    def _handler(method, url, kwargs):
+        if "/rest/2.0/xpan/nas" in url:
+            return _Response(payload={"errno": 0, "baidu_name": "tester", "vip_type": 0})
+        if "/api/gettemplatevariable" in url:
+            return _Response(payload={"errno": -6, "errmsg": "用户未登录"})
+        if url.endswith("/disk/main") or url.endswith("/disk/home"):
+            return _Response(status=405, body="405 Not Allowed")
+        if "/api/filemetas" in url:
+            return _Response(payload={"errno": 0, "info": []})
+        raise AssertionError(f"unexpected {method} {url}")
+
+    _install_fake_aiohttp(monkeypatch, _handler)
+    result = asyncio.run(baidu_client.check_baidu_web_health("BDUSS=OK; STOKEN=PASSPORT-STOKEN"))
+
+    assert result["ok"] is False
+    assert result["stage"] == "stoken_invalid"
+    assert "STOKEN" in result["message"] and "errno=-6" in result["message"]
+    stoken_check = next(c for c in result["checks"] if c["id"] == "stoken")
+    assert stoken_check["status"] == "fail"

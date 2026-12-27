@@ -577,7 +577,22 @@ const EN_BASE: Record<string, string> = {
   "取消中...": "Cancelling...",
   "打开二维码链接": "Open QR code link",
   "扫码登录天翼云盘": "Scan QR Code to Sign In to Tianyi Cloud Drive",
-  "取消百度扫码超时": "Cancelling Baidu QR sign-in timed out"
+  "取消百度扫码超时": "Cancelling Baidu QR sign-in timed out",
+  "重新扫码": "Scan Again",
+  "二维码加载中...": "Loading QR code...",
+  "二维码图片加载失败，请重试": "Failed to load the QR image. Please try again",
+  "二维码已过期，请重新获取二维码": "The QR code has expired. Please get a new QR code",
+  "打开登录桥接页（备用）": "Open login bridge page (fallback)",
+  "使用手机天翼云盘 App 扫描二维码登录；无法扫码时可使用备用网页登录。": "Scan the QR code with the Tianyi Cloud Drive app; if scanning fails, use the fallback web login.",
+  "天翼云盘 App": "Tianyi Cloud Drive app",
+  "登录态有效": "Sign-in valid",
+  "登录态检查失败：": "Sign-in check failed: ",
+  "请重试": "Please try again",
+  "检查天翼云登录状态超时": "Checking Tianyi Cloud sign-in status timed out",
+  "检查天翼云登录状态失败": "Failed to check Tianyi Cloud sign-in status",
+  "检查天翼云登录状态失败：": "Failed to check Tianyi Cloud sign-in status: ",
+  "天翼云盘扫码登录成功": "Signed in to Tianyi Cloud Drive via QR code",
+  "登录后校验失败：": "Post-sign-in verification failed: "
 };
 
 export const EN: Record<string, string> = { ...EN_BASE, ...EN_MISSING };

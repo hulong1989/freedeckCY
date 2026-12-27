@@ -3,6 +3,7 @@
 # 只保留天翼下载与本地网页服务所需能力。
 
 import asyncio
+import base64
 import os
 import shutil
 import subprocess
@@ -15,6 +16,76 @@ import config
 import server_manager
 from runtime_user import resolve_runtime_user
 from tianyi_service import COMMUNITY_BANNED_MESSAGE, LocalWebNotReadyError, TianyiService
+
+
+# 天翼原生扫码：用 login_flow 原始 stage（running/completed/failed/stopped/idle）归一成
+# QAM QrLoginPanel 消费的 stage（waiting/scanned/success/expired/failed/idle）。
+# 只加 wrapper，不改 login_flow 与本地 HTTP 桥接页依赖的原始协议。
+TIANYI_QR_IMAGE_START_TIMEOUT_SECONDS = 8.0
+_TIANYI_QR_IMAGE_MIMES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
+_TIANYI_QR_SCANNED_REASONS = frozenset(
+    {"await_confirm", "scanned", "scanned_wait_confirm", "confirm_on_phone"}
+)
+_TIANYI_QR_EXPIRED_REASONS = frozenset({"qr_expired", "expired", "qr_timeout"})
+_TIANYI_QR_STOPPED_STAGES = frozenset({"stopped", "cancelled", "canceled"})
+
+
+def _tianyi_qr_image_mime(body: bytes, declared: str = "") -> str:
+    """识别二维码图片 MIME；限制为位图，避免把任意内容拼进 data URL / ``<img>``。"""
+    raw = bytes(body or b"")
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if raw.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image/webp"
+    declared_main = str(declared or "").split(";", 1)[0].strip().lower()
+    if declared_main in _TIANYI_QR_IMAGE_MIMES:
+        return declared_main
+    return ""
+
+
+def _tianyi_qr_data_url(body: bytes, content_type: str = "") -> str:
+    """把二维码图片二进制转成 data URL；非位图/空图返回空串。"""
+    raw = bytes(body or b"")
+    mime = _tianyi_qr_image_mime(raw, content_type)
+    if not raw or not mime:
+        return ""
+    return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+
+
+def _normalize_tianyi_qr_payload(data: Any) -> Dict[str, Any]:
+    """把 login_flow 原始扫码状态归一成 QAM QrLoginPanel 可消费的 stage。
+
+    原始协议：stage=running + reason=waiting_scan / await_confirm、completed、
+    failed(reason=qr_expired/...)、stopped、idle；这里不改 login_flow，只在 RPC 出口归一。
+    """
+    payload: Dict[str, Any] = dict(data) if isinstance(data, dict) else {}
+    raw_stage = str(payload.get("stage") or "idle").strip() or "idle"
+    reason = str(payload.get("reason") or "").strip()
+    if raw_stage == "running":
+        stage = "scanned" if reason in _TIANYI_QR_SCANNED_REASONS else "waiting"
+    elif raw_stage == "completed":
+        stage = "success"
+    elif raw_stage == "failed":
+        stage = "expired" if reason in _TIANYI_QR_EXPIRED_REASONS else "failed"
+    elif raw_stage in _TIANYI_QR_STOPPED_STAGES:
+        stage = "idle"
+    elif raw_stage == "waiting" and reason in _TIANYI_QR_SCANNED_REASONS:
+        stage = "scanned"
+    else:
+        # 已归一的 waiting/scanned/success/expired/denied/failed/idle 与未知值原样保留。
+        stage = raw_stage
+
+    payload["stage"] = stage
+    payload["backend_stage"] = raw_stage
+    payload["reason"] = reason
+    account = str(payload.get("account") or payload.get("user_account") or "").strip()
+    if account:
+        payload["account"] = account
+    return payload
 
 
 class Plugin:
@@ -335,6 +406,111 @@ class Plugin:
         try:
             data = await self._get_tianyi_service().clear_login()
             return {"status": "success", "data": data}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def start_tianyi_qr_login(self, payload=None) -> dict:
+        """天翼云盘原生扫码：启动登录会话并返回 QAM 面板可用的状态（含二维码 base64）。"""
+        try:
+            service = self._get_tianyi_service()
+            data = await service.start_qr_login()
+            normalized = _normalize_tianyi_qr_payload(data)
+            session_id = str(normalized.get("session_id") or "").strip()
+            if session_id and normalized.get("stage") in {"waiting", "scanned"}:
+                # 本地 HTTP 桥接的 /qr/image 相对地址在 QAM 内不可直接加载；
+                # 这里顺手把图片读成 data URL（失败不阻断会话，前端会再调 image RPC）。
+                try:
+                    body, content_type = await asyncio.wait_for(
+                        service.get_qr_login_image(session_id=session_id),
+                        timeout=TIANYI_QR_IMAGE_START_TIMEOUT_SECONDS,
+                    )
+                    data_url = _tianyi_qr_data_url(body, content_type)
+                    if data_url:
+                        normalized["qr_data_url"] = data_url
+                except Exception as exc:
+                    normalized["image_error"] = str(exc)
+            message = str(normalized.get("message") or "")
+            return {"status": "success", "message": message, "data": normalized}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def poll_tianyi_qr_login(self, payload=None, session_id: str = "") -> dict:
+        """轮询天翼云盘扫码状态；返回归一化 stage（waiting/scanned/success/expired/failed/idle）。"""
+        try:
+            if isinstance(payload, dict):
+                session_id = str(payload.get("session_id", session_id) or "")
+            data = await self._get_tianyi_service().poll_qr_login(session_id=session_id)
+            normalized = _normalize_tianyi_qr_payload(data)
+            return {
+                "status": "success",
+                "message": str(normalized.get("message") or ""),
+                "data": normalized,
+            }
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def get_tianyi_qr_login_state(self, payload=None) -> dict:
+        """读取天翼云盘扫码会话当前状态（不触发轮询；用于恢复/诊断）。"""
+        try:
+            data = await self._get_tianyi_service().get_qr_login_state()
+            normalized = _normalize_tianyi_qr_payload(data)
+            return {
+                "status": "success",
+                "message": str(normalized.get("message") or ""),
+                "data": normalized,
+            }
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def stop_tianyi_qr_login(self, payload=None, session_id: str = "") -> dict:
+        """取消天翼云盘扫码会话（幂等；只影响匹配的 session_id）。"""
+        try:
+            if isinstance(payload, dict):
+                session_id = str(payload.get("session_id", session_id) or "")
+            data = await self._get_tianyi_service().stop_qr_login(session_id=session_id)
+            normalized = _normalize_tianyi_qr_payload(data)
+            return {
+                "status": "success",
+                "message": str(normalized.get("message") or ""),
+                "data": normalized,
+            }
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def get_tianyi_qr_login_image(self, payload=None, session_id: str = "") -> dict:
+        """取天翼扫码二维码图片（base64 data URL）；不依赖本地 HTTP 服务，QAM 内可直接显示。"""
+        try:
+            if isinstance(payload, dict):
+                session_id = str(payload.get("session_id", session_id) or "")
+            body, content_type = await self._get_tianyi_service().get_qr_login_image(
+                session_id=session_id
+            )
+            mime = _tianyi_qr_image_mime(body, content_type)
+            data_url = _tianyi_qr_data_url(body, content_type)
+            if not data_url or not mime:
+                raise RuntimeError("二维码图片格式不支持或内容为空，请刷新二维码")
+            return {
+                "status": "success",
+                "data": {
+                    "data_url": data_url,
+                    "content_type": mime,
+                    "size": len(bytes(body or b"")),
+                },
+            }
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "data": {}}
+
+    async def check_tianyi_login_health(self, payload=None) -> dict:
+        """在线校验天翼云盘登录态（只返回账号摘要，不返回 Cookie）。"""
+        try:
+            ok, account, message = await self._get_tianyi_service().check_login_state()
+            data = {
+                "ok": bool(ok),
+                "logged_in": bool(ok),
+                "user_account": str(account or ""),
+                "message": str(message or ""),
+            }
+            return {"status": "success", "message": data["message"], "data": data}
         except Exception as exc:
             return {"status": "error", "message": str(exc), "data": {}}
 
