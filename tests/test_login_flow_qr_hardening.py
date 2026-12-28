@@ -515,6 +515,30 @@ def test_check_quark_login_health_persists_rotated_cookie(tmp_path: Path, monkey
     assert reloaded.quark_login.user_account == "Alice"
 
 
+def test_quark_health_unavailable_keeps_login_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """405/5xx/HTML 等接口故障只报 unavailable，不能清空/误报已保存的夸克登录态。"""
+    service = _service(tmp_path)
+    service.store.quark_login.cookie = "__pus=x; __puus=old"
+    service.store.quark_login.user_account = "Alice"
+
+    async def fake_health(cookie: str):
+        return {
+            "ok": False,
+            "stage": "unavailable",
+            "message": "夸克网盘接口暂时不可用，登录态已保留，请稍后重试",
+            "error": "405",
+        }
+
+    monkeypatch.setattr(login_flow, "check_quark_health", fake_health)
+    health = asyncio.run(service.check_quark_login_health())
+    assert health["ok"] is False
+    assert health["stage"] == "unavailable"
+    assert "登录态已保留" in health["message"]
+    assert health["logged_in"] is True
+    assert health["user_account"] == "Alice"
+    assert service.store.quark_login.cookie == "__pus=x; __puus=old"
+
+
 def test_check_xunlei_health_refreshes_and_persists_rotation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     service = _service(tmp_path)
     state = service.store.xunlei_login
@@ -623,6 +647,74 @@ def test_xunlei_health_refresh_failure_falls_back_to_old_authorization(
     failed = asyncio.run(service.check_xunlei_login_health())
     assert failed["ok"] is False
     assert "刷新失败" in failed["message"] or "刷新失败" in failed["error"]
+
+
+def test_xunlei_health_refresh_transient_is_unavailable_not_login_invalid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """refresh 遇 405/5xx/429/超时：旧 access_token 即使失效也不能判需重扫。"""
+    service = _service(tmp_path)
+    state = service.store.xunlei_login
+    state.authorization = "Bearer old-access"
+    state.refresh_token = "RT-old"
+
+    class _TransientRefreshError(RuntimeError):
+        diagnostics = {"stage": "refresh", "transient": True}
+
+    async def fake_refresh(refresh_token: str, **kwargs):
+        raise _TransientRefreshError("刷新接口暂时不可用")
+
+    async def fake_health(authorization: str, cookie: str):
+        return {
+            "ok": False,
+            "stage": "login_invalid",
+            "message": "迅雷 Authorization/Cookie 无效或已过期",
+            "error": "401",
+        }
+
+    monkeypatch.setattr(login_flow, "refresh_xunlei_access_token", fake_refresh)
+    monkeypatch.setattr(login_flow, "check_xunlei_health", fake_health)
+    health = asyncio.run(service.check_xunlei_login_health())
+    assert health["ok"] is False
+    assert health["stage"] == "unavailable"
+    assert "接口暂时不可用" in health["message"]
+    assert "登录态已保留" in health["message"]
+    assert "刷新失败" in health["message"]
+    assert health["logged_in"] is True
+    assert state.authorization == "Bearer old-access"
+    assert state.refresh_token == "RT-old"
+
+
+def test_xunlei_health_non_transient_refresh_with_unavailable_is_not_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """非瞬态 refresh 失败 + pan health unavailable：需显示 login_invalid/needs_relogin。"""
+    service = _service(tmp_path)
+    state = service.store.xunlei_login
+    state.authorization = "Bearer old-access"
+    state.refresh_token = "RT-old"
+
+    async def fake_refresh(refresh_token: str, **kwargs):
+        raise RuntimeError("refresh_token 已失效（4126）")
+
+    async def fake_health(authorization: str, cookie: str):
+        return {
+            "ok": False,
+            "stage": "unavailable",
+            "message": "迅雷网盘接口暂时不可用，登录态已保留，请稍后重试",
+            "error": "405",
+        }
+
+    monkeypatch.setattr(login_flow, "refresh_xunlei_access_token", fake_refresh)
+    monkeypatch.setattr(login_flow, "check_xunlei_health", fake_health)
+    health = asyncio.run(service.check_xunlei_login_health())
+    assert health["ok"] is False
+    assert health["stage"] == "login_invalid"
+    assert health["needs_relogin"] is True
+    assert "刷新失败" in health["message"]
+    assert "登录态已保留" not in health["message"]
+    assert state.authorization == "Bearer old-access"
+    assert state.refresh_token == "RT-old"
 
 
 def test_xunlei_qr_poll_persists_token_expires_at(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

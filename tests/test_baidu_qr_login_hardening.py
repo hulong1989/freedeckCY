@@ -31,7 +31,9 @@ PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
 
 @pytest.fixture(autouse=True)
-def _clean_qr_runtime_state():
+def _clean_qr_runtime_state(monkeypatch):
+    for name in ("FREEDECK_BAIDU_VERIFY", "FREEDECK_BAIDU_LOGIN_VERIFY", "FREEDECK_BAIDU_HEALTH_DEEP"):
+        monkeypatch.delenv(name, raising=False)
     baidu_qr._reset_qr_runtime_state()
     yield
     baidu_qr._reset_qr_runtime_state()
@@ -122,6 +124,11 @@ def _stub_auth_hop(monkeypatch, result: dict | None = None):
 
     monkeypatch.setattr(baidu_qr, "_fetch_pan_stoken", _auth)
     return calls
+
+
+def _enable_verify(monkeypatch):
+    """显式开启 complete_login 的短验活（默认关闭，避免 405）。"""
+    monkeypatch.setenv("FREEDECK_BAIDU_VERIFY", "1")
 
 
 def _install_verify(monkeypatch, *, ok: bool = True, user: str = "", cookie: str = "", message: str = "", stage: str = "ok"):
@@ -239,7 +246,8 @@ def test_complete_login_uses_netdisk_stoken_not_passport_session_stoken(monkeypa
         login_cookies={"BDUSS": "FAKE-BDUSS", "STOKEN": "FAKE-PP-STOKEN"},
         pan_cookies={"BDUSS": "FAKE-BDUSS"},
     )
-    _stub_auth_hop(monkeypatch, {})
+    auth_calls = _stub_auth_hop(monkeypatch, {})
+    _enable_verify(monkeypatch)
     seen = _install_verify(monkeypatch, user="", cookie="")
 
     result = asyncio.run(baidu_qr.complete_login("FAKE-V", cookies={"BAIDUID": "FAKE-QR"}))
@@ -248,10 +256,12 @@ def test_complete_login_uses_netdisk_stoken_not_passport_session_stoken(monkeypa
     assert "STOKEN=FAKE-PAN-STOKEN" in cookie
     assert "STOKEN=FAKE-PP-STOKEN" not in cookie
     assert "PTOKEN=FAKE-PTOKEN" in cookie
+    # 有 netdisk# 时跳过 auth hop（减少登录后的请求；避免 405 雪崩）。
+    assert auth_calls == [], "stokenList netdisk# 存在时不应再走 auth hop"
     assert result["verified"] is True
-    # stokenList 的 netdisk# 候选必须交给 verify 逐个验活，且优先于 session.stoken。
+    # P1-1：只有 netdisk# 候选；session.stoken 的 pp# 裸值不再进候选，也不会落盘。
     assert seen and seen[0]["candidates"][0] == "FAKE-PAN-STOKEN"
-    assert "FAKE-PP-STOKEN" in seen[0]["candidates"]
+    assert "FAKE-PP-STOKEN" not in seen[0]["candidates"]
 
 
 def test_complete_login_accepts_bfess_only_bduss(monkeypatch):
@@ -267,6 +277,7 @@ def test_complete_login_accepts_bfess_only_bduss(monkeypatch):
         pan_cookies={"BDUSS_BFESS": "FAKE-BFESS-BDUSS"},
     )
     _stub_auth_hop(monkeypatch, {})
+    _enable_verify(monkeypatch)
     _install_verify(monkeypatch)
 
     result = asyncio.run(baidu_qr.complete_login("FAKE-V"))
@@ -278,7 +289,7 @@ def test_complete_login_accepts_bfess_only_bduss(monkeypatch):
     assert "STOKEN=FAKE-PAN-STOKEN" in cookie
 
 
-def test_complete_login_tries_netdisk_candidate_before_auth_hop_cookie(monkeypatch):
+def test_complete_login_skips_auth_hop_when_netdisk_token_present(monkeypatch):
     body = _login_body(stoken_list=["netdisk#FAKE-NETDISK-STOKEN"])
     _install_login_session(
         monkeypatch,
@@ -286,19 +297,123 @@ def test_complete_login_tries_netdisk_candidate_before_auth_hop_cookie(monkeypat
         login_cookies={"BDUSS": "FAKE-BDUSS", "STOKEN": "FAKE-PP-STOKEN"},
     )
     auth_calls = _stub_auth_hop(monkeypatch, {"STOKEN": "FAKE-AUTH-PAN", "PTOKEN": "FAKE-AUTH-PTOKEN"})
+    _enable_verify(monkeypatch)
     seen = _install_verify(monkeypatch)
 
     result = asyncio.run(baidu_qr.complete_login("FAKE-V"))
 
-    assert auth_calls and auth_calls[0]["cookies"].get("BDUSS") == "FAKE-BDUSS"
-    assert "STOKEN" not in auth_calls[0]["cookies"], "passport STOKEN 不应喂给 auth hop"
-    # 复审 P1-3：明确的 netdisk# 候选必须排第一；auth hop 的 pan STOKEN 紧随其后
-    # （若 netdisk# 验不过，verify 会切到 auth 候选）。
+    # 有 netdisk# 时不再 auth hop（减少请求）；明确的 netdisk# 候选排第一。
+    assert auth_calls == []
     assert result["cookie"].startswith("BDUSS=FAKE-BDUSS; STOKEN=FAKE-NETDISK-STOKEN;")
     assert seen[0]["candidates"][0] == "FAKE-NETDISK-STOKEN"
-    assert seen[0]["candidates"][1] == "FAKE-AUTH-PAN"
-    assert "FAKE-PP-STOKEN" in seen[0]["candidates"]
+    assert "FAKE-PP-STOKEN" not in seen[0]["candidates"]
+
+
+def test_complete_login_uses_auth_hop_when_no_netdisk_token(monkeypatch):
+    """没有 stokenList netdisk# 时仍走 auth hop 补 pan STOKEN（旧路径）。"""
+    body = _login_body(stoken="FAKE-PP-STOKEN")
+    _install_login_session(
+        monkeypatch,
+        body,
+        login_cookies={"BDUSS": "FAKE-BDUSS", "STOKEN": "FAKE-PP-STOKEN"},
+    )
+    auth_calls = _stub_auth_hop(
+        monkeypatch, {"STOKEN": "FAKE-AUTH-PAN", "PTOKEN": "FAKE-AUTH-PTOKEN"}
+    )
+    _enable_verify(monkeypatch)
+    seen = _install_verify(monkeypatch)
+
+    result = asyncio.run(baidu_qr.complete_login("FAKE-V"))
+
+    assert auth_calls, "无 netdisk# 时应走 auth hop"
+    assert auth_calls[0]["cookies"].get("BDUSS") == "FAKE-BDUSS"
+    assert "STOKEN" not in auth_calls[0]["cookies"], "passport STOKEN 不应喂给 auth hop"
+    assert "STOKEN=FAKE-AUTH-PAN" in result["cookie"]
     assert "PTOKEN=FAKE-AUTH-PTOKEN" in result["cookie"]
+    assert seen[0]["candidates"][0] == "FAKE-AUTH-PAN"
+    assert "FAKE-PP-STOKEN" not in seen[0]["candidates"]
+
+
+def test_complete_login_rejects_passport_session_stoken_when_auth_hop_empty(monkeypatch):
+    """P1-1：无 netdisk#、auth hop 空、session/login Cookie 有裸 STOKEN(pp#) → 必须失败。"""
+    body = _login_body(stoken="FAKE-PP-STOKEN")
+    _install_login_session(
+        monkeypatch,
+        body,
+        login_cookies={"BDUSS": "FAKE-BDUSS", "STOKEN": "FAKE-PP-STOKEN"},
+        pan_cookies={"BDUSS": "FAKE-BDUSS", "STOKEN": "FAKE-PP-STOKEN"},
+    )
+    auth_calls = _stub_auth_hop(monkeypatch, {})
+
+    with pytest.raises(baidu_qr.BaiduQrError) as exc_info:
+        asyncio.run(baidu_qr.complete_login("FAKE-V"))
+
+    assert auth_calls, "无 netdisk# 时应尝试 auth hop"
+    message = str(exc_info.value)
+    assert "STOKEN" in message and "未取得" in message
+    # 不能把 session.stoken / login Cookie 的裸 passport 值当网盘 STOKEN 保存。
+    assert "FAKE-PP-STOKEN" not in message
+
+
+def test_complete_login_rejects_passport_stoken_when_auth_hop_405(monkeypatch):
+    """P1-1：auth hop 遇 405 且无 netdisk#，即使 session.stoken 非空也必须失败（不保存）。"""
+    body = _login_body(stoken="FAKE-PP-STOKEN")
+    _install_login_session(
+        monkeypatch,
+        body,
+        login_cookies={"BDUSS": "FAKE-BDUSS", "STOKEN": "FAKE-PP-STOKEN"},
+    )
+
+    async def _auth_405(bduss, cookies=None):
+        baidu_qr._note_pan_blocked(60)
+        return {}
+
+    monkeypatch.setattr(baidu_qr, "_fetch_pan_stoken", _auth_405)
+
+    with pytest.raises(baidu_qr.BaiduQrError) as exc_info:
+        asyncio.run(baidu_qr.complete_login("FAKE-V"))
+
+    message = str(exc_info.value)
+    assert "限流" in message and "稍后重试扫码" in message
+    assert "FAKE-PP-STOKEN" not in message
+
+
+def test_complete_login_cooldown_skips_auth_hop_and_fails_readable(monkeypatch):
+    """P1-2：无 netdisk# 且冷却中 → 不调 auth hop（0 pan 请求），走可读冷却失败。"""
+    body = _login_body(stoken="FAKE-PP-STOKEN")
+    _install_login_session(
+        monkeypatch,
+        body,
+        login_cookies={"BDUSS": "FAKE-BDUSS", "STOKEN": "FAKE-PP-STOKEN"},
+    )
+    auth_calls = _stub_auth_hop(monkeypatch, {"STOKEN": "FAKE-AUTH-PAN"})
+    baidu_qr._note_pan_blocked(60)
+
+    with pytest.raises(baidu_qr.BaiduQrError) as exc_info:
+        asyncio.run(baidu_qr.complete_login("FAKE-V"))
+
+    assert auth_calls == [], "冷却期内无 netdisk# 时不得调用 auth hop"
+    message = str(exc_info.value)
+    assert "限流" in message and "稍后重试扫码" in message
+    assert "STOKEN" in message
+
+
+def test_complete_login_drops_invalid_short_netdisk_token(monkeypatch):
+    """P1-1：netdisk# 值形状异常（过短）→ 视为无 netdisk# → 不保存该值。"""
+    body = _login_body(stoken="FAKE-PP-STOKEN", stoken_list=["netdisk#abc"])
+    _install_login_session(
+        monkeypatch,
+        body,
+        login_cookies={"BDUSS": "FAKE-BDUSS", "STOKEN": "FAKE-PP-STOKEN"},
+    )
+    auth_calls = _stub_auth_hop(monkeypatch, {})
+
+    with pytest.raises(baidu_qr.BaiduQrError) as exc_info:
+        asyncio.run(baidu_qr.complete_login("FAKE-V"))
+
+    assert auth_calls, "无效 netdisk# 应视为没有 netdisk#，继续 auth hop"
+    assert "STOKEN" in str(exc_info.value)
+    assert "abc" not in str(exc_info.value)
 
 
 def test_complete_login_requires_pan_stoken_when_all_sources_empty(monkeypatch):
@@ -335,21 +450,28 @@ def test_complete_login_params_match_browser_qr_flow(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_complete_login_raises_and_does_not_return_cookie_when_verify_fails(monkeypatch):
+def test_complete_login_verify_failure_is_warning_not_failure(monkeypatch):
+    """登录成功不再被验活阻塞：verify 失败只 warning，cookie 仍返回成功。"""
     body = _login_body(stoken_list=["netdisk#FAKE-PAN-STOKEN"])
     _install_login_session(monkeypatch, body, login_cookies={"BDUSS": "FAKE-BDUSS"})
     _stub_auth_hop(monkeypatch, {})
+    _enable_verify(monkeypatch)
     _install_verify(monkeypatch, ok=False, stage="risk_control", message="百度网盘要求安全验证（风控），请稍后重试")
 
-    with pytest.raises(baidu_qr.BaiduQrError) as exc_info:
-        asyncio.run(baidu_qr.complete_login("FAKE-V"))
-    assert "安全验证" in str(exc_info.value)
+    result = asyncio.run(baidu_qr.complete_login("FAKE-V"))
+
+    assert result["verified"] is False
+    assert "安全验证" in result["warning"]
+    assert result["verification_skipped"] is False
+    assert "BDUSS=FAKE-BDUSS" in result["cookie"]
+    assert "STOKEN=FAKE-PAN-STOKEN" in result["cookie"]
 
 
 def test_complete_login_returns_verified_user_and_renewed_cookie(monkeypatch):
     body = _login_body(stoken_list=["netdisk#FAKE-OLD-STOKEN"], display="old-display")
     _install_login_session(monkeypatch, body, login_cookies={"BDUSS": "FAKE-BDUSS"})
     _stub_auth_hop(monkeypatch, {})
+    _enable_verify(monkeypatch)
     _install_verify(
         monkeypatch,
         user="uinfo-name",
@@ -362,6 +484,89 @@ def test_complete_login_returns_verified_user_and_renewed_cookie(monkeypatch):
     assert "STOKEN=FAKE-RENEWED-STOKEN" in result["cookie"]
     assert "FAKE-OLD-STOKEN" not in result["cookie"]
     assert result["verified"] is True
+
+
+def test_complete_login_default_skips_verify_and_saves_cookie(monkeypatch):
+    """默认（无 env）完全不验活、不 list、不 auth hop：仅硬条件失败才报错。"""
+    body = _login_body(stoken_list=["netdisk#FAKE-PAN-STOKEN"])
+    _install_login_session(monkeypatch, body, login_cookies={"BDUSS": "FAKE-BDUSS"})
+    auth_calls = _stub_auth_hop(monkeypatch, {})
+    verify_calls = []
+
+    async def _boom(*args, **kwargs):
+        verify_calls.append((args, kwargs))
+        raise AssertionError("默认不应调用 verify_pan_login")
+
+    monkeypatch.setattr(baidu_qr, "verify_pan_login", _boom)
+
+    result = asyncio.run(baidu_qr.complete_login("FAKE-V"))
+
+    assert verify_calls == []
+    assert auth_calls == []
+    assert result["verified"] is False
+    assert result["verification_skipped"] is True
+    assert result["warning"] == ""
+    assert "STOKEN=FAKE-PAN-STOKEN" in result["cookie"]
+
+
+def test_complete_login_cooldown_skips_verify_and_still_saves(monkeypatch):
+    """405 冷却期内开启 verify 也不发请求、不阻塞，warning 提示限流。"""
+    body = _login_body(stoken_list=["netdisk#FAKE-PAN-STOKEN"])
+    _install_login_session(monkeypatch, body, login_cookies={"BDUSS": "FAKE-BDUSS"})
+    _stub_auth_hop(monkeypatch, {})
+    _enable_verify(monkeypatch)
+    called = []
+
+    async def _boom(*args, **kwargs):
+        called.append(1)
+        raise AssertionError("冷却期内不应调用 verify_pan_login")
+
+    monkeypatch.setattr(baidu_qr, "verify_pan_login", _boom)
+    baidu_qr._note_pan_blocked(60)
+
+    result = asyncio.run(baidu_qr.complete_login("FAKE-V"))
+
+    assert called == []
+    assert result["verified"] is False
+    assert result["verification_skipped"] is False
+    assert result["warning"] == baidu_qr.PAN_BLOCKED_MESSAGE
+    assert "STOKEN=FAKE-PAN-STOKEN" in result["cookie"]
+
+
+def test_complete_login_verify_timeout_or_exception_still_saves(monkeypatch):
+    """verify 超时/抛异常都只 warning，不拒绝已确认登录。"""
+    for exc in (asyncio.TimeoutError(), RuntimeError("verify exploded")):
+        body = _login_body(stoken_list=["netdisk#FAKE-PAN-STOKEN"])
+        _install_login_session(monkeypatch, body, login_cookies={"BDUSS": "FAKE-BDUSS"})
+        _stub_auth_hop(monkeypatch, {})
+        _enable_verify(monkeypatch)
+
+        async def _raise(*args, _exc=exc, **kwargs):
+            raise _exc
+
+        monkeypatch.setattr(baidu_qr, "verify_pan_login", _raise)
+        result = asyncio.run(baidu_qr.complete_login("FAKE-V"))
+        assert result["verified"] is False
+        assert result["warning"]
+        assert "STOKEN=FAKE-PAN-STOKEN" in result["cookie"]
+
+
+def test_complete_login_env_verify_real_405_still_saves(monkeypatch):
+    """走真实 verify_pan_login 路径：uinfo 405 → 冷却 + warning，但登录仍成功落盘。"""
+    body = _login_body(stoken_list=["netdisk#FAKE-PAN-STOKEN"])
+    _install_login_session(monkeypatch, body, login_cookies={"BDUSS": "FAKE-BDUSS"})
+    _stub_auth_hop(monkeypatch, {})
+    _enable_verify(monkeypatch)
+    _patch_pan_api(monkeypatch, lambda url, params, cookie: (405, {}, "<html>405 Not Allowed</html>"))
+
+    result = asyncio.run(baidu_qr.complete_login("FAKE-V"))
+
+    assert result["verified"] is False
+    assert result["verification_skipped"] is False
+    assert result["warning"] == baidu_qr.PAN_BLOCKED_MESSAGE
+    assert "STOKEN=FAKE-PAN-STOKEN" in result["cookie"]
+    assert "BDUSS=FAKE-BDUSS" in result["cookie"]
+    assert baidu_qr._pan_cooldown_remaining() > 0
 
 
 # ---------------------------------------------------------------------------
@@ -737,6 +942,122 @@ def test_classify_pan_login_error_errno_zero_with_http_error_is_not_ok():
 
 
 # ---------------------------------------------------------------------------
+# 3b) 405 冷却 / verify 遇限流不再继续打接口
+# ---------------------------------------------------------------------------
+
+
+def test_verify_pan_login_405_sets_cooldown_and_blocks_next_call(monkeypatch):
+    calls = []
+
+    def _handler(url, params, cookie_header):
+        calls.append(url)
+        if "405" in url or True:
+            return (405, {}, "<html><title>405 Not Allowed</title></html>")
+        raise AssertionError(url)
+
+    _patch_pan_api(monkeypatch, _handler)
+    result = asyncio.run(baidu_qr.verify_pan_login("BDUSS=FAKE-BDUSS; STOKEN=FAKE-PAN"))
+
+    assert result["ok"] is False
+    assert result["stage"] == "unavailable"
+    assert result.get("transient") is True
+    assert result["message"] == baidu_qr.PAN_BLOCKED_MESSAGE
+    assert baidu_qr._pan_cooldown_remaining() > 0
+    assert len(calls) == 1, "uinfo 405 后不得继续 template/list"
+
+    second = asyncio.run(baidu_qr.verify_pan_login("BDUSS=FAKE-BDUSS; STOKEN=FAKE-PAN"))
+    assert second["stage"] == "unavailable"
+    assert second.get("transient") is True
+    assert second["message"] == baidu_qr.PAN_BLOCKED_MESSAGE
+    assert len(calls) == 1, "冷却期内不应再发任何请求"
+
+
+def test_verify_pan_login_html_405_wrapped_as_200_also_cools_down(monkeypatch):
+    _patch_pan_api(
+        monkeypatch,
+        lambda url, params, cookie: (200, {}, "<html><h1>405 Not Allowed</h1></html>"),
+    )
+    result = asyncio.run(baidu_qr.verify_pan_login("BDUSS=FAKE-BDUSS; STOKEN=FAKE-PAN"))
+    assert result["stage"] == "unavailable"
+    assert result["message"] == baidu_qr.PAN_BLOCKED_MESSAGE
+    assert baidu_qr._pan_cooldown_remaining() > 0
+
+
+def test_verify_pan_login_template_405_stops_candidates_and_cools_down(monkeypatch):
+    tmpl_calls = []
+
+    def _handler(url, params, cookie_header):
+        if url.endswith("/rest/2.0/xpan/nas"):
+            return (200, {"errno": 0, "baidu_name": "tester", "vip_type": 0}, "{}")
+        if url.endswith("/api/gettemplatevariable"):
+            tmpl_calls.append(_cookie_value(cookie_header, "STOKEN"))
+            return (405, {}, "<html>405 Not Allowed</html>")
+        raise AssertionError(url)
+
+    _patch_pan_api(monkeypatch, _handler)
+    result = asyncio.run(
+        baidu_qr.verify_pan_login(
+            "BDUSS=FAKE-BDUSS; STOKEN=FAKE-A",
+            stoken_candidates=["FAKE-A", "FAKE-B", "FAKE-C"],
+        )
+    )
+
+    assert result["ok"] is False
+    assert result["stage"] == "unavailable"
+    assert result["message"] == baidu_qr.PAN_BLOCKED_MESSAGE
+    assert tmpl_calls == ["FAKE-A"], "template 405 后应停止后续候选探测"
+    assert baidu_qr._pan_cooldown_remaining() > 0
+
+
+def test_verify_pan_login_list_405_warns_but_keeps_ok_and_cools_down(monkeypatch):
+    def _handler(url, params, cookie_header):
+        if url.endswith("/rest/2.0/xpan/nas"):
+            return (200, {"errno": 0, "baidu_name": "tester", "vip_type": 0}, "{}")
+        if url.endswith("/api/gettemplatevariable"):
+            return (200, {"errno": 0, "result": {"bdstoken": "FAKE-BDSTOKEN"}}, "{}")
+        if url.endswith("/api/list"):
+            return (405, {}, "<html>405 Not Allowed</html>")
+        raise AssertionError(url)
+
+    _patch_pan_api(monkeypatch, _handler)
+    result = asyncio.run(baidu_qr.verify_pan_login("BDUSS=FAKE-BDUSS; STOKEN=FAKE-PAN"))
+
+    assert result["ok"] is True
+    assert result["stoken_ok"] is True
+    assert result["list_ok"] is False
+    assert baidu_qr._pan_cooldown_remaining() > 0
+    list_check = next(c for c in result["checks"] if c["id"] == "list")
+    assert list_check["status"] == "warn"
+    assert list_check["detail"] == baidu_qr.PAN_BLOCKED_MESSAGE
+
+
+def test_verify_pan_login_cooldown_skips_all_requests(monkeypatch):
+    def _boom(*args, **kwargs):
+        raise AssertionError("冷却期内不应发请求")
+
+    _patch_pan_api(monkeypatch, _boom)
+    baidu_qr._note_pan_blocked(60)
+    result = asyncio.run(baidu_qr.verify_pan_login("BDUSS=FAKE-BDUSS; STOKEN=FAKE-PAN"))
+
+    assert result["ok"] is False
+    assert result["stage"] == "unavailable"
+    assert result.get("transient") is True
+    assert result["message"] == baidu_qr.PAN_BLOCKED_MESSAGE
+
+
+def test_note_pan_blocked_honours_retry_after_and_defaults_to_90s():
+    baidu_qr._reset_qr_runtime_state()
+    baidu_qr._note_pan_blocked("120")
+    assert 115 <= baidu_qr._pan_cooldown_remaining() <= 121
+    baidu_qr._reset_qr_runtime_state()
+    baidu_qr._note_pan_blocked("")
+    assert 88 <= baidu_qr._pan_cooldown_remaining() <= 91
+    baidu_qr._reset_qr_runtime_state()
+    baidu_qr._note_pan_blocked("1")  # 下限 10s，避免瞬间又打
+    assert 9 <= baidu_qr._pan_cooldown_remaining() <= 11
+
+
+# ---------------------------------------------------------------------------
 # 4) unicast 解析与轮询临时错误
 # ---------------------------------------------------------------------------
 
@@ -867,6 +1188,116 @@ def _install_capturing_session(monkeypatch, responses):
     return calls
 
 
+def _install_status_session(monkeypatch, responses):
+    """按顺序返回 (status, body) 或抛异常；记录 URL。"""
+    calls = []
+
+    class _Session:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        def get(self, url, params=None, headers=None):
+            calls.append({"url": url, "params": dict(params or {})})
+            item = responses[min(len(calls) - 1, len(responses) - 1)]
+            if isinstance(item, BaseException):
+                raise item
+            return _Resp(*item)
+
+    monkeypatch.setattr(baidu_qr.aiohttp, "ClientSession", _Session)
+    monkeypatch.setattr(baidu_qr.aiohttp, "CookieJar", lambda *a, **k: _Jar())
+    monkeypatch.setattr(baidu_qr.aiohttp, "TCPConnector", lambda *a, **k: None)
+    return calls
+
+
+def test_fetch_pan_stoken_cooldown_entry_makes_zero_requests(monkeypatch):
+    """P1-2：冷却期入口直接返回 {}；不访问 auth hop/两个首页/urllib。"""
+    calls = _install_status_session(monkeypatch, [(200, "should-not-be-called")])
+    urllib_calls = []
+
+    def _urllib(*args, **kwargs):
+        urllib_calls.append(1)
+        return "text", {}
+
+    monkeypatch.setattr(baidu_qr, "_urllib_get_text", _urllib)
+    baidu_qr._note_pan_blocked(60)
+
+    result = asyncio.run(baidu_qr._fetch_pan_stoken("FAKE-BDUSS", {"BAIDUID": "FAKE-QR"}))
+
+    assert result == {}
+    assert calls == []
+    assert urllib_calls == []
+
+
+def test_fetch_pan_stoken_auth_405_returns_immediately_without_home_or_urllib(monkeypatch):
+    calls = _install_status_session(monkeypatch, [(405, "<html>405 Not Allowed</html>")])
+    urllib_calls = []
+    monkeypatch.setattr(
+        baidu_qr, "_urllib_get_text", lambda *a, **k: urllib_calls.append(1) or ("", {})
+    )
+
+    result = asyncio.run(baidu_qr._fetch_pan_stoken("FAKE-BDUSS", {"BAIDUID": "FAKE-QR"}))
+
+    assert result == {}
+    assert [c["url"] for c in calls] == [baidu_qr.QR_AUTH_URL]
+    assert urllib_calls == []
+    assert baidu_qr._pan_cooldown_remaining() > 0
+
+
+def test_fetch_pan_stoken_home_405_stops_second_home_and_urllib(monkeypatch):
+    """auth 200 无 STOKEN 后，第一个 pan 首页 405 必须立即停，不试第二个首页/urllib。"""
+    calls = _install_status_session(
+        monkeypatch,
+        [
+            (200, "auth no cookies"),
+            (405, "<html>405 Not Allowed</html>"),
+            (200, "second-home-should-not-run"),
+        ],
+    )
+    urllib_calls = []
+    monkeypatch.setattr(
+        baidu_qr, "_urllib_get_text", lambda *a, **k: urllib_calls.append(1) or ("", {})
+    )
+
+    result = asyncio.run(baidu_qr._fetch_pan_stoken("FAKE-BDUSS", {"BAIDUID": "FAKE-QR"}))
+
+    assert result == {}
+    assert [c["url"] for c in calls] == [baidu_qr.QR_AUTH_URL, baidu_qr.PAN_HOME_URLS[0]]
+    assert urllib_calls == []
+    assert baidu_qr._pan_cooldown_remaining() > 0
+
+
+def test_fetch_pan_stoken_urllib_405_stops_and_cools_down(monkeypatch):
+    import io
+    import urllib.error
+
+    _install_status_session(monkeypatch, [OSError("aiohttp unavailable")])
+    urllib_calls = []
+
+    def _urllib_405(url, params=None, *, timeout=15.0, cookies=None, headers=None):
+        urllib_calls.append(url)
+        raise urllib.error.HTTPError(
+            url,
+            405,
+            "Method Not Allowed",
+            {"Retry-After": "120"},
+            io.BytesIO(b"<html>405 Not Allowed</html>"),
+        )
+
+    monkeypatch.setattr(baidu_qr, "_urllib_get_text", _urllib_405)
+
+    result = asyncio.run(baidu_qr._fetch_pan_stoken("FAKE-BDUSS", {"BAIDUID": "FAKE-QR"}))
+
+    assert result == {}
+    assert urllib_calls == [baidu_qr.QR_AUTH_URL]
+    assert 115 <= baidu_qr._pan_cooldown_remaining() <= 121
+
+
 def test_request_qr_jsonp_remembers_gid_and_poll_reuses_it(monkeypatch):
     ts = "1798379269396"
     getqrcode = f'tangram_guid_{ts}({{"errno":0,"sign":"FAKE-SIGN-GID","imgurl":"passport.baidu.com/v2/api/qrcode?sign=FAKE-SIGN-GID"}})'
@@ -877,6 +1308,18 @@ def test_request_qr_jsonp_remembers_gid_and_poll_reuses_it(monkeypatch):
     assert qr["sign"] == "FAKE-SIGN-GID"
     assert qr["imgurl"].startswith("https://")
     assert len(qr["gid"]) == 36
+    # 本地兜底二维码内容：真实 wappass 扫码 URL，不是 imgurl 本身。
+    assert qr["qr_content"].startswith("https://wappass.baidu.com/wp/?qrlogin&t=")
+    assert "error=0" in qr["qr_content"]
+    assert "sign=FAKE-SIGN-GID" in qr["qr_content"]
+    assert "cmd=login" in qr["qr_content"]
+    assert "lp=pc" in qr["qr_content"]
+    assert "adapter=3" in qr["qr_content"]
+    assert "tpl=netdisk" in qr["qr_content"]
+    assert "qrloginfrom=pc" in qr["qr_content"]
+    assert "logPage=traceId%3A" in qr["qr_content"]
+    assert "getqrcode" not in qr["qr_content"]
+    assert baidu_qr._lookup_qr_content("FAKE-SIGN-GID") == qr["qr_content"]
     get_params = calls[0]["params"]
     assert get_params["gid"] == qr["gid"]
     assert get_params["callback"].startswith("tangram_guid_")
@@ -901,6 +1344,136 @@ def test_poll_qr_explicit_gid_overrides_registry(monkeypatch):
 def test_fetch_qr_image_rejects_waf_html(monkeypatch):
     _install_capturing_session(monkeypatch, ["<html>访问验证</html>"])
     assert asyncio.run(baidu_qr.fetch_qr_image("https://passport.baidu.com/qr.png")) == b""
+
+
+def test_build_qr_content_matches_wappass_qrlogin_format():
+    ts = 1700000000
+    log_page = "traceId:pc_loginv5_1700000000000,logPage:loginv5"
+    content = baidu_qr.build_qr_content("FAKE-SIGN", timestamp=ts, log_page=log_page)
+    expected = (
+        "https://wappass.baidu.com/wp/?qrlogin&t=1700000000&error=0&sign=FAKE-SIGN"
+        "&cmd=login&lp=pc&adapter=3&tpl=netdisk&qrloginfrom=pc&logPage="
+        "traceId%3Apc_loginv5_1700000000000%2ClogPage%3Aloginv5"
+    )
+    assert content == expected
+    assert "imgurl" not in content and "getqrcode" not in content
+
+
+def _read_png_chunks(png: bytes):
+    import struct
+
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    offset = 8
+    chunks = {}
+    while offset + 8 <= len(png):
+        (length,) = struct.unpack(">I", png[offset : offset + 4])
+        tag = png[offset + 4 : offset + 8]
+        data = png[offset + 8 : offset + 8 + length]
+        crc = png[offset + 8 + length : offset + 12 + length]
+        assert len(crc) == 4
+        chunks.setdefault(tag, []).append(data)
+        offset += 12 + length
+    return chunks
+
+
+def _png_matrix(png: bytes, box_size: int):
+    import struct
+    import zlib
+
+    chunks = _read_png_chunks(png)
+    width, height, bit_depth, color_type = struct.unpack(">IIBB", chunks[b"IHDR"][0][:10])
+    assert bit_depth == 8 and color_type == 2
+    raw = zlib.decompress(b"".join(chunks[b"IDAT"]))
+    stride = 1 + width * 3
+    assert len(raw) == height * stride
+    assert width % box_size == 0 and height % box_size == 0
+    rows = width // box_size
+    cols = height // box_size
+    matrix = []
+    for row in range(rows):
+        line = []
+        for col in range(cols):
+            y = row * box_size + box_size // 2
+            x = col * box_size + box_size // 2
+            offset = y * stride + 1 + x * 3
+            pixel = raw[offset : offset + 3]
+            assert raw[y * stride] == 0, "PNG 使用 filter 0"
+            assert pixel in (b"\x00\x00\x00", b"\xff\xff\xff")
+            line.append(pixel == b"\x00\x00\x00")
+        matrix.append(line)
+    return width, height, matrix
+
+
+def test_build_qr_png_data_uri_is_real_png_and_matches_qrcode_matrix():
+    import base64
+
+    import qrcode
+
+    content = (
+        "https://wappass.baidu.com/wp/?qrlogin&t=1700000000&error=0&sign=FAKE-SIGN"
+        "&cmd=login&lp=pc&adapter=3&tpl=netdisk&qrloginfrom=pc"
+    )
+    uri = baidu_qr.build_qr_png_data_uri(content, box_size=4)
+    assert uri.startswith("data:image/png;base64,")
+    raw = base64.b64decode(uri.split(",", 1)[1])
+    assert raw.startswith(b"\x89PNG\r\n\x1a\n")
+    width, height, matrix = _png_matrix(raw, 4)
+
+    qr = qrcode.QRCode(
+        version=None,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=4,
+        border=4,
+    )
+    qr.add_data(content)
+    qr.make(fit=True)
+    expected = [[bool(cell) for cell in row] for row in qr.get_matrix()]
+    assert len(matrix) == len(expected)
+    assert all(len(row) == len(expected[0]) for row in matrix)
+    assert matrix == expected
+    assert width == len(expected[0]) * 4 and height == len(expected) * 4
+
+
+def test_fetch_qr_image_falls_back_to_local_qr_on_remote_html(monkeypatch):
+    ts = "1798379269396"
+    getqrcode = (
+        f'tangram_guid_{ts}({{"errno":0,"sign":"FAKE-SIGN-LOCAL",'
+        f'"imgurl":"passport.baidu.com/v2/api/qrcode?sign=FAKE-SIGN-LOCAL"}})'
+    )
+    _install_capturing_session(monkeypatch, [getqrcode])
+    qr = asyncio.run(baidu_qr.request_qr())
+
+    # 远端图片下载返回 WAF HTML：fetch_qr_image 必须用刚记住的 qr_content 本地出码。
+    _install_capturing_session(monkeypatch, ["<html>访问验证</html>"])
+    raw = asyncio.run(baidu_qr.fetch_qr_image(qr["imgurl"]))
+    assert raw.startswith(b"\x89PNG\r\n\x1a\n")
+    assert raw == baidu_qr.build_qr_png(qr["qr_content"])
+    # 确实是可被 qrcode 矩阵验证的真实二维码 PNG，而不是远端 imgurl 文本。
+    _width, _height, matrix = _png_matrix(raw, 8)
+    import qrcode
+
+    qr_obj = qrcode.QRCode(
+        version=None,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=8,
+        border=4,
+    )
+    qr_obj.add_data(qr["qr_content"])
+    qr_obj.make(fit=True)
+    assert matrix == [[bool(cell) for cell in row] for row in qr_obj.get_matrix()]
+
+
+def test_fetch_qr_image_empty_imgurl_uses_latest_local_qr(monkeypatch):
+    ts = "1798379269396"
+    getqrcode = (
+        f'tangram_guid_{ts}({{"errno":0,"sign":"FAKE-SIGN-NOIMG","imgurl":""}})'
+    )
+    _install_capturing_session(monkeypatch, [getqrcode])
+    qr = asyncio.run(baidu_qr.request_qr())
+    assert qr["imgurl"] == ""
+    raw = asyncio.run(baidu_qr.fetch_qr_image(""))
+    assert raw.startswith(b"\x89PNG\r\n\x1a\n")
+    assert raw == baidu_qr.build_qr_png(qr["qr_content"])
 
 
 def test_collect_urllib_cookies_prefers_pan_domain():

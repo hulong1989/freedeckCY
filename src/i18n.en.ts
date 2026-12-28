@@ -592,7 +592,8 @@ const EN_BASE: Record<string, string> = {
   "检查天翼云登录状态失败": "Failed to check Tianyi Cloud sign-in status",
   "检查天翼云登录状态失败：": "Failed to check Tianyi Cloud sign-in status: ",
   "天翼云盘扫码登录成功": "Signed in to Tianyi Cloud Drive via QR code",
-  "登录后校验失败：": "Post-sign-in verification failed: "
+  "登录态已保存；接口暂时限流，请稍后重试": "Sign-in saved; the API is temporarily rate-limited. Please try again later",
+  "登录态已保存；校验暂不可用，请稍后重试": "Sign-in saved; verification is temporarily unavailable. Please try again later"
 };
 
 export const EN: Record<string, string> = { ...EN_BASE, ...EN_MISSING };

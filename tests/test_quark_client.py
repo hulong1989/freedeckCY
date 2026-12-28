@@ -70,6 +70,7 @@ def _fast_quark(monkeypatch):
     module = _load_module()
     monkeypatch.setattr(module, "_MIN_REQUEST_INTERVAL", 0.0)
     monkeypatch.setattr(module, "_last_request_at", 0.0)
+    monkeypatch.setattr(module, "_HEALTH_405_COOLDOWN_UNTIL", 0.0)
 
     async def _no_sleep(_seconds: float) -> None:
         return None
@@ -1533,5 +1534,111 @@ def test_check_quark_health_network_error_returns_false(monkeypatch) -> None:
     _install_fake_api(monkeypatch, module, handler)
     result = _run(module.check_quark_health("__puus=valid"))
     assert result["ok"] is False
-    assert result["stage"] == "network"
+    assert result["stage"] == "unavailable"
+    assert "接口暂时不可用" in result["message"]
+    assert "登录态已保留" in result["message"]
     assert result["error"]
+
+
+@pytest.mark.parametrize(
+    "error_factory",
+    [
+        lambda module: module.QuarkApiError(
+            "method not allowed", code=405, stage="http", diagnostics={"status": 405}
+        ),
+        lambda module: module.QuarkApiError(
+            "bad gateway", code=502, stage="http", diagnostics={"status": 502}
+        ),
+        lambda module: module.QuarkApiError(
+            "too many requests", code=429, stage="http", diagnostics={"status": 429}
+        ),
+        # 5xx 响应体即使带 login/auth 字样也必须优先判 unavailable
+        lambda module: module.QuarkApiError("upstream login gateway error", code=500, stage="auth"),
+        lambda module: module.QuarkApiError("夸克网盘响应解析失败（非 JSON）", stage="parse"),
+        lambda module: module.QuarkApiError("夸克网盘响应体为空", stage="empty_response"),
+    ],
+)
+def test_check_quark_health_interface_errors_are_unavailable(
+    monkeypatch, error_factory
+) -> None:
+    """405/5xx/429/HTML/网络：判 unavailable，绝不能提示 Cookie 失效。"""
+    module = _load_module()
+
+    def handler(call: Dict[str, Any]) -> Any:
+        raise error_factory(module)
+
+    _install_fake_api(monkeypatch, module, handler)
+    result = _run(module.check_quark_health("__puus=valid"))
+    assert result["ok"] is False
+    assert result["stage"] == "unavailable"
+    assert "接口暂时不可用" in result["message"]
+    assert "登录态已保留" in result["message"]
+    assert "过期" not in result["message"] and "失效" not in result["message"]
+    assert "__puus" not in json.dumps(result, ensure_ascii=False)
+
+
+def test_check_quark_health_405_cooldown_skips_repeated_requests(monkeypatch) -> None:
+    module = _load_module()
+    calls: List[Dict[str, Any]] = []
+
+    def handler(call: Dict[str, Any]) -> Any:
+        calls.append(call)
+        raise module.QuarkApiError(
+            "method not allowed", code=405, stage="http", diagnostics={"status": 405}
+        )
+
+    _install_fake_api(monkeypatch, module, handler)
+    first = _run(module.check_quark_health("__puus=valid"))
+    assert first["stage"] == "unavailable"
+    assert len(calls) == 2  # /member + /account/info 兜底
+
+    second = _run(module.check_quark_health("__puus=valid"))
+    assert second["stage"] == "unavailable"
+    assert "登录态已保留" in second["message"]
+    assert len(calls) == 2, "405 冷却期内不应再发健康检查请求"
+
+
+def test_check_quark_health_member_405_fallback_unavailable_sets_cooldown(monkeypatch) -> None:
+    """首次 /member 405 + 兜底 5xx：仍要记住 405 并设置冷却（此前会丢）。"""
+    module = _load_module()
+    calls: List[Dict[str, Any]] = []
+
+    def handler(call: Dict[str, Any]) -> Any:
+        calls.append(call)
+        if _path(call).endswith("/member"):
+            raise module.QuarkApiError(
+                "method not allowed", code=405, stage="http", diagnostics={"status": 405}
+            )
+        raise module.QuarkApiError(
+            "bad gateway", code=502, stage="http", diagnostics={"status": 502}
+        )
+
+    _install_fake_api(monkeypatch, module, handler)
+    first = _run(module.check_quark_health("__puus=valid"))
+    assert first["stage"] == "unavailable"
+    assert len(calls) == 2  # /member 405 + /account/info 502
+
+    second = _run(module.check_quark_health("__puus=valid"))
+    assert second["stage"] == "unavailable"
+    assert len(calls) == 2, "兜底也失败后应沿用首次 /member 405 的冷却"
+
+
+def test_check_quark_health_member_405_fallback_login_invalid_not_hidden(monkeypatch) -> None:
+    """兜底明确 401 时仍要报 login_invalid，不能被 405 冷却掩盖。"""
+    module = _load_module()
+    calls: List[Dict[str, Any]] = []
+
+    def handler(call: Dict[str, Any]) -> Any:
+        calls.append(call)
+        if _path(call).endswith("/member"):
+            raise module.QuarkApiError(
+                "method not allowed", code=405, stage="http", diagnostics={"status": 405}
+            )
+        raise module.QuarkApiError("登录已失效", code=401, stage="auth")
+
+    _install_fake_api(monkeypatch, module, handler)
+    first = _run(module.check_quark_health("__puus=expired"))
+    assert first["stage"] == "login_invalid"
+    second = _run(module.check_quark_health("__puus=expired"))
+    assert second["stage"] == "login_invalid"
+    assert len(calls) == 4, "兜底明确登录失效时不应进入 405 冷却"

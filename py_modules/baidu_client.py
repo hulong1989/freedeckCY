@@ -338,6 +338,30 @@ async def _fetch_bdstoken_from_home_pages(
     当前可用的首页是 `/disk/main`（实测 200 且包含 bdstoken 字段）；两个都试，
     只有 2xx 且确实解析到非空 token 才采用。
     """
+    # 405 冷却期（与 baidu_qr 共享 _PAN_BLOCKED_UNTIL）：不再访问 pan 首页；
+    # 遇到 405/HTML405 立即记冷却并停止，不再试第二个首页。
+    try:
+        from baidu_qr import (
+            is_pan_405_response as _is_pan_405,
+            note_pan_blocked as _note_blocked,
+            pan_cooldown_remaining as _cooldown_left,
+        )
+    except Exception:  # pragma: no cover - baidu_qr 未打包时降级为不冷却
+        def _cooldown_left() -> float:
+            return 0.0
+
+        def _note_blocked(retry_after: Any = None) -> float:
+            return 0.0
+
+        def _is_pan_405(status: Any, payload: Any = None, text: Any = "") -> bool:
+            try:
+                code = int(status or 0)
+            except Exception:
+                code = 0
+            return code == 405 or ("<html" in str(text or "").lower() and "405" in str(text or ""))
+
+    if float(_cooldown_left() or 0.0) > 0:
+        return ""
     merged_headers = {
         "User-Agent": _UA,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -347,18 +371,33 @@ async def _fetch_bdstoken_from_home_pages(
     for name, value in (headers or {}).items():
         if str(name or "").strip() and str(value or "").strip():
             merged_headers[str(name)] = str(value)
+    saw_405 = False
+    last_retry_after = ""
     for url in _PAN_HOME_PAGES:
         try:
             async with session.get(url, headers=merged_headers) as response:
                 status = int(getattr(response, "status", 0) or 0)
-                if status >= 400:
-                    continue
                 page_text = await response.text()
+                retry_after = ""
+                try:
+                    retry_after = response.headers.get("Retry-After", "")
+                except Exception:
+                    retry_after = ""
         except Exception:
+            continue
+        if _is_pan_405(status, None, page_text):
+            # 保留旧的 /disk/main 405 → /disk/home 兜底（登录页也可能 405）；
+            # 只有两页都没拿到 token 且确实遇过 405，才记冷却。
+            saw_405 = True
+            last_retry_after = retry_after or last_retry_after
+            continue
+        if status >= 400:
             continue
         token = _extract_bdstoken_from_html(page_text)
         if token:
             return token
+    if saw_405:
+        _note_blocked(last_retry_after)
     return ""
 
 
@@ -1923,8 +1962,20 @@ async def delete_baidu_home_file(*, cookie: str, path: str) -> bool:
         return True
 
 
-async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
-    """检查网页百度登录状态、bdstoken 和 /FreedeckTmp 可用性。"""
+async def check_baidu_web_health(cookie: str, *, deep: bool = False) -> Dict[str, Any]:
+    """检查网页百度登录状态；默认只做一次 uinfo 探针，尽量少打 pan 接口。
+
+    WAF 405 规避：
+    - 默认浅检查：只请求 uinfo，成功即返回（不再自动打 template/home/filemetas）；
+    - uinfo 遇 405/HTML405 立刻记录模块级冷却（baidu_qr._PAN_BLOCKED_UNTIL），
+      本次及冷却期内的 health/verify 都不再发请求，返回 unavailable/transient，
+      **不暗示登录失效**（登录态保留）；
+    - ``deep=True``（或 FREEDECK_BAIDU_HEALTH_DEEP=1）才继续 template / bdstoken /
+      转存目录检查；任何 405 都立即停止后续请求并只作 warning。
+
+    返回字段与旧版兼容：ok/stage/message/user/vip_type/checks/tls；405 时额外
+    transient=True。默认浅检查的 bdstoken_ok/tmp_folder_ok 为 False（未检查）。
+    """
     cookie_dict = _parse_cookie_header(cookie)
     has_bduss = _has_bduss(cookie_dict)
     has_stoken = any(str(name).upper().startswith("STOKEN") for name in cookie_dict)
@@ -1943,7 +1994,70 @@ async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
             "vip_type": 0,
             "checks": checks,
         }
-    timeout = aiohttp.ClientTimeout(total=20)
+
+    # 延迟导入 baidu_qr 的 405 冷却/helper（避免 baidu_client 在未打包 baidu_qr 的
+    # 旧 helper 里直接 import 失败；正常插件/新 helper 都有 baidu_qr）。
+    try:
+        from baidu_qr import (
+            PAN_BLOCKED_MESSAGE as _pan_blocked_message,
+            is_pan_405_response as _is_pan_405,
+            note_pan_blocked as _note_blocked,
+            pan_cooldown_remaining as _cooldown_left,
+        )
+    except Exception:  # pragma: no cover - baidu_qr 缺失时的降级实现
+        _pan_blocked_message = "百度接口暂时限流（HTTP405），登录态已保留，请稍后重试"
+
+        def _cooldown_left() -> float:
+            return 0.0
+
+        def _note_blocked(retry_after: Any = None) -> float:
+            return 0.0
+
+        def _is_pan_405(status: Any, payload: Any = None, text: Any = "") -> bool:
+            try:
+                code = int(status or 0)
+            except Exception:
+                code = 0
+            if code == 405:
+                return True
+            if isinstance(payload, dict) and payload:
+                return False
+            lower = str(text or "").lower()
+            return "<html" in lower and ("405" in lower or "not allowed" in lower)
+
+    cooldown_left = float(_cooldown_left() or 0.0)
+    if cooldown_left > 0:
+        checks.append(
+            {
+                "id": "pan_cooldown",
+                "label": "网盘接口",
+                "status": "warn",
+                "detail": f"HTTP405 限流冷却中（约 {int(cooldown_left)}s）",
+            }
+        )
+        return {
+            "ok": False,
+            "stage": "unavailable",
+            "transient": True,
+            "message": _pan_blocked_message,
+            "user": "",
+            "vip_type": 0,
+            "checks": checks,
+            "tls": {},
+        }
+
+    if not deep:
+        try:
+            deep = str(os.environ.get("FREEDECK_BAIDU_HEALTH_DEEP", "") or "").strip().lower() in {
+                "1",
+                "true",
+                "yes",
+                "on",
+            }
+        except Exception:
+            deep = False
+
+    timeout = aiohttp.ClientTimeout(total=12)
     headers = {
         "User-Agent": _UA,
         "Accept": "application/json, text/plain, */*",
@@ -1957,33 +2071,41 @@ async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
 
         async def get_json(url: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
             async with session.get(url, params=params) as response:
-                if response.status == 401:
-                    raise BaiduApiError("百度登录已失效", diagnostics={"stage": "http", "status": 401})
-                if response.status >= 400:
-                    body = await response.text()
-                    payload: Any = None
+                status = int(getattr(response, "status", 0) or 0)
+                body_text = ""
+                try:
+                    body_text = await response.text()
+                except Exception:
+                    body_text = ""
+                payload: Any = None
+                if body_text:
                     try:
-                        payload = json.loads(body)
+                        payload = json.loads(body_text)
                     except Exception:
                         payload = None
-                    diag: Dict[str, Any] = {
-                        "stage": "http",
-                        "status": response.status,
-                        "body_head": body[:200],
-                    }
-                    if isinstance(payload, dict):
-                        diag["payload"] = payload
-                        errno_value = payload.get("errno")
-                        if errno_value is not None:
-                            raise BaiduApiError(
-                                f"百度接口 errno={errno_value}", diagnostics=diag
-                            )
-                    raise BaiduApiError(
-                        f"百度接口 HTTP {response.status}",
-                        diagnostics=diag,
-                    )
-                payload = await response.json(content_type=None)
-                return payload if isinstance(payload, dict) else {}
+                if not isinstance(payload, dict):
+                    try:
+                        payload = await response.json(content_type=None)
+                    except Exception:
+                        payload = None
+                diag: Dict[str, Any] = {
+                    "stage": "http",
+                    "status": status,
+                    "body_head": body_text[:200],
+                }
+                if isinstance(payload, dict):
+                    diag["payload"] = payload
+                if status == 401:
+                    raise BaiduApiError("百度登录已失效", diagnostics=diag)
+                if status >= 400:
+                    if isinstance(payload, dict) and payload.get("errno") is not None:
+                        raise BaiduApiError(
+                            f"百度接口 errno={payload.get('errno')}", diagnostics=diag
+                        )
+                    raise BaiduApiError(f"百度接口 HTTP {status}", diagnostics=diag)
+                if not isinstance(payload, dict):
+                    raise BaiduApiError("百度接口返回非 JSON 响应", diagnostics=diag)
+                return payload
 
         try:
             user_payload = await get_json("https://pan.baidu.com/rest/2.0/xpan/nas", {"method": "uinfo"})
@@ -1991,6 +2113,23 @@ async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
             diag = getattr(exc, "diagnostics", {}) or {}
             payload = diag.get("payload") if isinstance(diag, dict) else None
             http_status = int(diag.get("status", 0) or 0) if isinstance(diag, dict) else 0
+            body_head = str(diag.get("body_head") or "") if isinstance(diag, dict) else ""
+            if _is_pan_405(http_status, payload, body_head):
+                _note_blocked(diag.get("retry_after") if isinstance(diag, dict) else "")
+                checks.append(
+                    {"id": "user", "label": "账号信息", "status": "warn", "detail": "HTTP405 限流"}
+                )
+                return {
+                    "ok": False,
+                    "stage": "unavailable",
+                    "transient": True,
+                    "message": _pan_blocked_message,
+                    "user": "",
+                    "vip_type": 0,
+                    "checks": checks,
+                    "tls": tls_diag,
+                    "context": diag,
+                }
             if isinstance(payload, dict) and payload.get("errno") is not None:
                 try:
                     failure_errno = int(payload.get("errno"))
@@ -2009,6 +2148,7 @@ async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
             return {
                 "ok": False,
                 "stage": stage,
+                "transient": stage == "unavailable",
                 "message": message,
                 "user": "",
                 "vip_type": 0,
@@ -2042,7 +2182,31 @@ async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
         vip_type = int(user_payload.get("vip_type", 0) or 0)
         checks.append({"id": "user", "label": "账号信息", "status": "ok", "detail": user_name or "已登录"})
 
+        if not deep:
+            # 默认只打这一个探针：成功即认为登录有效，不继续 template/list/home。
+            message = (
+                "百度登录正常（已通过账号信息校验；未检查 bdstoken/转存目录）"
+                if has_stoken
+                else "登录可用，但缺少 STOKEN；转存失败时请重新扫码"
+            )
+            return {
+                "ok": True,
+                "stage": "ok",
+                "message": message,
+                "user": user_name,
+                "vip_type": vip_type,
+                "bdstoken_ok": False,
+                "tmp_folder_ok": False,
+                "checks": checks,
+                "tls": tls_diag,
+                "shallow": True,
+            }
+
+        # ---- deep（手动/排障可选）：template → 首页 bdstoken 兜底 → 转存目录 ----
         token_error = ""
+        token_errno = 0
+        bdstoken = ""
+        token_blocked = False
         try:
             token_payload = await get_json(
                 "https://pan.baidu.com/api/gettemplatevariable",
@@ -2057,11 +2221,42 @@ async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
             token_result = token_payload.get("result")
             bdstoken = str(token_result.get("bdstoken") or "").strip() if isinstance(token_result, dict) else ""
         except BaiduApiError as exc:
-            token_errno = -1
-            bdstoken = ""
-            token_error = str(exc)
-        if not bdstoken:
-            # 与下载/清理链路一致：gettemplatevariable 偶发失败时用首页 HTML 兜底。
+            diag = getattr(exc, "diagnostics", {}) or {}
+            payload = diag.get("payload") if isinstance(diag, dict) else None
+            http_status = int(diag.get("status", 0) or 0) if isinstance(diag, dict) else 0
+            body_head = str(diag.get("body_head") or "") if isinstance(diag, dict) else ""
+            if _is_pan_405(http_status, payload, body_head):
+                _note_blocked(diag.get("retry_after") if isinstance(diag, dict) else "")
+                token_blocked = True
+                token_errno = 405
+                token_error = _pan_blocked_message
+            elif isinstance(payload, dict) and payload.get("errno") is not None:
+                try:
+                    token_errno = int(payload.get("errno"))
+                except Exception:
+                    token_errno = -1
+                token_error = str(exc)
+            else:
+                token_errno = -1
+                token_error = str(exc)
+        if token_blocked:
+            checks.append(
+                {"id": "bdstoken", "label": "bdstoken", "status": "warn", "detail": _pan_blocked_message}
+            )
+            return {
+                "ok": True,
+                "stage": "ok",
+                "transient": True,
+                "message": "百度登录正常；bdstoken 检查遇百度接口限流（HTTP405），登录态已保留，请稍后重试",
+                "user": user_name,
+                "vip_type": vip_type,
+                "bdstoken_ok": False,
+                "tmp_folder_ok": False,
+                "checks": checks,
+                "tls": tls_diag,
+            }
+        if not bdstoken and token_errno == 0:
+            # 与下载/清理链路一致：仅 template 正常空 result 时用首页 HTML 兜底。
             fallback_token = await _fetch_bdstoken_from_home_pages(session)
             if fallback_token:
                 bdstoken = fallback_token
@@ -2077,6 +2272,7 @@ async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
             })
 
         tmp_folder_ok = False
+        folder_blocked = False
         try:
             folder_payload = await get_json(
                 "https://pan.baidu.com/api/filemetas",
@@ -2091,7 +2287,18 @@ async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
                 "detail": "可访问 /FreedeckTmp" if tmp_folder_ok else f"目录不存在或不可访问 errno={folder_errno}（首次下载会自动创建）",
             })
         except BaiduApiError as exc:
-            checks.append({"id": "tmp_folder", "label": "转存目录", "status": "warn", "detail": str(exc)})
+            diag = getattr(exc, "diagnostics", {}) or {}
+            payload = diag.get("payload") if isinstance(diag, dict) else None
+            http_status = int(diag.get("status", 0) or 0) if isinstance(diag, dict) else 0
+            body_head = str(diag.get("body_head") or "") if isinstance(diag, dict) else ""
+            if _is_pan_405(http_status, payload, body_head):
+                _note_blocked(diag.get("retry_after") if isinstance(diag, dict) else "")
+                folder_blocked = True
+                checks.append(
+                    {"id": "tmp_folder", "label": "转存目录", "status": "warn", "detail": _pan_blocked_message}
+                )
+            else:
+                checks.append({"id": "tmp_folder", "label": "转存目录", "status": "warn", "detail": str(exc)})
 
     stoken_invalid = user_errno == 0 and token_errno == -6
     if stoken_invalid:
@@ -2104,6 +2311,8 @@ async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
     login_ok = bool(bdstoken) and user_errno == 0 and not stoken_invalid
     if stoken_invalid:
         message = "百度登录 BDUSS 有效，但网盘 STOKEN 无效（errno=-6，可能拿到 passport 域值）；转存/列目录会失败，请重新扫码登录"
+    elif folder_blocked and login_ok:
+        message = "百度登录正常；转存目录检查遇百度接口限流（HTTP405），登录态已保留，请稍后重试"
     elif not login_ok and user_errno == 0 and token_errno == -1:
         message = "百度登录有效，但获取 bdstoken 失败（接口暂时不可用），请稍后重试检查"
     elif not login_ok:
@@ -2114,9 +2323,19 @@ async def check_baidu_web_health(cookie: str) -> Dict[str, Any]:
         message = "登录正常；/FreedeckTmp 尚未创建，首次下载会自动创建"
     else:
         message = "百度登录正常，转存目录可用"
+    final_stage = (
+        "ok"
+        if login_ok
+        else (
+            "stoken_invalid"
+            if stoken_invalid
+            else ("unavailable" if user_errno == 0 and token_errno == -1 else "login_invalid")
+        )
+    )
     return {
         "ok": login_ok,
-        "stage": "ok" if login_ok else ("stoken_invalid" if stoken_invalid else ("unavailable" if user_errno == 0 and token_errno == -1 else "login_invalid")),
+        "stage": final_stage,
+        "transient": bool(folder_blocked or final_stage == "unavailable"),
         "message": message,
         "user": user_name,
         "vip_type": vip_type,

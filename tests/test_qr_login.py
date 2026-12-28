@@ -17,6 +17,8 @@ import asyncio
 import base64
 import json
 import logging
+import struct
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -28,6 +30,7 @@ from qr_login import (
     QrLoginError,
     QuarkQrSession,
     XunleiQrSession,
+    build_qr_png_data_uri,
     build_qr_svg_data_uri,
     build_quark_qr_content,
     build_xunlei_qr_content,
@@ -122,6 +125,84 @@ def test_qr_svg_data_uri_is_valid_svg():
 def test_qr_svg_rejects_empty_content():
     with pytest.raises(QrLoginError):
         build_qr_svg_data_uri("  ")
+
+
+def _decode_png_data_uri(uri: str):
+    """解出 PNG 的基本头/像素（校验签名、CRC、IHDR/IDAT/IEND）。"""
+    assert uri.startswith("data:image/png;base64,")
+    raw = base64.b64decode(uri.split(",", 1)[1])
+    assert raw.startswith(b"\x89PNG\r\n\x1a\n")
+    pos = 8
+    chunks = []
+    width = height = bit_depth = color_type = 0
+    idat = b""
+    while pos < len(raw):
+        length = struct.unpack(">I", raw[pos : pos + 4])[0]
+        tag = raw[pos + 4 : pos + 8]
+        data = raw[pos + 8 : pos + 8 + length]
+        crc = struct.unpack(">I", raw[pos + 8 + length : pos + 12 + length])[0]
+        assert crc == (zlib.crc32(tag + data) & 0xFFFFFFFF)
+        chunks.append(tag)
+        if tag == b"IHDR":
+            width, height, bit_depth, color_type, _comp, _filt, _inter = struct.unpack(
+                ">IIBBBBB", data
+            )
+        elif tag == b"IDAT":
+            idat += data
+        pos += 12 + length
+    assert chunks[0] == b"IHDR" and chunks[-1] == b"IEND"
+    return width, height, bit_depth, color_type, zlib.decompress(idat)
+
+
+def test_qr_png_data_uri_is_valid_png_and_matches_matrix():
+    import qrcode
+
+    content = "https://example.com/login?token=abc"
+    uri = build_qr_png_data_uri(content)
+    width, height, bit_depth, color_type, raw = _decode_png_data_uri(uri)
+    assert (bit_depth, color_type) == (8, 0), "应为 8-bit 灰度 PNG"
+    box = qr_login.QR_PNG_BOX_SIZE
+    assert width == height and width % box == 0
+    assert len(raw) == height * (1 + width)
+    rows = []
+    for y in range(height):
+        start = y * (1 + width)
+        assert raw[start] == 0, "每行 filter type 应为 0"
+        rows.append(raw[start + 1 : start + 1 + width])
+
+    qr = qrcode.QRCode(
+        version=None,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=box,
+        border=qr_login.QR_PNG_BORDER,
+    )
+    qr.add_data(content)
+    qr.make(fit=True)
+    matrix = qr.get_matrix()
+    assert width == len(matrix[0]) * box
+    assert height == len(matrix) * box
+    for my, module_row in enumerate(matrix):
+        for mx, dark in enumerate(module_row):
+            for y in (my * box, my * box + box - 1):
+                for x in (mx * box, mx * box + box - 1):
+                    assert (rows[y][x] == 0) is bool(dark)
+    # 相同内容 → 稳定 PNG data URI
+    assert uri == build_qr_png_data_uri(content)
+
+
+def test_qr_png_rejects_empty_content():
+    with pytest.raises(QrLoginError):
+        build_qr_png_data_uri("  ")
+
+
+def test_qr_image_builder_keeps_png_when_svg_fails(monkeypatch):
+    def _boom(content):
+        raise QrLoginError("svg unavailable")
+
+    monkeypatch.setattr(qr_login, "build_qr_svg_data_uri", _boom)
+    svg, png = qr_login._build_qr_images("https://example.com/login?token=abc")
+    assert svg == ""
+    assert png.startswith("data:image/png;base64,")
 
 
 def test_vendored_qrcode_is_used_and_has_no_pillow_backend():
@@ -326,13 +407,12 @@ def test_parse_quark_ticket_unknown_status_is_failed_and_redacted():
 
 
 def _quark_exchange_responses(account: str = "Alice"):
-    """换票完整成功路径：uop 首页 → pan 首页 → account/info → login_method → flush → config。"""
+    """换票成功路径：uop 首页 → pan 首页 → account/info → login_method → flush。"""
     return [
         (200, {}, ""),
         (200, {}, ""),
         (200, {"success": True, "code": "OK", "data": {"nickname": account}}, ""),
         (200, {}, ""),
-        (200, {"status": 200, "code": 0, "data": {}}, ""),
         (200, {"status": 200, "code": 0, "data": {}}, ""),
     ]
 
@@ -360,6 +440,7 @@ def test_quark_session_start_returns_svg_and_no_token_leak():
     assert status["provider"] == "quark"
     assert status["stage"] == "waiting"
     assert status["qr_svg"].startswith("data:image/svg+xml;base64,")
+    assert status["qr_data_url"].startswith("data:image/png;base64,")
     assert status["expires_at"] == 1180
     assert 1.5 <= status["poll_interval"] <= 2.0
     dumped = json.dumps(status, ensure_ascii=False)
@@ -371,6 +452,29 @@ def test_quark_session_start_returns_svg_and_no_token_leak():
     assert call["params"]["client_id"] == "532"
     assert call["params"]["v"] == "1.2"
     assert call["params"]["request_id"]
+
+
+def test_quark_session_svg_and_png_encode_same_qr_content(monkeypatch):
+    captured = {"svg": [], "png": []}
+
+    def fake_svg(content):
+        captured["svg"].append(content)
+        return "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="
+
+    def fake_png(content):
+        captured["png"].append(content)
+        return "data:image/png;base64,iVBORw0KGgo="
+
+    monkeypatch.setattr(qr_login, "build_qr_svg_data_uri", fake_svg)
+    monkeypatch.setattr(qr_login, "build_qr_png_data_uri", fake_png)
+    http = _quark_http()
+    session = QuarkQrSession(http=http, clock=lambda: 1000.0)
+    status = asyncio.run(session.start())
+    assert status["qr_svg"].startswith("data:image/svg+xml;base64,")
+    assert status["qr_data_url"].startswith("data:image/png;base64,")
+    expected = build_quark_qr_content("token/1")
+    assert captured["svg"] == [expected]
+    assert captured["png"] == [expected]
 
 
 def test_quark_session_waiting_then_success_saves_credentials_once():
@@ -393,13 +497,14 @@ def test_quark_session_waiting_then_success_saves_credentials_once():
     assert session.take_credentials() == {}
     # 换 Cookie 走同一个 aiohttp session（假对象）的夸克全链路 cookie 合并
     assert any(call["method"] == "QUARK_COOKIE" for call in http.calls)
-    # 换票必须走完整流程：account/info → login_method → drive flush → drive config
+    # 换票成功只依赖 account/info → login_method → drive flush；capability 默认跳过
     urls = [str(call.get("url") or "") for call in http.calls]
     assert qr_login.QUARK_ACCOUNT_URL in urls
     assert qr_login.QUARK_LOGIN_METHOD_URL in urls
     assert qr_login.QUARK_DRIVE_FLUSH_URL in urls
-    assert qr_login.QUARK_DRIVE_CONFIG_URL in urls
-    assert urls.index(qr_login.QUARK_ACCOUNT_URL) < urls.index(qr_login.QUARK_DRIVE_CONFIG_URL)
+    assert qr_login.QUARK_DRIVE_CONFIG_URL not in urls
+    assert qr_login.QUARK_DRIVE_FILE_SORT_URL not in urls
+    assert urls.index(qr_login.QUARK_ACCOUNT_URL) < urls.index(qr_login.QUARK_DRIVE_FLUSH_URL)
 
 
 def test_quark_session_scanned_then_confirmed_keeps_polling():
@@ -526,21 +631,17 @@ def test_quark_session_network_error_is_redacted(caplog):
     assert "<redacted>" in result["message"]
 
 
-def test_quark_session_missing_cookie_is_failure():
-    http = FakeHttp(
-        [
-            (200, {"status": 2000000, "data": {"members": {"token": "tok"}}}, ""),
-            (200, {"status": 2000000, "data": {"members": {"service_ticket": "tk"}}}, ""),
-            *_quark_exchange_responses("Alice"),
-        ],
-        cookies="",
-    )
+def test_quark_session_missing_cookie_retries_flush_once_then_fails():
+    http = _quark_http(ticket_status=2000000, cookies="")
+    http.responses.append((200, {}, ""))  # 重试 flush 的响应
     session = QuarkQrSession(http=http, clock=lambda: 1000.0)
     asyncio.run(session.start())
     result = asyncio.run(session.poll())
     assert result["stage"] == "failed"
     assert "Cookie" in result["message"]
     assert session.take_credentials() == {}
+    flush_calls = [call for call in http.calls if call["url"] == qr_login.QUARK_DRIVE_FLUSH_URL]
+    assert len(flush_calls) == 2
 
 
 def test_quark_session_invalid_ticket_is_failure_even_with_ctoken_cookie():
@@ -560,8 +661,6 @@ def test_quark_session_invalid_ticket_is_failure_even_with_ctoken_cookie():
             },
             "",
         ),
-        (200, {"status": 200, "code": 0, "data": {}}, ""),
-        (200, {"status": 200, "code": 0, "data": {}}, ""),
     ]
     http = FakeHttp(responses, cookies="ctoken=only-non-login")
     session = QuarkQrSession(http=http, clock=lambda: 1000.0)
@@ -573,52 +672,210 @@ def test_quark_session_invalid_ticket_is_failure_even_with_ctoken_cookie():
     assert session.take_credentials() == {}
     urls = [str(call.get("url") or "") for call in http.calls]
     assert qr_login.QUARK_DRIVE_CONFIG_URL not in urls
+    assert qr_login.QUARK_DRIVE_FILE_SORT_URL not in urls
+    assert qr_login.QUARK_DRIVE_FLUSH_URL not in urls
 
 
-def test_quark_session_missing_puus_after_exchange_is_failure():
-    """即使 config 通过，缺 __puus 也不能存成登录成功（下载会 401）。"""
+@pytest.mark.parametrize(
+    ("account_response", "expected_message"),
+    [
+        ((200, {}, ""), "为空或不是 JSON"),
+        ((200, {}, "{}"), "为空或不是 JSON"),
+        (
+            (200, {"data": {"nickname": "Alice"}}, '{"data":{"nickname":"Alice"}}'),
+            "缺少成功标记",
+        ),
+        ((200, {}, "<html><body>gateway error</body></html>"), "为空或不是 JSON"),
+        (
+            (
+                200,
+                {"success": True, "code": "OK", "data": {"nickname": "Alice"}},
+                "<html><body>gateway error</body></html>",
+            ),
+            "为空或不是 JSON",
+        ),
+    ],
+    ids=["empty-body", "empty-object", "missing-success", "html", "html-with-success-payload"],
+)
+def test_quark_session_account_info_requires_explicit_success(account_response, expected_message):
+    """account/info 空响应/{} /HTML/缺成功标记：不能因已有 __puus 而 fail-open 成 success。"""
+    http = FakeHttp(
+        [
+            (200, {"status": 2000000, "data": {"members": {"token": "token/1"}}}, ""),
+            (200, {"status": 2000000, "data": {"members": {"service_ticket": "ticket-1"}}}, ""),
+            (200, {}, ""),  # uop home
+            (200, {}, ""),  # pan home
+            account_response,
+            (200, {}, ""),  # 旧 fail-open 代码会继续走 login_method
+            (200, {}, ""),  # 旧 fail-open 代码会继续走 flush
+        ],
+        cookies="__pus=pus-secret; __puus=puus-secret; ctoken=x",
+    )
+    session = QuarkQrSession(http=http, clock=lambda: 1000.0)
+    asyncio.run(session.start())
+    result = asyncio.run(session.poll())
+    assert result["stage"] == "failed"
+    assert expected_message in result["message"]
+    assert result["qr_svg"] == "" and result["qr_data_url"] == ""
+    assert session.take_credentials() == {}
+    urls = [str(call.get("url") or "") for call in http.calls]
+    assert qr_login.QUARK_LOGIN_METHOD_URL not in urls
+    assert qr_login.QUARK_DRIVE_FLUSH_URL not in urls
+    assert qr_login.QUARK_DRIVE_CONFIG_URL not in urls
+
+
+def test_quark_account_failure_requires_non_empty_explicit_success():
+    assert qr_login._quark_account_failure({}) != ""
+    assert qr_login._quark_account_failure({"data": {"nickname": "Alice"}}) != ""
+    assert qr_login._quark_account_failure({"success": False}) != ""
+    assert qr_login._quark_account_failure({"status": 500, "code": 0}) != ""
+    assert qr_login._quark_account_failure({"status": 200, "code": 31001}) != ""
+    assert qr_login._quark_account_failure({"success": True}, "<html>gateway</html>") != ""
+    assert qr_login._quark_account_failure({"success": True}) == ""
+    assert qr_login._quark_account_failure({"status": 200, "code": 0}) == ""
+    assert qr_login._quark_account_failure({"code": "OK", "data": {}}) == ""
+
+
+def test_quark_session_success_with_empty_account_display_name():
+    """account/info 明确成功但无昵称：允许空账号显示名，仍必须拿到非空 __puus。"""
+    payload = {"success": True, "code": "OK", "data": {}}
+    http = FakeHttp(
+        [
+            (200, {"status": 2000000, "data": {"members": {"token": "token/1"}}}, ""),
+            (200, {"status": 2000000, "data": {"members": {"service_ticket": "ticket-1"}}}, ""),
+            (200, {}, ""),
+            (200, {}, ""),
+            (200, payload, json.dumps(payload)),
+            (200, {}, ""),  # login_method
+            (200, {}, ""),  # flush
+        ],
+        cookies="__pus=pus-secret; __puus=puus-secret",
+    )
+    session = QuarkQrSession(http=http, clock=lambda: 1000.0)
+    asyncio.run(session.start())
+    result = asyncio.run(session.poll())
+    assert result["stage"] == "success"
+    assert result["account"] == ""
+    credentials = session.take_credentials()
+    assert credentials["user_account"] == ""
+    assert "__puus=puus-secret" in credentials["cookie"]
+
+
+@pytest.mark.parametrize(
+    "account_payload",
+    [
+        {"success": True, "data": {"nickname": "Alice"}},
+        {"status": 200, "code": 0, "data": {"nickname": "Alice"}},
+        {"code": "OK", "data": {"nickname": "Alice"}},
+    ],
+    ids=["success-flag", "status-code", "code-ok"],
+)
+def test_quark_session_account_info_accepts_explicit_success_markers(account_payload):
+    http = FakeHttp(
+        [
+            (200, {"status": 2000000, "data": {"members": {"token": "token/1"}}}, ""),
+            (200, {"status": 2000000, "data": {"members": {"service_ticket": "ticket-1"}}}, ""),
+            (200, {}, ""),
+            (200, {}, ""),
+            (200, account_payload, json.dumps(account_payload)),
+            (200, {}, ""),
+            (200, {}, ""),
+        ],
+        cookies="__pus=pus-secret; __puus=puus-secret",
+    )
+    session = QuarkQrSession(http=http, clock=lambda: 1000.0)
+    asyncio.run(session.start())
+    result = asyncio.run(session.poll())
+    assert result["stage"] == "success"
+    assert result["account"] == "Alice"
+
+
+def test_quark_session_missing_puus_retries_flush_once_then_fails():
+    """flush 后仍缺 __puus：只重试一次 flush，仍缺则失败（不存半截 Cookie）。"""
     http = _quark_http(ticket_status=2000000, cookies="__pus=only-pus; ctoken=x")
+    http.responses.append((200, {}, ""))  # 重试 flush 的响应
     session = QuarkQrSession(http=http, clock=lambda: 1000.0)
     asyncio.run(session.start())
     result = asyncio.run(session.poll())
     assert result["stage"] == "failed"
     assert "__puus" in result["message"]
     assert session.take_credentials() == {}
+    flush_calls = [call for call in http.calls if call["url"] == qr_login.QUARK_DRIVE_FLUSH_URL]
+    assert len(flush_calls) == 2
 
 
-def test_quark_session_config_rejected_is_failure():
-    responses = [
-        (200, {"status": 2000000, "data": {"members": {"token": "tok"}}}, ""),
-        (200, {"status": 2000000, "data": {"members": {"service_ticket": "tk"}}}, ""),
-        *_quark_exchange_responses("Alice")[:5],
-        (401, {"status": 401, "code": 31001, "message": "require login [guest]"}, "unauthorized"),
-        (401, {"status": 401, "code": 31001, "message": "require login [guest]"}, "unauthorized"),
-    ]
-    http = FakeHttp(responses, cookies="__pus=pus; __puus=puus")
+def test_quark_session_flush_retry_recovers_when_puus_arrives_late():
+    class _FlushRetryHttp(FakeHttp):
+        def __init__(self, responses, cookies=""):
+            super().__init__(responses, cookies=cookies)
+            self.flush_calls = 0
+
+        async def request_json(self, method, url, *, params=None, payload=None, headers=None):
+            result = await super().request_json(
+                method, url, params=params, payload=payload, headers=headers
+            )
+            if url == qr_login.QUARK_DRIVE_FLUSH_URL:
+                self.flush_calls += 1
+                if self.flush_calls >= 2:
+                    self.cookies = "__pus=pus; __puus=puus-from-retry"
+            return result
+
+    http = _FlushRetryHttp(
+        [
+            (200, {"status": 2000000, "data": {"members": {"token": "token/1"}}}, ""),
+            (200, {"status": 2000000, "data": {"members": {"service_ticket": "ticket-1"}}}, ""),
+            *_quark_exchange_responses("Alice"),
+            (200, {}, ""),
+        ],
+        cookies="__pus=only-pus; ctoken=x",
+    )
     session = QuarkQrSession(http=http, clock=lambda: 1000.0)
     asyncio.run(session.start())
     result = asyncio.run(session.poll())
-    assert result["stage"] == "failed"
-    assert "校验" in result["message"]
-    assert session.take_credentials() == {}
+    assert result["stage"] == "success"
+    assert http.flush_calls == 2
+    assert session.take_credentials()["cookie"] == "__pus=pus; __puus=puus-from-retry"
+
+
+def test_quark_session_capability_failure_is_non_blocking_when_enabled(monkeypatch):
+    """可选能力诊断失败只 warning，绝不阻塞已经拿到 __puus 的扫码成功。"""
+    warnings = []
+    monkeypatch.setattr(
+        qr_login._LOGGER,
+        "warning",
+        lambda msg, *args, **kwargs: warnings.append(str(msg) % args if args else str(msg)),
+    )
+    monkeypatch.setenv(qr_login.QUARK_QR_CAPABILITY_CHECK_ENV, "1")
+    http = _quark_http(ticket_status=2000000, ticket="ticket-1")
+    http.responses.extend(
+        [
+            (401, {"status": 401, "code": 31001, "message": "require login [guest]"}, "unauthorized"),
+            (401, {"status": 401, "code": 31001, "message": "require login [guest]"}, "unauthorized"),
+        ]
+    )
+    session = QuarkQrSession(http=http, clock=lambda: 1000.0)
+    asyncio.run(session.start())
+    result = asyncio.run(session.poll())
+    assert result["stage"] == "success"
+    assert any("capability diagnostic failed (ignored)" in item for item in warnings)
     urls = [call.get("url") for call in http.calls]
     assert qr_login.QUARK_DRIVE_CONFIG_URL in urls
     assert qr_login.QUARK_DRIVE_FILE_SORT_URL in urls
     assert urls.index(qr_login.QUARK_DRIVE_CONFIG_URL) < urls.index(
         qr_login.QUARK_DRIVE_FILE_SORT_URL
     )
+    assert "__puus=puus-secret" in session.take_credentials()["cookie"]
 
 
-def test_quark_session_config_failure_falls_back_to_file_sort_capability_check():
-    """config 端点失败/改版时，用最小 file/sort 列表再验一次 Cookie 能力。"""
+def test_quark_session_capability_diagnostic_falls_back_to_file_sort(monkeypatch):
+    """可选诊断：config 失败时 file/sort 成功即认为能力诊断通过。"""
+    monkeypatch.setenv(qr_login.QUARK_QR_CAPABILITY_CHECK_ENV, "1")
     http = _quark_http(ticket_status=2000000, ticket="ticket-1")
-    http.responses[-1] = (
-        401,
-        {"status": 401, "code": 31001, "message": "require login [guest]"},
-        "unauthorized",
-    )
-    http.responses.append(
-        (200, {"status": 200, "code": 0, "data": {"list": [], "total": 0}}, "")
+    http.responses.extend(
+        [
+            (401, {"status": 401, "code": 31001, "message": "require login [guest]"}, "unauthorized"),
+            (200, {"status": 200, "code": 0, "data": {"list": [], "total": 0}}, ""),
+        ]
     )
     session = QuarkQrSession(http=http, clock=lambda: 1000.0)
     asyncio.run(session.start())
@@ -633,6 +890,21 @@ def test_quark_session_config_failure_falls_back_to_file_sort_capability_check()
     assert sort_call["params"]["_size"] == 1
     credentials = session.take_credentials()
     assert "__puus=puus-secret" in credentials["cookie"]
+
+
+def test_quark_session_exchange_budget_is_bounded(monkeypatch):
+    assert 0 < qr_login.QUARK_QR_EXCHANGE_BUDGET_SECONDS <= 20
+    session = QuarkQrSession(http=FakeHttp([]), clock=lambda: 1000.0)
+
+    async def _slow_exchange(ticket):
+        await asyncio.sleep(1)
+        return {"cookie": "x", "user_account": "x"}
+
+    monkeypatch.setattr(session, "_exchange_login", _slow_exchange)
+    monkeypatch.setattr(qr_login, "QUARK_QR_EXCHANGE_BUDGET_SECONDS", 0.05)
+    with pytest.raises(QrLoginError) as excinfo:
+        asyncio.run(session._complete_login("ticket-1"))
+    assert "超时" in str(excinfo.value)
 
 
 def test_quark_session_cancel_closes_http():
@@ -801,6 +1073,7 @@ def test_xunlei_session_start_returns_svg_and_no_device_code_leak():
     assert status["provider"] == "xunlei"
     assert status["stage"] == "waiting"
     assert status["qr_svg"].startswith("data:image/svg+xml;base64,")
+    assert status["qr_data_url"].startswith("data:image/png;base64,")
     assert status["expires_at"] == 2300
     assert "dev/secret" not in json.dumps(status, ensure_ascii=False)
     call = http.calls[0]
@@ -819,13 +1092,20 @@ def test_xunlei_session_default_qr_content_uses_v3_wrapper(monkeypatch):
         captured["content"] = content
         return "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="
 
+    def fake_png(content):
+        captured["png_content"] = content
+        return "data:image/png;base64,iVBORw0KGgo="
+
     monkeypatch.setattr(qr_login, "build_qr_svg_data_uri", fake_svg)
+    monkeypatch.setattr(qr_login, "build_qr_png_data_uri", fake_png)
     http = _xunlei_http()
     session = XunleiQrSession(http=http, clock=lambda: 2000.0)
     result = asyncio.run(session.start())
     assert result["stage"] == "waiting"
     assert captured["content"].startswith(qr_login.XUNLEI_QR_URL + "?redirect_uri=")
     assert "https%3A%2F%2Fpan.xunlei.com%2Fqr%3Fcode%3Dabc" in captured["content"]
+    assert captured["png_content"] == captured["content"]
+    assert result["qr_data_url"].startswith("data:image/png;base64,")
 
 
 def test_xunlei_session_uses_verification_url_qrcode_directly(monkeypatch):
@@ -1081,6 +1361,25 @@ def test_xunlei_qr_token_reaches_pan_files_health_probe(monkeypatch):
 # ---------------------------------------------------------------------------
 # login_flow：RPC 方法写 store（用假 session 覆盖网络层）
 # ---------------------------------------------------------------------------
+
+
+def test_login_flow_qr_public_payload_keeps_png_fallback_without_credentials():
+    payload = login_flow._qr_public_payload(
+        {
+            "provider": "quark",
+            "stage": "waiting",
+            "message": "请扫码",
+            "qr_svg": "data:image/svg+xml;base64,AA==",
+            "qr_data_url": "data:image/png;base64,AA==",
+            "account": "",
+            "expires_at": 123,
+            "cookie": "SECRET-COOKIE",
+            "token": "SECRET-TOKEN",
+        }
+    )
+    assert payload["qr_svg"] == "data:image/svg+xml;base64,AA=="
+    assert payload["qr_data_url"] == "data:image/png;base64,AA=="
+    assert "cookie" not in payload and "token" not in payload
 
 
 class _FakeQuarkSession:

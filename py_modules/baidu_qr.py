@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import html
 import http.cookiejar
 import json
@@ -11,12 +12,14 @@ import os
 import random
 import re
 import ssl
+import struct
 import time
 import urllib.error
 import urllib.request
 import uuid
+import zlib
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 import aiohttp
 from yarl import URL
@@ -56,6 +59,21 @@ PAN_VERIFY_TOTAL_BUDGET_SECONDS = 20.0
 PAN_VERIFY_OUTER_TIMEOUT_SECONDS = 22.0
 PAN_VERIFY_UINFO_ATTEMPTS = 2
 PAN_VERIFY_LIST_ATTEMPTS = 1
+
+# 扫码确认后的在线验活默认关闭（WAF/405 风险）：只有显式设置该 env 才执行一次短验活；
+# 失败只作 warning，绝不阻塞登录成功。也兼容 FREEDECK_BAIDU_LOGIN_VERIFY。
+BAIDU_VERIFY_ENV = "FREEDECK_BAIDU_VERIFY"
+_BAIDU_VERIFY_ENV_ALIASES = (BAIDU_VERIFY_ENV, "FREEDECK_BAIDU_LOGIN_VERIFY")
+
+# pan 接口 405 冷却：一旦 uinfo/template/list 遇到 HTTP405/HTML405，冷却期内不再发请求。
+PAN_BLOCKED_COOLDOWN_SECONDS = 90.0
+_PAN_BLOCKED_UNTIL = 0.0
+_PAN_BLOCKED_MESSAGE = "百度接口暂时限流（HTTP405），登录态已保留，请稍后重试"
+
+# 扫码内容与本地二维码兜底：按 sign 短期记忆 qr_content，供 fetch_qr_image 失败时本地出码。
+QR_CONTENT_TTL_SECONDS = 300
+_QR_CONTENT_BY_SIGN: Dict[str, Tuple[str, float]] = {}
+_QR_LAST_CONTENT: Tuple[str, float] = ("", 0.0)
 
 _PAN_COOKIE_KEEP = {
     "STOKEN",
@@ -481,6 +499,252 @@ def _is_cert_failure(exc: BaseException) -> bool:
     )
 
 
+def baidu_login_verify_enabled() -> bool:
+    """扫码确认后的在线验活是否开启（默认关闭，避免登录后连续打 pan 接口触发 405）。"""
+    for name in _BAIDU_VERIFY_ENV_ALIASES:
+        raw = str(os.environ.get(name, "") or "").strip().lower()
+        if raw in _TRUTHY_VALUES:
+            return True
+    return False
+
+
+def _retry_after_seconds(value: Any) -> float:
+    text = str(value or "").strip()
+    if not text:
+        return 0.0
+    try:
+        return max(0.0, float(text))
+    except Exception:
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+
+        parsed = parsedate_to_datetime(text)
+        if parsed is not None:
+            return max(0.0, parsed.timestamp() - time.time())
+    except Exception:
+        pass
+    return 0.0
+
+
+def _note_pan_blocked(retry_after: Any = None) -> float:
+    """记录 pan 接口 405 冷却（默认 90s，可按 Retry-After，10–900s）。"""
+    global _PAN_BLOCKED_UNTIL
+    seconds = _retry_after_seconds(retry_after)
+    if seconds <= 0:
+        seconds = PAN_BLOCKED_COOLDOWN_SECONDS
+    seconds = min(max(float(seconds), 10.0), 900.0)
+    target = time.time() + seconds
+    if target > _PAN_BLOCKED_UNTIL:
+        _PAN_BLOCKED_UNTIL = target
+    return seconds
+
+
+def _pan_cooldown_remaining() -> float:
+    return max(0.0, _PAN_BLOCKED_UNTIL - time.time())
+
+
+def _is_pan_405_response(status: Any, payload: Any = None, text: Any = "") -> bool:
+    """HTTP 405 或 WAF 返回的 HTML 405（有时被包成 200/其它状态）。"""
+    try:
+        code = int(status or 0)
+    except Exception:
+        code = 0
+    if code == 405:
+        return True
+    if isinstance(payload, Mapping) and payload:
+        return False
+    lower = str(text or "").lower()
+    return "<html" in lower and ("405" in lower or "not allowed" in lower)
+
+
+def _pan_unavailable_payload(base: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    result = dict(base or {})
+    result.update(
+        {
+            "ok": False,
+            "stage": "unavailable",
+            "transient": True,
+            "message": PAN_BLOCKED_MESSAGE,
+        }
+    )
+    return result
+
+
+# baidu_client.check_baidu_web_health 共用的公开别名（避免跨模块 import 私有名）。
+PAN_BLOCKED_MESSAGE = _PAN_BLOCKED_MESSAGE
+pan_cooldown_remaining = _pan_cooldown_remaining
+note_pan_blocked = _note_pan_blocked
+is_pan_405_response = _is_pan_405_response
+pan_unavailable_payload = _pan_unavailable_payload
+
+
+# 扫码内容（wappass 登录确认页；真实 PNG 里的 QR 内容，不是 imgurl 本身）。
+BAIDU_WAP_QR_BASE = "https://wappass.baidu.com/wp/?"
+
+
+def build_qr_content(
+    sign: str, *, timestamp: Optional[float] = None, log_page: str = ""
+) -> str:
+    """构建百度网盘扫码的二维码内容（参考 BANKA2017/get-bduss 的 wappass 流程）。
+
+    真实二维码内容形如：
+    `https://wappass.baidu.com/wp/?qrlogin&t=<秒>&error=0&sign=<sign>&cmd=login&lp=pc`
+    `&adapter=3&tpl=netdisk&qrloginfrom=pc&logPage=<urlencoded>`
+    """
+    sign_text = str(sign or "").strip()
+    if not sign_text:
+        raise BaiduQrError("二维码 sign 为空")
+    seconds = int(timestamp if timestamp is not None else time.time())
+    parts = [
+        "qrlogin",
+        f"t={seconds}",
+        "error=0",
+        f"sign={quote(sign_text, safe='')}",
+        "cmd=login",
+        "lp=pc",
+        "adapter=3",
+        "tpl=netdisk",
+        "qrloginfrom=pc",
+    ]
+    log_text = str(log_page or "").strip()
+    if log_text:
+        parts.append("logPage=" + quote(log_text, safe=""))
+    return BAIDU_WAP_QR_BASE + "&".join(parts)
+
+
+def _png_chunk(tag: bytes, data: bytes) -> bytes:
+    return (
+        struct.pack(">I", len(data))
+        + tag
+        + data
+        + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    )
+
+
+def _png_from_qr_matrix(matrix: Sequence[Sequence[Any]], box_size: int = 8) -> bytes:
+    """把 qrcode.get_matrix()（已含 border）写成 RGB 8bit PNG；纯 zlib/struct。"""
+    scale = max(1, min(32, int(box_size or 8)))
+    rows = [list(row) for row in matrix]
+    height_modules = len(rows)
+    width_modules = max((len(row) for row in rows), default=0)
+    if not height_modules or not width_modules:
+        raise BaiduQrError("二维码矩阵为空")
+    width = width_modules * scale
+    height = height_modules * scale
+    raw = bytearray()
+    dark = b"\x00\x00\x00" * scale
+    light = b"\xff\xff\xff" * scale
+    for row in rows:
+        padded = row + [0] * (width_modules - len(row))
+        line = bytearray([0])
+        for cell in padded:
+            line.extend(dark if cell else light)
+        raw.extend(bytes(line) * scale)
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+def build_qr_png(content: str, *, box_size: int = 8) -> bytes:
+    """纯 Python（vendored qrcode 矩阵 + zlib/struct）生成二维码 PNG 字节。"""
+    text = str(content or "").strip()
+    if not text:
+        raise BaiduQrError("二维码内容为空")
+    try:
+        import qrcode
+
+        qr = qrcode.QRCode(
+            version=None,
+            error_correction=qrcode.constants.ERROR_CORRECT_M,
+            box_size=8,
+            border=4,
+        )
+        qr.add_data(text)
+        qr.make(fit=True)
+        matrix = qr.get_matrix()
+    except Exception as exc:
+        raise BaiduQrError(f"本地二维码生成失败：{_safe_detail(exc, 160)}") from exc
+    return _png_from_qr_matrix(matrix, box_size=box_size)
+
+
+def build_qr_png_data_uri(content: str, *, box_size: int = 8) -> str:
+    """二维码内容 → `data:image/png;base64,...`（start 下载失败时本地兜底）。"""
+    return "data:image/png;base64," + base64.b64encode(
+        build_qr_png(content, box_size=box_size)
+    ).decode("ascii")
+
+
+def _remember_qr_content(sign: str, content: str) -> None:
+    global _QR_LAST_CONTENT
+    key = str(sign or "").strip()
+    text = str(content or "").strip()
+    if not key or not text:
+        return
+    now = time.monotonic()
+    cutoff = now - QR_CONTENT_TTL_SECONDS
+    for stale in [name for name, (_, ts) in _QR_CONTENT_BY_SIGN.items() if ts < cutoff]:
+        _QR_CONTENT_BY_SIGN.pop(stale, None)
+    while len(_QR_CONTENT_BY_SIGN) >= 32:
+        oldest = min(_QR_CONTENT_BY_SIGN, key=lambda name: _QR_CONTENT_BY_SIGN[name][1])
+        _QR_CONTENT_BY_SIGN.pop(oldest, None)
+    _QR_CONTENT_BY_SIGN[key] = (text, now)
+    _QR_LAST_CONTENT = (text, now)
+
+
+def _lookup_qr_content(sign: str = "") -> str:
+    now = time.monotonic()
+    key = str(sign or "").strip()
+    if key:
+        entry = _QR_CONTENT_BY_SIGN.get(key)
+        if entry and now - entry[1] <= QR_CONTENT_TTL_SECONDS:
+            return entry[0]
+        if entry:
+            _QR_CONTENT_BY_SIGN.pop(key, None)
+        return ""
+    content, created = _QR_LAST_CONTENT
+    if content and now - created <= QR_CONTENT_TTL_SECONDS:
+        return content
+    return ""
+
+
+def _qr_content_for_image_url(url: str) -> str:
+    """由图片 URL 的 sign 找回已构建的 qr_content；空 URL 时退回最近一次。"""
+    url_text = str(url or "").strip()
+    sign = ""
+    try:
+        sign = str((parse_qs(urlparse(url_text).query).get("sign") or [""])[0] or "").strip()
+    except Exception:
+        sign = ""
+    if sign:
+        remembered = _lookup_qr_content(sign)
+        if remembered:
+            return remembered
+        # 只有 URL 也尝试按同规则构建（例如单独调 fetch_qr_image 的兜底）。
+        try:
+            return build_qr_content(sign)
+        except Exception:
+            pass
+        return ""
+    # P2：URL 缺 sign（或未知 sign）时回退最近一次 qr_content；都没有才返回空。
+    return _lookup_qr_content("")
+
+
+def _local_qr_png_for_url(url: str) -> bytes:
+    content = _qr_content_for_image_url(url)
+    if not content:
+        return b""
+    try:
+        raw = build_qr_png(content)
+    except Exception:
+        return b""
+    return raw if _is_image_bytes(raw) else b""
+
+
 def _remember_qr_gid(sign: str, gid: str) -> None:
     """记住 getqrcode 的 gid，供同一 sign 的 unicast 复用（仅内存、短期）。"""
     key = str(sign or "").strip()
@@ -510,12 +774,17 @@ def _lookup_qr_gid(sign: str) -> str:
 
 def _reset_qr_runtime_state() -> None:
     """清空进程内 QR 运行态（测试/诊断用，不会清 Cookie 或 store）。"""
+    global _PAN_BLOCKED_UNTIL, _QR_LAST_CONTENT
     _QR_GID_REGISTRY.clear()
     _QR_POLL_TRANSIENT.clear()
+    _QR_CONTENT_BY_SIGN.clear()
+    _QR_LAST_CONTENT = ("", 0.0)
+    _PAN_BLOCKED_UNTIL = 0.0
 
 
 async def request_qr() -> Dict[str, Any]:
     timestamp = str(int(time.time() * 1000))
+    log_page = f"traceId:pc_loginv5_{timestamp},logPage:loginv5"
     gid = str(uuid.uuid4()).upper()
     params = {
         "lp": "pc",
@@ -525,7 +794,7 @@ async def request_qr() -> Dict[str, Any]:
         "apiver": "v3",
         "tt": timestamp,
         "tpl": "netdisk",
-        "logPage": f"traceId:pc_loginv5_{timestamp},logPage:loginv5",
+        "logPage": log_page,
         "_": timestamp,
     }
     text = ""
@@ -578,6 +847,8 @@ async def request_qr() -> Dict[str, Any]:
             sign = ""
     if not sign:
         raise BaiduQrError("百度二维码缺少 sign")
+    qr_content = build_qr_content(sign, timestamp=time.time(), log_page=log_page)
+    _remember_qr_content(sign, qr_content)
     _remember_qr_gid(sign, gid)
     return {
         "sign": sign,
@@ -585,34 +856,40 @@ async def request_qr() -> Dict[str, Any]:
         "prompt": str(data.get("prompt", "") or ""),
         "cookies": cookies,
         "gid": gid,
+        "qr_content": qr_content,
     }
 
 
 async def fetch_qr_image(imgurl: str) -> bytes:
     url = str(imgurl or "").strip()
     if not url:
-        return b""
+        # imgurl 缺失时仍可用 request_qr 刚记住的 qr_content 本地出码。
+        return _local_qr_png_for_url(url)
     try:
         connector = aiohttp.TCPConnector(ssl=_ssl_context())
         async with aiohttp.ClientSession(timeout=_timeout(12), connector=connector) as session:
             async with session.get(url, headers=HEADERS) as response:
                 if response.status != 200:
-                    return b""
+                    return _local_qr_png_for_url(url)
                 raw = await response.read()
-                return raw if _is_image_bytes(raw) else b""
+                if _is_image_bytes(raw):
+                    return raw
+                return _local_qr_png_for_url(url)
     except Exception as exc:
         if not _is_cert_failure(exc):
-            return b""
+            return _local_qr_png_for_url(url)
         if not baidu_insecure_tls_enabled():
-            return b""
+            return _local_qr_png_for_url(url)
         _warn_baidu_insecure_tls("百度二维码图片下载")
         try:
             request = urllib.request.Request(url, headers=HEADERS)
             with urllib.request.urlopen(request, timeout=12, context=ssl._create_unverified_context()) as response:
                 raw = response.read()
-                return raw if _is_image_bytes(raw) else b""
+                if _is_image_bytes(raw):
+                    return raw
+                return _local_qr_png_for_url(url)
         except Exception:
-            return b""
+            return _local_qr_png_for_url(url)
 
 
 def _is_image_bytes(raw: bytes) -> bool:
@@ -860,6 +1137,20 @@ def _strip_stoken_prefix(value: Any) -> str:
     return text
 
 
+PAN_STOKEN_MIN_LENGTH = 8
+_PAN_STOKEN_RE = re.compile(r"^[A-Za-z0-9_\-~+/=]{8,}$")
+
+
+def _is_plausible_pan_stoken(token: Any) -> bool:
+    """网盘 STOKEN 的基本形状校验（真实值通常 64 位 hex；空/短/异常字符丢弃）。
+
+    只用于本地候选过滤，不是安全边界：目的是防止把空串或明显非 STOKEN 的
+    占位值（例如 session.stoken 的裸 passport 值）当网盘 STOKEN 保存。
+    """
+    text = str(token or "").strip()
+    return bool(text) and bool(_PAN_STOKEN_RE.match(text))
+
+
 def _cookie_value(cookies: Optional[Mapping[str, Any]], name: str) -> str:
     """按 Cookie 名取值，兼容主名与 `_BFESS` 变体（大小写不敏感）。"""
     if not isinstance(cookies, Mapping) or not name:
@@ -1051,10 +1342,16 @@ async def _fetch_pan_stoken(bduss: str, cookies: Optional[Dict[str, str]] = None
     pan 域。qrbdusslogin 后必须让网盘「来要」一次 STOKEN（WebSignIn.followUp /
     访问 pan 首页），只守 BDUSS 会显示已登录但网盘接口 errno=-6。
 
+    **405 冷却（复审 P1-2）**：入口若已在冷却期直接返回 {}；auth hop 或任一 pan 首页
+    遇到 405/HTML405 时立即记冷却并返回 {}，不再访问第二个 PAN_HOME_URLS、也不再走
+    urllib 回退，避免把已触发 WAF 的 pan 接口继续打爆。
+
     aiohttp 不可用时回退 urllib；urllib 的 CookieJar 按 pan > baidu.com 的域名
     权威度收集，避免同名 STOKEN 随便取一个。返回的 Cookie 可能不含 STOKEN
     （调用方会结合 stokenList/校验结果决定）。
     """
+    if _pan_cooldown_remaining() > 0:
+        return {}
     params = {
         "return_type": "5",
         "tpl": "netdisk",
@@ -1074,6 +1371,12 @@ async def _fetch_pan_stoken(bduss: str, cookies: Optional[Dict[str, str]] = None
     if bduss:
         seed_cookies["BDUSS"] = str(bduss)
 
+    def _retry_after(response: Any) -> str:
+        try:
+            return str(response.headers.get("Retry-After", "") or "")
+        except Exception:
+            return ""
+
     partial: Dict[str, str] = {}
     try:
         jar = aiohttp.CookieJar(unsafe=True)
@@ -1084,15 +1387,25 @@ async def _fetch_pan_stoken(bduss: str, cookies: Optional[Dict[str, str]] = None
             timeout=_timeout(12), cookie_jar=jar, connector=connector
         ) as session:
             async with session.get(QR_AUTH_URL, params=params, headers=_auth_hop_headers()) as response:
-                await response.text()
+                auth_status = int(getattr(response, "status", 0) or 0)
+                auth_text = await response.text()
+            if _is_pan_405_response(auth_status, None, auth_text):
+                _note_pan_blocked(_retry_after(response))
+                return {}
             result = _pan_cookie_view(jar)
             if _cookie_value(result, "STOKEN"):
                 return result
             partial = result
             for home_url in PAN_HOME_URLS:
+                if _pan_cooldown_remaining() > 0:
+                    return {}
                 try:
                     async with session.get(home_url, headers=_pan_home_headers()) as response:
-                        await response.text()
+                        home_status = int(getattr(response, "status", 0) or 0)
+                        home_text = await response.text()
+                    if _is_pan_405_response(home_status, None, home_text):
+                        _note_pan_blocked(_retry_after(response))
+                        return {}
                 except Exception:
                     continue
                 result = _pan_cookie_view(jar)
@@ -1103,6 +1416,8 @@ async def _fetch_pan_stoken(bduss: str, cookies: Optional[Dict[str, str]] = None
     except Exception:
         pass
 
+    if _pan_cooldown_remaining() > 0:
+        return {}
     try:
         _text, raw_cookies = await asyncio.to_thread(
             _urllib_get_text,
@@ -1112,8 +1427,18 @@ async def _fetch_pan_stoken(bduss: str, cookies: Optional[Dict[str, str]] = None
             cookies=seed_cookies,
             headers=_auth_hop_headers(),
         )
-    except Exception:
+    except Exception as exc:
+        if getattr(exc, "code", 0) == 405:
+            _note_pan_blocked(
+                getattr(exc, "headers", {}).get("Retry-After", "")
+                if getattr(exc, "headers", None)
+                else ""
+            )
+            return {}
         return _filter_pan_cookies(partial)
+    if _is_pan_405_response(0, None, _text):
+        _note_pan_blocked()
+        return {}
     allowed = _filter_pan_cookies(raw_cookies)
     if _cookie_value(allowed, "STOKEN"):
         return {**partial, **allowed}
@@ -1123,6 +1448,8 @@ async def _fetch_pan_stoken(bduss: str, cookies: Optional[Dict[str, str]] = None
         if key.upper() not in _PAN_STOKEN_FAMILY:
             home_seed[key] = value
     for home_url in PAN_HOME_URLS:
+        if _pan_cooldown_remaining() > 0:
+            return {}
         try:
             _home_text, home_raw = await asyncio.to_thread(
                 _urllib_get_text,
@@ -1132,8 +1459,18 @@ async def _fetch_pan_stoken(bduss: str, cookies: Optional[Dict[str, str]] = None
                 cookies=home_seed,
                 headers=_pan_home_headers(),
             )
-        except Exception:
+        except Exception as exc:
+            if getattr(exc, "code", 0) == 405:
+                _note_pan_blocked(
+                    getattr(exc, "headers", {}).get("Retry-After", "")
+                    if getattr(exc, "headers", None)
+                    else ""
+                )
+                return {}
             continue
+        if _is_pan_405_response(0, None, _home_text):
+            _note_pan_blocked()
+            return {}
         home_allowed = _filter_pan_cookies(home_raw)
         merged = {**partial, **allowed, **home_allowed}
         if _cookie_value(merged, "STOKEN"):
@@ -1168,8 +1505,12 @@ async def _pan_api_get_json(
     ``timeout`` 是**整个调用**（aiohttp 尝试 + 可选 urllib 回退）的总预算，不是每
     次 socket 的预算；aiohttp 超时后不再叠加一次 urllib 超时，避免最坏 2×timeout。
     """
+    if _pan_cooldown_remaining() > 0:
+        # 冷却期内连 transport 都不发起；调用方应先返回 unavailable/warning。
+        raise _PanApiTransportError(PAN_BLOCKED_MESSAGE)
     timeout = max(0.5, float(timeout))
     deadline = time.monotonic() + timeout
+    retry_after: Any = ""
     headers = _pan_api_headers()
     if cookie_header:
         headers["Cookie"] = cookie_header
@@ -1179,6 +1520,10 @@ async def _pan_api_get_json(
         async with aiohttp.ClientSession(timeout=_timeout(remaining), connector=connector) as session:
             async with session.get(url, params=params, headers=headers) as response:
                 status = int(getattr(response, "status", 0) or 0)
+                try:
+                    retry_after = response.headers.get("Retry-After", "")
+                except Exception:
+                    retry_after = ""
                 text = await response.text()
     except Exception as exc:
         remaining = deadline - time.monotonic()
@@ -1206,13 +1551,21 @@ async def _pan_api_get_json(
             except Exception:
                 text = ""
             status = int(getattr(http_exc, "code", 0) or 0)
+            try:
+                retry_after = http_exc.headers.get("Retry-After", "")
+            except Exception:
+                retry_after = ""
             if not status:
                 raise _PanApiTransportError(f"HTTPError: {_safe_detail(http_exc, 160)}") from http_exc
         except Exception as exc2:
             raise _PanApiTransportError(
                 f"{type(exc).__name__}: {_safe_detail(exc, 160)}"
             ) from exc2
-    return status, _parse_passport_json(text), text
+    payload = _parse_passport_json(text)
+    if _is_pan_405_response(status, payload, text):
+        # WAF 限流：立刻冷却；本次响应仍按 405 返回给上层转为 unavailable。
+        _note_pan_blocked(retry_after)
+    return status, payload, text
 
 
 def _is_timeout_exception(exc: BaseException) -> bool:
@@ -1231,6 +1584,8 @@ async def _pan_api_get_json_retry(
     attempts: int = 2,
 ) -> Tuple[int, Dict[str, Any], str]:
     """单次短超时重试器；候选 STOKEN 探针固定传 attempts=1（候选间不重试）。"""
+    if _pan_cooldown_remaining() > 0:
+        raise _PanApiTransportError(PAN_BLOCKED_MESSAGE)
     attempts = max(1, int(attempts or 1))
     last = ""
     for attempt in range(attempts):
@@ -1357,6 +1712,18 @@ async def verify_pan_login(
         base.update({"stage": "login_invalid", "message": "百度登录 Cookie 不完整（缺少 BDUSS），请重新扫码登录"})
         return base
     checks.append({"id": "bduss", "label": "BDUSS", "status": "ok", "detail": "已获取 BDUSS"})
+    if _pan_cooldown_remaining() > 0:
+        # 冷却期内 health/verify 不发任何请求，直接返回「已保留登录」。
+        checks.append(
+            {
+                "id": "pan_cooldown",
+                "label": "网盘接口",
+                "status": "warn",
+                "detail": f"HTTP405 限流冷却中（约 {int(_pan_cooldown_remaining())}s）",
+            }
+        )
+        base.update({"stage": "unavailable", "transient": True, "message": PAN_BLOCKED_MESSAGE})
+        return base
     header = _join_cookie_map(cookies)
 
     # 1) xpan nas uinfo：证明 BDUSS 真实可调；同时取权威账号名。可短重试 1 次。
@@ -1370,6 +1737,10 @@ async def verify_pan_login(
             attempts=PAN_VERIFY_UINFO_ATTEMPTS,
         )
     except _PanApiTransportError as exc:
+        if _pan_cooldown_remaining() > 0 or str(exc) == PAN_BLOCKED_MESSAGE:
+            checks.append({"id": "uinfo", "label": "账号信息", "status": "warn", "detail": "HTTP405 限流冷却"})
+            base.update({"stage": "unavailable", "transient": True, "message": PAN_BLOCKED_MESSAGE})
+            return base
         checks.append({"id": "uinfo", "label": "账号信息", "status": "fail", "detail": "网络/接口不可用"})
         base.update(
             {
@@ -1377,6 +1748,11 @@ async def verify_pan_login(
                 "message": f"百度网盘登录态校验暂不可用（{_safe_detail(exc, 160)}），请稍后重试或重新扫码",
             }
         )
+        return base
+    if _is_pan_405_response(status, payload, _text):
+        _note_pan_blocked()
+        checks.append({"id": "uinfo", "label": "账号信息", "status": "warn", "detail": "HTTP405 限流"})
+        base.update({"stage": "unavailable", "transient": True, "message": PAN_BLOCKED_MESSAGE})
         return base
     errno = _payload_errno(payload)
     if status == 200 and errno == 0:
@@ -1441,7 +1817,12 @@ async def verify_pan_login(
                 attempts=1,
             )
         except _PanApiTransportError:
+            if _pan_cooldown_remaining() > 0:
+                return "blocked", trial, 0, {}, 0
             return "transport", trial, 0, {}, 0
+        if _is_pan_405_response(tstatus, tpayload, _ttext):
+            _note_pan_blocked()
+            return "blocked", trial, 0, tpayload, tstatus
         if tstatus >= 500 or tstatus in (408, 425, 429):
             return "transport", trial, 0, tpayload, tstatus
         terror = _payload_errno(tpayload)
@@ -1480,10 +1861,18 @@ async def verify_pan_login(
         if outcome == "transport":
             saw_transport = True
             continue
+        if outcome == "blocked":
+            # HTTP405：已记冷却；立即停止候选探测，返回 unavailable。
+            break
         # outcome == "other"：未知/非明确风控 errno，记住后继续试其它候选。
         other_failure = (trial, terror, tpayload, tstatus)
 
-    if working is None and auth_failure is None and (saw_stoken_invalid or not candidates):
+    if (
+        working is None
+        and auth_failure is None
+        and _pan_cooldown_remaining() <= 0
+        and (saw_stoken_invalid or not candidates)
+    ):
         # 候选全是 -6（或压根没有候选）：BDUSS 还活着就访问 pan 域续一份 STOKEN。
         remaining = _remaining()
         if remaining > 1.2:
@@ -1510,6 +1899,9 @@ async def verify_pan_login(
                     except _PanApiTransportError:
                         saw_transport = True
                     else:
+                        if _is_pan_405_response(tstatus, tpayload, _ttext):
+                            _note_pan_blocked()
+                            saw_transport = True
                         if tstatus >= 500 or tstatus in (408, 425, 429):
                             saw_transport = True
                         else:
@@ -1530,6 +1922,12 @@ async def verify_pan_login(
             saw_transport = True
 
     if working is None:
+        if _pan_cooldown_remaining() > 0:
+            checks.append(
+                {"id": "stoken", "label": "网盘 STOKEN", "status": "warn", "detail": "HTTP405 限流冷却中"}
+            )
+            base.update({"stage": "unavailable", "transient": True, "message": PAN_BLOCKED_MESSAGE})
+            return base
         if auth_failure is not None:
             trial, terror, tpayload = auth_failure
             stage, message = _classify_pan_login_error(terror, 200, tpayload)
@@ -1660,6 +2058,20 @@ async def verify_pan_login(
                         {"id": "list", "label": "文件列表", "status": "warn", "detail": "列表接口暂时不可用（不影响登录态判定）"}
                     )
                 else:
+                    if _is_pan_405_response(lstatus, lpayload, _ltext):
+                        _note_pan_blocked()
+                        checks.append(
+                            {
+                                "id": "list",
+                                "label": "文件列表",
+                                "status": "warn",
+                                "detail": PAN_BLOCKED_MESSAGE,
+                            }
+                        )
+                        if base.get("ok"):
+                            base["message"] = "百度网盘登录态校验通过"
+                            base["checks"] = checks
+                        return base
                     lerrno = _payload_errno(lpayload)
                     if lstatus == 200 and lerrno == 0:
                         base["list_ok"] = True
@@ -1682,13 +2094,15 @@ async def verify_pan_login(
 
 
 async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
-    """用 unicast 返回的 v 换取 BDUSS/STOKEN/PTOKEN，并真实验活后才返回 success。
+    """用 unicast 返回的 v 换取 BDUSS/STOKEN/PTOKEN；验活非阻塞（默认跳过）。
 
     关键修复（对照 tvbox-silicon PR #7531 / 现网 qrbdusslogin 样例）：
     - data.session.stoken 是 passport 域 STOKEN（stokenList `pp#...`），
       网盘域是 `stokenList` 里的 `netdisk#...`；旧实现只取 session.stoken 会误用；
-    - 登录后必须补 pan 域 STOKEN 并用 gettemplatevariable 验证（-6 会再续一次）；
-    - Cookie 需含 BDUSS + pan STOKEN（+PTOKEN/BAIDUID 等），并通过 uinfo/list 验活；
+    - 有 netdisk# 直接采信并跳过 auth hop；没有才走 auth hop/pan 首页补 STOKEN；
+    - Cookie 含 BDUSS + pan STOKEN（+PTOKEN/BAIDUID 等）；只有缺 BDUSS/STOKEN 才抛错；
+    - 在线验活默认跳过（FREEDECK_BAIDU_VERIFY=1 才做一次短验活），失败仅 warning，
+      返回 verified=False + warning，绝不因 405/transport/未知失败拒绝已确认登录；
     - 兼容只有 BDUSS_BFESS / STOKEN_BFESS 的账号，以及 aiohttp 不可用时的 urllib 回退。
     """
     value = str(v or "").strip()
@@ -1786,12 +2200,13 @@ async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) ->
         errno = data.get("errno", data.get("code", ""))
         raise BaiduQrError(message or f"百度扫码登录未返回 BDUSS（errno={errno}）")
 
-    session_stoken = _strip_stoken_prefix(session_data.get("stoken"))
     session_ptoken = str(session_data.get("ptoken", "") or "").strip()
     netdisk_tokens = _netdisk_stokens_from_login(session_data, text)
     if not netdisk_tokens:
         # 兜底：某些响应把 `<stoken>netdisk#...</stoken>` 放在 HTML 片段里。
         netdisk_tokens = _netdisk_stokens_from_login({}, text)
+    # 只接受形状正常的 netdisk# 值；明显不是 STOKEN 的短值/占位值直接丢弃。
+    netdisk_tokens = [token for token in netdisk_tokens if _is_plausible_pan_stoken(token)]
 
     seed: Dict[str, str] = {}
     for source in (cookies or {}, login_cookies):
@@ -1809,42 +2224,57 @@ async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) ->
             seed[key] = item
     seed["BDUSS"] = bduss
 
-    # qrbdusslogin 的 data.session.stoken 不保证是 pan 域 STOKEN（实测是 passport
-    # 的 pp# 值），因此始终走一次 auth hop + pan 首页补 STOKEN，拿到 pan 域值优先。
-    try:
-        auth_cookies = await asyncio.wait_for(_fetch_pan_stoken(bduss, seed), timeout=8)
-    except Exception:
-        auth_cookies = {}
-    if not isinstance(auth_cookies, dict):
-        auth_cookies = {}
-    if auth_cookies:
-        pan_cookies = {**pan_cookies, **auth_cookies}
-        auth_bduss = _cookie_value(auth_cookies, "BDUSS")
-        if auth_bduss and auth_bduss != bduss:
-            # auth hop/pan 首页可能轮换 BDUSS；采用最新值（最终由 uinfo 验活）。
-            bduss = auth_bduss
-        auth_ptoken = _cookie_value(auth_cookies, "PTOKEN")
-        if auth_ptoken:
-            session_ptoken = auth_ptoken
+    # 若 stokenList 已给出明确的 netdisk#（网盘域）token，直接采信并跳过 auth hop，
+    # 减少登录后的 pan/auth 请求（WAF 405 风险的根源）；没有 netdisk# 时才 auth hop。
+    # 复审 P1-1/P1-2：没有 netdisk# 且已在 405 冷却期时，不调用 auth hop（0 pan 请求），
+    # 直接走可读的限流失败；也不会退而保存 session.stoken/login Cookie 的裸 passport 值。
+    auth_cookies: Dict[str, str] = {}
+    if not netdisk_tokens:
+        if _pan_cooldown_remaining() > 0:
+            raise BaiduQrError(
+                "百度接口暂时限流（HTTP405），未取得网盘 STOKEN，请稍后重试扫码"
+            )
+        try:
+            auth_cookies = await asyncio.wait_for(_fetch_pan_stoken(bduss, seed), timeout=8)
+        except Exception:
+            auth_cookies = {}
+        if not isinstance(auth_cookies, dict):
+            auth_cookies = {}
+        if auth_cookies:
+            pan_cookies = {**pan_cookies, **auth_cookies}
+            auth_bduss = _cookie_value(auth_cookies, "BDUSS")
+            if auth_bduss and auth_bduss != bduss:
+                # auth hop/pan 首页可能轮换 BDUSS；采用最新值。
+                bduss = auth_bduss
+            auth_ptoken = _cookie_value(auth_cookies, "PTOKEN")
+            if auth_ptoken:
+                session_ptoken = auth_ptoken
 
-    # STOKEN 候选优先级（复审 P1-3）：stokenList 的 netdisk# 是明确的网盘域值，
-    # 放最前；其次 auth/pan 域 Cookie（可能是通用 .baidu.com/passport 值）、
-    # session.stoken（实测常为 pp#）、登录 Cookie。verify_pan_login 会用
-    # gettemplatevariable 逐个短超时验活，验不过会自动切到下一个候选。
+    # STOKEN 候选（复审 P1-1 收紧）：**只接受**
+    #   1) stokenList 的 netdisk#（上面已做过形状校验）；
+    #   2) 本次 auth hop/pan 首页实际下发的 STOKEN（auth_cookies）。
+    # 不再把 session.stoken（实测是 pp# passport 值）、qrbdusslogin 的通用
+    # .baidu.com Cookie 或登录 Cookie 里的裸 STOKEN 当网盘 STOKEN——默认跳过 verify
+    # 时没有机会再验活纠错，保存它们等于制造“显示已登录但每条线又要扫码”。
     candidates: List[str] = []
 
     def _add_candidate(token: Any) -> None:
         item = _strip_stoken_prefix(token)
-        if item and item not in candidates:
+        if _is_plausible_pan_stoken(item) and item not in candidates:
             candidates.append(item)
 
     for token in netdisk_tokens:
         _add_candidate(token)
-    _add_candidate(_cookie_value(pan_cookies, "STOKEN"))
-    _add_candidate(session_stoken)
-    _add_candidate(_cookie_value(login_cookies, "STOKEN"))
+    if not candidates and auth_cookies:
+        _add_candidate(_cookie_value(auth_cookies, "STOKEN"))
     if not candidates:
-        _add_candidate(_cookie_value(cookies, "STOKEN"))
+        if _pan_cooldown_remaining() > 0:
+            raise BaiduQrError(
+                "百度接口暂时限流（HTTP405），未取得网盘 STOKEN，请稍后重试扫码"
+            )
+        raise BaiduQrError(
+            "百度扫码已确认，但未取得有效的网盘 STOKEN（auth hop 未下发），请稍后重试扫码"
+        )
 
     ptoken = (
         _cookie_value(pan_cookies, "PTOKEN")
@@ -1880,39 +2310,63 @@ async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) ->
         if alternate and not alternate.startswith(("http://", "https://")):
             user_account = alternate
 
-    # 登录成功后真实验活：uinfo（BDUSS）+ gettemplatevariable（pan STOKEN）+ list。
-    # 任意一步明确登录失效/风控/STOKEN 不可用都不落盘，避免“显示已登录但每条线又要扫码”。
-    # 预算：20s 验活 + 22s 外层兜底；与 16s qrbdusslogin + 15s urllib 回退 + 8s
-    # auth hop + 8s 轮询一起仍小于前端 70s（见 PAN_VERIFY_* 常量）。
-    try:
-        verified = await asyncio.wait_for(
-            verify_pan_login(
-                cookie_map,
-                stoken_candidates=candidates,
-                timeout=PAN_VERIFY_TIMEOUT_SECONDS,
-                budget=PAN_VERIFY_TOTAL_BUDGET_SECONDS,
-            ),
-            timeout=PAN_VERIFY_OUTER_TIMEOUT_SECONDS,
-        )
-    except asyncio.TimeoutError as exc:
-        raise BaiduQrError("百度扫码已确认，但校验网盘登录态超时，请重新扫码登录") from exc
-    except Exception as exc:
-        raise BaiduQrError(f"百度扫码已确认，但校验网盘登录态失败：{_safe_detail(exc, 200)}") from exc
-    if not isinstance(verified, dict) or not verified.get("ok"):
-        message = str((verified or {}).get("message") or "百度网盘登录态校验失败，请重新扫码登录")
-        raise BaiduQrError(message)
-    verified_cookie = _parse_cookie_map(verified.get("cookie"))
-    if verified_cookie:
-        cookie_map = verified_cookie
+    # 登录成功不再被在线验活阻塞（WAF 405 会误杀已确认登录）：
+    # - 默认不验活（0 个 pan 请求），返回 verified=False + verification_skipped=True；
+    # - 仅 FREEDECK_BAIDU_VERIFY=1 时做一次短只读验活（不跑 list），失败只作 warning；
+    # - 只有 BDUSS 缺失 / STOKEN 缺失这类硬条件才抛错。
+    verified = False
+    warning = ""
+    verification_skipped = True
+    bdstoken_ok = False
+    vip_type = 0
+    final_user = user_account
+    if baidu_login_verify_enabled():
+        verification_skipped = False
+        if _pan_cooldown_remaining() > 0:
+            warning = PAN_BLOCKED_MESSAGE
+        else:
+            probe: Dict[str, Any] = {}
+            try:
+                probe = await asyncio.wait_for(
+                    verify_pan_login(
+                        cookie_map,
+                        stoken_candidates=candidates,
+                        timeout=PAN_VERIFY_TIMEOUT_SECONDS,
+                        budget=min(PAN_VERIFY_TOTAL_BUDGET_SECONDS, 12.0),
+                        check_list=False,
+                    ),
+                    timeout=PAN_VERIFY_OUTER_TIMEOUT_SECONDS,
+                )
+            except asyncio.TimeoutError:
+                warning = "登录态在线校验超时（不影响登录已保存）"
+            except Exception as exc:
+                warning = f"登录态在线校验失败（不影响登录已保存）：{_safe_detail(exc, 160)}"
+            if isinstance(probe, dict) and probe.get("ok"):
+                verified = True
+                bdstoken_ok = bool(probe.get("bdstoken_ok"))
+                try:
+                    vip_type = int(probe.get("vip_type") or 0)
+                except Exception:
+                    vip_type = 0
+                final_user = str(probe.get("user") or "").strip() or user_account
+                probe_cookie = _parse_cookie_map(probe.get("cookie"))
+                if probe_cookie:
+                    cookie_map = probe_cookie
+            elif not warning:
+                warning = str(
+                    (probe or {}).get("message") or "百度网盘登录态在线校验未通过（不影响登录已保存）"
+                )
+
     final_bduss = _cookie_value(cookie_map, "BDUSS") or bduss
     if not _cookie_value(cookie_map, "STOKEN"):
         raise BaiduQrError("百度扫码已确认，但未取得有效的网盘 STOKEN，请重新扫码登录")
-    final_user = str(verified.get("user") or "").strip() or user_account
     return {
         "cookie": _join_cookie_map(cookie_map),
         "BDUSS": final_bduss,
         "user_account": final_user,
-        "verified": True,
-        "bdstoken_ok": bool(verified.get("bdstoken_ok")),
-        "vip_type": int(verified.get("vip_type") or 0),
+        "verified": bool(verified),
+        "warning": warning,
+        "verification_skipped": bool(verification_skipped),
+        "bdstoken_ok": bool(bdstoken_ok),
+        "vip_type": int(vip_type),
     }

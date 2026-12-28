@@ -1235,6 +1235,40 @@ async function scenarioTianyiStartTimeoutMessage() {
     runtime.unmount();
 }
 
+async function scenarioQrImagePrefersPngDataUrl() {
+    // 1) start 同时返回 PNG qr_data_url 与 SVG qr_svg；poll 只回 qr_svg → 始终优先显示 PNG。
+    const app = createApp({
+        start_quark_qr_login: async () => ok(waiting({
+            qr_data_url: 'data:image/png;base64,UE5HX0RBVEFVUkw=',
+            qr_svg: 'data:image/svg+xml;base64,U1ZHX0RBVEFVUkw=',
+        })),
+        poll_quark_qr_login: async () => ok(waiting({ stage: 'waiting', message: '等待扫码', qr_svg: 'data:image/svg+xml;base64,T05MWV9TVkc=' })),
+        cancel_quark_qr_login: async () => ok({ stage: 'idle' }),
+    });
+    const runtime = mount(app, {});
+    click(app, startButton(runtime));
+    await settle([runtime]);
+    assert(images(runtime).length === 1, 'one QR image rendered when both PNG and SVG exist');
+    assertEqual(images(runtime)[0].props.src, 'data:image/png;base64,UE5HX0RBVEFVUkw=', 'qr_data_url PNG takes priority over qr_svg before/after poll');
+    runtime.unmount();
+
+    // 2) 只有 qr_svg 时仍正常显示 SVG（兼容现有 Quark/Xunlei 后端）。
+    const app2 = createApp({
+        start_quark_qr_login: async () => ok(waiting({
+            qr_data_url: '',
+            qr_svg: 'data:image/svg+xml;base64,T05MWV9TVkc=',
+        })),
+        poll_quark_qr_login: async () => ok(waiting({ stage: 'waiting', message: '等待扫码', qr_svg: 'data:image/svg+xml;base64,T05MWV9TVkc=' })),
+        cancel_quark_qr_login: async () => ok({ stage: 'idle' }),
+    });
+    const runtime2 = mount(app2, {});
+    click(app2, startButton(runtime2));
+    await settle([runtime2]);
+    assert(images(runtime2).length === 1, 'SVG-only QR still renders');
+    assertEqual(images(runtime2)[0].props.src, 'data:image/svg+xml;base64,T05MWV9TVkc=', 'qr_svg fallback used when qr_data_url absent');
+    runtime2.unmount();
+}
+
 async function main() {
     await scenarioScannedKeepsPollingAndAccountShown();
     console.log('PASS waiting → scanned → success keeps polling + account + single onSuccess');
@@ -1276,6 +1310,8 @@ async function main() {
     console.log('PASS unmount during start cancels orphan Tianyi session');
     await scenarioTianyiStartTimeoutMessage();
     console.log('PASS Tianyi qr_start_timeout start failure shows message + 重新扫码 (no poll/image)');
+    await scenarioQrImagePrefersPngDataUrl();
+    console.log('PASS QrLoginPanel prefers qr_data_url PNG, falls back to qr_svg (poll keeps image)');
     console.log(`QR_LOGIN_UI_HARNESS_OK checks=${checks}`);
 }
 

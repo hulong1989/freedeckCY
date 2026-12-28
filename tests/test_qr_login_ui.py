@@ -304,17 +304,40 @@ def test_main_panel_login_uses_native_qr(source: str) -> None:
     )
 
 
-def test_qr_login_post_success_health_for_four_providers(source: str) -> None:
-    """四家扫码成功后都应刷新登录态并自动做一次健康校验（百度/夸克/迅雷 + 天翼）。"""
+def test_health_checks_manual_only_except_tianyi(source: str) -> None:
+    """扫码成功后只保留 toast + 刷新登录态；Baidu/Quark/Xunlei 不再自动请求 health（Tianyi 保留）。"""
     settings = source[source.index("function SettingsPage()"): source.index("function LibraryPage(")]
     baidu_success = settings[settings.index('if (next.stage === "success") {'): settings.index("if (next.stage === \"waiting\" || next.stage === \"scanned\")", settings.index('if (next.stage === "success") {'))]
-    assert "checkBaiduWebHealth()" in baidu_success, "百度扫码成功后需自动检查登录健康"
-    assert "setBaiduHealth(" in baidu_success
+    assert "checkBaiduWebHealth()" not in baidu_success, "百度扫码成功不得自动打 health（405/限流/风控）"
+    assert "setBaiduHealth(" not in baidu_success
     assert "await refreshSettings();" in baidu_success
-    for provider in ("checkXunleiLoginHealth({})", "checkQuarkLoginHealth({})"):
-        assert provider in settings, f"扫码成功后缺少自动健康校验: {provider}"
-    for marker in ("登录后校验失败：", "检查天翼云登录状态超时", "天翼云盘扫码登录成功"):
-        assert marker in settings, f"缺少登录后校验/刷新相关文案: {marker}"
+    assert 'toaster.toast({ title: "FreedeckCY", body: "百度网盘扫码登录成功" });' in baidu_success
+    assert 'setBaiduQr({ stage: "idle" });' in baidu_success
+    baidu_check = settings[settings.index("const onCheckBaiduHealth = SP_REACT.useCallback"): settings.index("const onCheckUpdate = SP_REACT.useCallback")]
+    assert "checkBaiduWebHealth()" in baidu_check, "百度健康检查只由用户点「检查登录状态」触发"
+
+    xunlei = source[source.index("function XunleiLoginSection()"): source.index("function QuarkLoginSection()")]
+    quark = source[source.index("function QuarkLoginSection()"): source.index("function WebSaveVaultPanel(")]
+    for label, section, start_marker, end_marker, health_call in (
+        ("Xunlei", xunlei, "const onQrSuccess = SP_REACT.useCallback", "const configured = Boolean", "checkXunleiLoginHealth({})"),
+        ("Quark", quark, "const onQrSuccess = SP_REACT.useCallback", "const loggedIn = Boolean", "checkQuarkLoginHealth({})"),
+    ):
+        success = section[section.index(start_marker): section.index(end_marker)]
+        assert health_call not in success, f"{label} 扫码成功不得自动请求 health（避免刚换票触发 405/限流）"
+        assert "setHealth(" not in success and "setError(" not in success, f"{label} 扫码成功不得自动写 health/error"
+        assert 'toaster.toast({ title: "FreedeckCY", body: "扫码登录成功" });' in success
+        assert "await load(generation);" in success, f"{label} 扫码成功后仍需刷新登录态"
+        assert "generation !== healthSeqRef.current" in success, f"{label} 扫码成功后的 load 仍需 generation 守卫"
+    for label, section, health_call in (
+        ("Xunlei", xunlei, "checkXunleiLoginHealth({})"),
+        ("Quark", quark, "checkQuarkLoginHealth({})"),
+    ):
+        check = section[section.index("const check = SP_REACT.useCallback"): section.index("const clear = SP_REACT.useCallback")]
+        assert health_call in check, f"{label} 手动检查仍需调用 {health_call}"
+    tianyi_success = settings[settings.index("const onTianyiQrSuccess = SP_REACT.useCallback"): settings.index("const onCheckTianyiHealth = SP_REACT.useCallback")]
+    assert "checkTianyiLoginHealth({})" in tianyi_success, "天翼保留自身只读 health（用户未报）"
+    for marker in ("检查天翼云登录状态超时", "天翼云盘扫码登录成功"):
+        assert marker in settings, f"缺少天翼登录后校验/刷新相关文案: {marker}"
 
 
 def test_tianyi_health_epoch_and_busy_guards(source: str) -> None:
@@ -344,7 +367,7 @@ def test_tianyi_health_epoch_and_busy_guards(source: str) -> None:
 
 
 def test_quark_xunlei_health_generation_guards(source: str) -> None:
-    """夸克/迅雷的 onQrSuccess health 必须有 generation 守卫，覆盖 load/setHealth/setError。"""
+    """夸克/迅雷手动 health / load 仍有 generation 守卫；onQrSuccess 不再自动 health。"""
     xunlei = source[source.index("function XunleiLoginSection()"): source.index("function QuarkLoginSection()")]
     quark = source[source.index("function QuarkLoginSection()"): source.index("function WebSaveVaultPanel(")]
     for label, section, health_call, end_marker in (
@@ -358,17 +381,66 @@ def test_quark_xunlei_health_generation_guards(source: str) -> None:
         assert "if (guarded && generation !== healthSeqRef.current)" in section
         success = section[section.index("const onQrSuccess = SP_REACT.useCallback"): section.index(end_marker)]
         assert "const generation = ++healthSeqRef.current;" in success
-        assert success.count("generation !== healthSeqRef.current") >= 3, (
-            f"{label} onQrSuccess 需在 load 后、health 后、catch 前检查 generation"
-        )
+        assert "generation !== healthSeqRef.current" in success, f"{label} onQrSuccess 的 load 后仍需检查 generation"
         assert "await load(generation);" in success
-        assert health_call in success
-        assert "generation !== healthSeqRef.current" in success[success.index("catch (err)"):]
+        assert health_call not in success, f"{label} onQrSuccess 不再自动请求 health"
+        assert "setHealth(" not in success and "setError(" not in success
         start = section[section.index("const onQrStart = SP_REACT.useCallback"): section.index("const onQrSuccess = SP_REACT.useCallback")]
         assert "healthSeqRef.current += 1;" in start, f"{label} 重新扫码开始必须递增 generation"
         assert section.count("const generation = ++healthSeqRef.current;") >= 4, (
             f"{label} save/check/clear/onQrSuccess 都需递增 generation"
         )
+        check = section[section.index("const check = SP_REACT.useCallback"): section.index("const clear = SP_REACT.useCallback")]
+        assert health_call in check, f"{label} 手动检查仍需调用 {health_call}"
+        assert 'setHealth({ ok: false, stage: "unavailable", transient: true, message, error: message });' in check, (
+            f"{label} 检查 RPC 超时/网络异常应落成「校验暂不可用」而不是登录失效"
+        )
+
+
+def test_health_transient_warning_ui(source: str) -> None:
+    """限流/暂不可用显示黄色中性提示，而不是红字登录失败；登录状态/账号不受影响。"""
+    helper = source[source.index("const HEALTH_TRANSIENT_PATTERN"): source.index("function SettingsPage()")]
+    for token in (
+        "http\\s*405",
+        "限流",
+        "暂不可用",
+        'health.stage === "unavailable"',
+        "health.transient === true",
+        "function isGenericHealthTransient(health)",
+        'stage === "login_invalid"',
+    ):
+        assert token in helper, f"健康瞬态分类 helper 缺少: {token}"
+    assert "isBaiduHealthTransient(baiduHealth) ?" in source, "Baidu health 结果需走瞬态分类"
+    assert "登录态已保存；接口暂时限流，请稍后重试" in source
+    assert "isBaiduHealthTransient(result.data)" in source, "百度手动检查 toast 也应使用中性文案"
+    assert 'setBaiduHealth({ ok: false, stage: "unavailable", transient: true' in source, (
+        "Baidu RPC 超时/异常应视为 unavailable，而不是登录失败"
+    )
+    assert "check.status === \"fail\" ? \"#ffb4a8\"" in source, "非瞬态时仍保留检查明细颜色"
+    assert "const quarkHealthTransient = isGenericHealthTransient(health);" in source
+    assert "const xunleiHealthTransient = isGenericHealthTransient(health);" in source
+    assert "登录态已保存；校验暂不可用，请稍后重试" in source
+    assert "quarkHealthTransient ? \"#ffd479\" : \"#ffb4a8\"" in source
+    assert "xunleiHealthTransient ? \"#ffd479\" : \"#ffb4a8\"" in source
+    assert "quarkHealthTransient ? \"登录态已保存；校验暂不可用，请稍后重试\" : `登录无效：" in source, (
+        "Quark 仅在 login_invalid/明确失效时才显示「登录无效」"
+    )
+
+
+def test_qr_image_priority_and_baidu_svg_fallback(source: str) -> None:
+    image_fn = source[source.index("function qrLoginImageSource(state)"): source.index("function mergeQrLoginState(current, next)")]
+    assert "qr.qr_data_url || qr.qr_svg || qr.qr_image" in image_fn, "QrLoginPanel 图片优先 PNG data URL，再回退 qr_svg"
+    merge = source[source.index("function mergeQrLoginState(current, next)"): source.index("function QrLoginPanel(")]
+    assert "merged.qr_data_url = prev.qr_data_url || \"\";" in merge
+    assert "!incoming.qr_svg && !incoming.qr_data_url && !incoming.qr_image" in merge
+    assert "!result.data.qr_data_url && !result.data.qr_svg && !result.data.qrcode_url" in source, (
+        "百度 start 校验需接受只返回 qr_svg 的兜底"
+    )
+    assert "baiduQr.qr_data_url || baiduQr.qr_svg ?" in source, "百度二维码优先 qr_data_url，其次 qr_svg"
+    assert "src: baiduQr.qr_data_url || baiduQr.qr_svg" in source
+    assert "!(baiduQr.qr_data_url || baiduQr.qr_svg) && baiduQr.qrcode_url" in source, (
+        "仅无 PNG/SVG 时才展示 qrcode_url 兜底"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -416,7 +488,8 @@ def test_new_en_i18n_keys_present(en_source: str) -> None:
         "检查天翼云登录状态超时",
         "检查天翼云登录状态失败：",
         "天翼云盘扫码登录成功",
-        "登录后校验失败：",
+        "登录态已保存；接口暂时限流，请稍后重试",
+        "登录态已保存；校验暂不可用，请稍后重试",
     ):
         assert json.dumps(key, ensure_ascii=False) in en_source, f"新增文案缺少英文词条: {key}"
 
@@ -451,7 +524,7 @@ def _run_harness(harness: Path, marker: str, min_pass: int) -> None:
 def test_qr_login_panel_behaviour_harness() -> None:
     if not _typescript_available():
         pytest.skip("typescript package not installed (harness transpiles src/index.tsx)")
-    _run_harness(QR_HARNESS, "QR_LOGIN_UI_HARNESS_OK", 18)
+    _run_harness(QR_HARNESS, "QR_LOGIN_UI_HARNESS_OK", 19)
 
 
 @pytest.mark.skipif(NODE is None, reason="node executable not available")
@@ -459,7 +532,7 @@ def test_qr_login_panel_behaviour_harness() -> None:
 def test_baidu_qr_behaviour_harness() -> None:
     if not _typescript_available():
         pytest.skip("typescript package not installed (harness transpiles src/index.tsx)")
-    _run_harness(BAIDU_HARNESS, "BAIDU_QR_UI_HARNESS_OK", 15)
+    _run_harness(BAIDU_HARNESS, "BAIDU_QR_UI_HARNESS_OK", 18)
 
 
 @pytest.mark.skipif(NODE is None, reason="node executable not available")

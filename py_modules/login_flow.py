@@ -36,13 +36,16 @@ from baidu_qr import BaiduQrError, complete_login, fetch_qr_image, poll_qr, requ
 from qr_login import PROVIDER_QUARK, PROVIDER_XUNLEI, QuarkQrSession, XunleiQrSession
 from quark_client import check_quark_health
 from service_common import _now_wall_ts, _safe_int
-from tianyi_client import TianyiApiError, build_tls_context, get_user_account, make_aiohttp_connector
+from tianyi_client import (
+    TianyiApiError, _sniff_image_content_type, build_tls_context, get_user_account, make_aiohttp_connector,
+)
 from xunlei_client import (
     check_xunlei_health,
     normalize_authorization,
     normalize_cookie,
     refresh_xunlei_access_token,
     xunlei_login_state_snapshot,
+    xunlei_health_with_refresh,
 )
 
 # 天翼扫码登录会话超时 / HTTP 超时 / Cookie 采集超时上下限（秒）。
@@ -112,34 +115,11 @@ def _qr_public_payload(result: Mapping[str, Any]) -> Dict[str, Any]:
         "stage": str(data.get("stage") or "idle"),
         "message": str(data.get("message") or ""),
         "qr_svg": str(data.get("qr_svg") or ""),
+        "qr_data_url": str(data.get("qr_data_url") or ""),
         "account": str(data.get("account") or ""),
         "expires_at": _safe_int(data.get("expires_at"), 0),
         "poll_interval": 1.8,
     }
-
-
-# 二维码图片的魔数 → MIME。远端 Content-Type 经常把 PNG 标成 image/jpeg，
-# 这里按字节纠正；也兼容远端直接带 charset 等参数（aiohttp web.Response 会拒绝）。
-_IMAGE_MAGIC_PREFIXES = (
-    (b"\x89PNG\r\n\x1a\n", "image/png"),
-    (b"\xff\xd8\xff", "image/jpeg"),
-    (b"GIF87a", "image/gif"),
-    (b"GIF89a", "image/gif"),
-)
-
-
-def _sniff_image_content_type(body: bytes, declared: str = "") -> str:
-    """返回二维码图片的正确 Content-Type：优先按魔数，无法识别时回退声明的 image/*。"""
-    raw = bytes(body or b"")
-    for prefix, content_type in _IMAGE_MAGIC_PREFIXES:
-        if raw.startswith(prefix):
-            return content_type
-    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
-        return "image/webp"
-    declared_main = str(declared or "").split(";", 1)[0].strip().lower()
-    if declared_main.startswith("image/") and len(declared_main) > len("image/"):
-        return declared_main
-    return "application/octet-stream"
 
 
 def _baidu_qr_generation(service: Any) -> int:
@@ -552,7 +532,7 @@ class LoginFlowMixin:
             try:
                 refreshed = await refresh_xunlei_access_token(refresh_token)
             except Exception as exc:
-                refresh_error = str(exc)
+                refresh_error = exc
             else:
                 if xunlei_login_state_snapshot(state) != snapshot:
                     # 刷新期间用户手动保存/登出/重新扫码：旧 refresh 的结果必须丢弃，
@@ -601,15 +581,11 @@ class LoginFlowMixin:
             state.updated_at = _now_wall_ts()
             await asyncio.to_thread(self.store.save)
             self._invalidate_panel_cache(all_data=True)
-        message = str(health.get("message") or "")
-        error = str(health.get("error") or "")
-        if not ok and refresh_error:
-            suffix = f"；access_token 刷新失败：{refresh_error}"
-            message = f"{message or '迅雷网盘登录校验失败'}{suffix}"
-            error = error or refresh_error
+        stage, message, error, needs_relogin = xunlei_health_with_refresh(health, refresh_error)
         return {
             "ok": ok,
-            "stage": str(health.get("stage") or ("ok" if ok else "error")),
+            "stage": stage,
+            "needs_relogin": needs_relogin,
             "message": message,
             "error": error,
             "user": user or str(state.user_account or ""),
@@ -1013,9 +989,8 @@ class LoginFlowMixin:
             start_deadline = time.monotonic() + QR_LOGIN_START_TIMEOUT_SECONDS
 
             try:
-                check_timeout = max(0.2, min(8.0, start_deadline - time.monotonic()))
                 login_ok, account, message = await asyncio.wait_for(
-                    self.check_login_state(), timeout=check_timeout
+                    self.check_login_state(), timeout=max(0.2, min(8.0, start_deadline - time.monotonic()))
                 )
             except asyncio.TimeoutError:
                 login_ok, account, message = False, "", "登录态检查超时，继续扫码"

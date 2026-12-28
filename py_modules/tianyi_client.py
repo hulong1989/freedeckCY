@@ -345,6 +345,29 @@ QR_LOGIN_FINALIZE_TIMEOUT_SECONDS = 20.0
 QR_LOGIN_VERIFY_TIMEOUT_SECONDS = 5.0
 QR_FAST_HTTP_TIMEOUT = aiohttp.ClientTimeout(total=7)
 
+# 二维码图片的魔数 → MIME。远端 Content-Type 经常把 PNG 标成 image/jpeg，
+# 这里按字节纠正；也兼容远端直接带 charset 等参数（aiohttp web.Response 会拒绝）。
+_IMAGE_MAGIC_PREFIXES = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+)
+
+
+def _sniff_image_content_type(body: bytes, declared: str = "") -> str:
+    """返回二维码图片的正确 Content-Type：优先按魔数，无法识别时回退声明的 image/*。"""
+    raw = bytes(body or b"")
+    for prefix, content_type in _IMAGE_MAGIC_PREFIXES:
+        if raw.startswith(prefix):
+            return content_type
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image/webp"
+    declared_main = str(declared or "").split(";", 1)[0].strip().lower()
+    if declared_main.startswith("image/") and len(declared_main) > len("image/"):
+        return declared_main
+    return "application/octet-stream"
+
 
 def _get_json_value(payload: Dict[str, object], *keys: str) -> str:
     """按候选键提取字符串值。"""

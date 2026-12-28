@@ -1786,7 +1786,8 @@ const EN_BASE = {
     "检查天翼云登录状态失败": "Failed to check Tianyi Cloud sign-in status",
     "检查天翼云登录状态失败：": "Failed to check Tianyi Cloud sign-in status: ",
     "天翼云盘扫码登录成功": "Signed in to Tianyi Cloud Drive via QR code",
-    "登录后校验失败：": "Post-sign-in verification failed: "
+    "登录态已保存；接口暂时限流，请稍后重试": "Sign-in saved; the API is temporarily rate-limited. Please try again later",
+    "登录态已保存；校验暂不可用，请稍后重试": "Sign-in saved; verification is temporarily unavailable. Please try again later"
 };
 const EN = { ...EN_BASE, ...EN_MISSING };
 
@@ -4703,6 +4704,27 @@ function TianyiToolsTab() {
 // 提前判失败并丢掉成功态；留 70s 余量（含网络/事件循环抖动）。
 const BAIDU_QR_POLL_TIMEOUT_MS = 70000;
 const BAIDU_QR_POLL_FAILURE_LIMIT = 3;
+// 健康校验结果分类：限流/网关/WAF/网络临时不可用不能展示成「登录无效」，
+// 否则用户会误以为扫码登录失败。扫码成功不再自动校验，仅手动检查会用到这些判断。
+const HEALTH_TRANSIENT_PATTERN = /http\s*405|\b405\b|限流|暂不可用|暂时不可用|rate[ -]?limit|too many requests/i;
+function isHealthTransientMessage(message) {
+    return HEALTH_TRANSIENT_PATTERN.test(String(message || ""));
+}
+function isBaiduHealthTransient(health) {
+    if (!health || typeof health !== "object")
+        return false;
+    return health.stage === "unavailable" || health.transient === true || isHealthTransientMessage(health.message);
+}
+function isGenericHealthTransient(health) {
+    if (!health || typeof health !== "object" || health.ok === true)
+        return false;
+    if (health.transient === true)
+        return true;
+    const stage = String(health.stage || "").trim().toLowerCase();
+    if (stage === "login_invalid" || stage === "login")
+        return false;
+    return true;
+}
 function SettingsPage() {
     const language = useLanguage();
     const [loading, setLoading] = SP_REACT.useState(true);
@@ -5198,20 +5220,6 @@ function SettingsPage() {
                     catch {
                         // 登录成功优先，设置刷新失败不覆盖成功状态。
                     }
-                    // 登录成功后自动做一次在线健康校验，结果展示在「检查登录状态」下方。
-                    try {
-                        const healthResult = await withTimeout(checkBaiduWebHealth(), 30000, "百度登录检查超时");
-                        if (seq === baiduQrSeqRef.current) {
-                            if (healthResult && healthResult.status === "success" && healthResult.data)
-                                setBaiduHealth(healthResult.data);
-                            else
-                                setBaiduHealth({ ok: false, message: String((healthResult && healthResult.message) || "百度登录检查失败"), checks: [] });
-                        }
-                    }
-                    catch (healthError) {
-                        if (seq === baiduQrSeqRef.current)
-                            setBaiduHealth({ ok: false, message: errorText(healthError), checks: [] });
-                    }
                     return;
                 }
                 if (next.stage === "waiting" || next.stage === "scanned") {
@@ -5260,7 +5268,7 @@ function SettingsPage() {
             if (result.status !== "success" || !result.data) {
                 throw new Error(result.message || "获取百度二维码失败");
             }
-            if (!result.data.qr_data_url && !result.data.qrcode_url) {
+            if (!result.data.qr_data_url && !result.data.qr_svg && !result.data.qrcode_url) {
                 throw new Error("百度二维码为空");
             }
             setBaiduQr(result.data);
@@ -5326,11 +5334,15 @@ function SettingsPage() {
                 throw new Error(result.message || "百度登录检查失败");
             }
             setBaiduHealth(result.data);
-            toaster.toast({ title: "FreedeckCY", body: String(result.data.message || "检查完成"), duration: 5000 });
+            const body = isBaiduHealthTransient(result.data)
+                ? "登录态已保存；接口暂时限流，请稍后重试"
+                : String(result.data.message || "检查完成");
+            toaster.toast({ title: "FreedeckCY", body, duration: 5000 });
         }
         catch (error) {
-            setBaiduHealth({ ok: false, message: errorText(error), checks: [] });
-            toastError(error);
+            // 检查 RPC 超时/网络异常也属于“暂不可用”，保留已登录状态，用黄色中性提示。
+            setBaiduHealth({ ok: false, stage: "unavailable", transient: true, message: errorText(error), checks: [] });
+            toaster.toast({ title: "FreedeckCY", body: "登录态已保存；接口暂时限流，请稍后重试", duration: 5000 });
         }
         finally {
             setCheckingBaiduHealth(false);
@@ -6142,7 +6154,7 @@ function SettingsPage() {
                             !login.logged_in ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => void onOpenTianyiLogin(), disabled: openingTianyiLogin, children: openingTianyiLogin ? "登录入口准备中..." : "打开登录桥接页（备用）" }) })) : null,
                         ] }), _local_SP_JSX.jsxs(DFL.PanelSection, { title: "\u767E\u5EA6\u7F51\u76D8\uFF08\u626B\u7801\u767B\u5F55\uFF09", children: [_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: baiduWebLogin.logged_in
                                         ? `已登录：${baiduWebLogin.user_account || "百度账号"}`
-                                        : "未登录（扫码后使用 BDUSS/Cookie，无需开放平台 App Key）" }) }), _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => void onCheckBaiduHealth(), disabled: checkingBaiduHealth || !baiduWebLogin.logged_in, children: checkingBaiduHealth ? "检查中..." : "检查登录状态" }) }), baiduHealth ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "4px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: [_local_SP_JSX.jsx("div", { style: { color: baiduHealth.ok ? "#9fe6a8" : "#ffb4a8", fontWeight: 600 }, children: baiduHealth.message || "检查完成" }), ...(Array.isArray(baiduHealth.checks) ? baiduHealth.checks.map((check, index) => (_local_SP_JSX.jsx("div", { style: { color: check.status === "fail" ? "#ffb4a8" : check.status === "warn" ? "#ffd479" : "#b9c9d8" }, children: `${check.label || check.id || "检查"}：${check.detail || ""}` }, `${check.id || "check"}-${index}`))) : [])] }) })) : null, baiduQr.stage === "failed" || baiduQr.stage === "expired" ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", color: "#ffb4a8", lineHeight: 1.5 }, children: baiduQr.message || "扫码失败，请重试" }) })) : null, baiduQr.stage === "waiting" || baiduQr.stage === "scanned" ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "8px", alignItems: "center" }, children: [baiduQr.qr_data_url ? (_local_SP_JSX.jsx("img", { src: baiduQr.qr_data_url, alt: "\u767E\u5EA6\u626B\u7801\u767B\u5F55", style: { width: "180px", height: "180px", background: "#fff", padding: "8px", borderRadius: "8px" } })) : (_local_SP_JSX.jsxs("div", { style: { fontSize: "12px" }, children: ["\u4E8C\u7EF4\u7801\u56FE\u7247\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u6253\u5F00\uFF1A", _local_SP_JSX.jsx("div", { style: { wordBreak: "break-all" }, children: baiduQr.qrcode_url })] })), !baiduQr.qr_data_url && baiduQr.qrcode_url ? (_local_SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => openExternalUrl(String(baiduQr.qrcode_url || "")), children: "打开二维码链接" })) : null, _local_SP_JSX.jsx("div", { style: { fontSize: "12px" }, children: baiduQr.message || "请用百度 App 扫码" }), _local_SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: onCancelBaiduQr, children: "\u53D6\u6D88\u626B\u7801" })] }) })) : (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: onStartBaiduQr, disabled: baiduQrBusy, children: baiduQrBusy ? "获取中..." : "扫码登录百度网盘" }) })), _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: onClearBaiduWeb, disabled: baiduQrBusy || !baiduWebLogin.logged_in, children: "\u9000\u51FA\u767E\u5EA6\u7F51\u76D8" }) })] }), _local_SP_JSX.jsxs(DFL.PanelSection, { title: "\u767E\u5EA6\u7F51\u76D8 OpenAPI\uFF08\u53EF\u9009\uFF0C\u9700\u5F00\u53D1\u8005\u8D44\u8D28\uFF09", children: [_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: baiduLogin.logged_in
+                                        : "未登录（扫码后使用 BDUSS/Cookie，无需开放平台 App Key）" }) }), _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => void onCheckBaiduHealth(), disabled: checkingBaiduHealth || !baiduWebLogin.logged_in, children: checkingBaiduHealth ? "检查中..." : "检查登录状态" }) }), baiduHealth ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "4px", width: "100%", fontSize: "11px", lineHeight: 1.5 }, children: isBaiduHealthTransient(baiduHealth) ? [_local_SP_JSX.jsx("div", { style: { color: "#ffd479", fontWeight: 600, wordBreak: "break-word" }, children: "登录态已保存；接口暂时限流，请稍后重试" }), baiduHealth.message ? (_local_SP_JSX.jsx("div", { style: { color: "#ffd479", opacity: 0.86, wordBreak: "break-word" }, children: baiduHealth.message })) : null] : [_local_SP_JSX.jsx("div", { style: { color: baiduHealth.ok ? "#9fe6a8" : "#ffb4a8", fontWeight: 600 }, children: baiduHealth.message || "检查完成" }), ...(Array.isArray(baiduHealth.checks) ? baiduHealth.checks.map((check, index) => (_local_SP_JSX.jsx("div", { style: { color: check.status === "fail" ? "#ffb4a8" : check.status === "warn" ? "#ffd479" : "#b9c9d8" }, children: `${check.label || check.id || "检查"}：${check.detail || ""}` }, `${check.id || "check"}-${index}`))) : [])] }) })) : null, baiduQr.stage === "failed" || baiduQr.stage === "expired" ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", color: "#ffb4a8", lineHeight: 1.5 }, children: baiduQr.message || "扫码失败，请重试" }) })) : null, baiduQr.stage === "waiting" || baiduQr.stage === "scanned" ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: "8px", alignItems: "center" }, children: [baiduQr.qr_data_url || baiduQr.qr_svg ? (_local_SP_JSX.jsx("img", { src: baiduQr.qr_data_url || baiduQr.qr_svg, alt: "\u767E\u5EA6\u626B\u7801\u767B\u5F55", style: { width: "180px", height: "180px", background: "#fff", padding: "8px", borderRadius: "8px" } })) : (_local_SP_JSX.jsxs("div", { style: { fontSize: "12px" }, children: ["\u4E8C\u7EF4\u7801\u56FE\u7247\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u6253\u5F00\uFF1A", _local_SP_JSX.jsx("div", { style: { wordBreak: "break-all" }, children: baiduQr.qrcode_url })] })), !(baiduQr.qr_data_url || baiduQr.qr_svg) && baiduQr.qrcode_url ? (_local_SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => openExternalUrl(String(baiduQr.qrcode_url || "")), children: "打开二维码链接" })) : null, _local_SP_JSX.jsx("div", { style: { fontSize: "12px" }, children: baiduQr.message || "请用百度 App 扫码" }), _local_SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: onCancelBaiduQr, children: "\u53D6\u6D88\u626B\u7801" })] }) })) : (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: onStartBaiduQr, disabled: baiduQrBusy, children: baiduQrBusy ? "获取中..." : "扫码登录百度网盘" }) })), _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: onClearBaiduWeb, disabled: baiduQrBusy || !baiduWebLogin.logged_in, children: "\u9000\u51FA\u767E\u5EA6\u7F51\u76D8" }) })] }), _local_SP_JSX.jsxs(DFL.PanelSection, { title: "\u767E\u5EA6\u7F51\u76D8 OpenAPI\uFF08\u53EF\u9009\uFF0C\u9700\u5F00\u53D1\u8005\u8D44\u8D28\uFF09", children: [_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: baiduLogin.logged_in
                                         ? `已授权：${baiduLogin.user_account || "百度账号"}`
                                         : baiduLogin.configured
                                             ? "已配置应用，待授权"
@@ -7656,7 +7668,8 @@ function normalizeQrLoginPayload(data) {
 }
 function qrLoginImageSource(state) {
     const qr = (state && typeof state === "object") ? state : {};
-    return String(qr.qr_svg || qr.qr_data_url || qr.qr_image || "").trim();
+    // 优先 PNG/位图 data URL（部分环境 SVG data URI 不显示）；仅 qr_svg 时仍可用。
+    return String(qr.qr_data_url || qr.qr_svg || qr.qr_image || "").trim();
 }
 function mergeQrLoginState(current, next) {
     const prev = (current && typeof current === "object") ? current : {};
@@ -8010,7 +8023,7 @@ function XunleiLoginSection() {
     const [health, setHealth] = SP_REACT.useState(null);
     const [busy, setBusy] = SP_REACT.useState("");
     const [error, setError] = SP_REACT.useState("");
-    // 扫码成功后的自动健康校验/手动操作共用 generation：重扫、注销、手动检查都会递增，
+    // 健康校验/手动操作共用 generation：重扫、注销、手动检查都会递增，
     // 慢响应只能在其 generation 仍是最新时写 health/error（避免旧结果覆盖新状态）。
     const healthSeqRef = SP_REACT.useRef(0);
     const load = SP_REACT.useCallback(async (generation) => {
@@ -8082,7 +8095,10 @@ function XunleiLoginSection() {
         catch (err) {
             if (generation !== healthSeqRef.current)
                 return;
-            setError(errorText(err));
+            // 检查 RPC 超时/网络异常属于“暂不可用”，不能展示成登录失效；保留已配置状态。
+            const message = errorText(err);
+            setError("");
+            setHealth({ ok: false, stage: "unavailable", transient: true, message, error: message });
         }
         finally {
             setBusy("");
@@ -8131,24 +8147,11 @@ function XunleiLoginSection() {
         if (generation !== healthSeqRef.current)
             return;
         toaster.toast({ title: "FreedeckCY", body: "扫码登录成功" });
-        // 扫码成功后自动做一次在线凭据/账号校验，结果展示在「检查凭据」下方。
-        try {
-            const result = await withTimeout(checkXunleiLoginHealth({}), 30000, "检查迅雷凭据超时");
-            if (generation !== healthSeqRef.current)
-                return;
-            if (!result || result.status !== "success")
-                throw new Error((result && result.message) || "检查失败");
-            setHealth(result.data || {});
-            setError("");
-            await load(generation);
-        }
-        catch (err) {
-            if (generation !== healthSeqRef.current)
-                return;
-            setError(`登录后校验失败：${errorText(err)}`);
-        }
+        // 扫码成功后不再自动请求 health（避免刚换票就触发限流/405）；健康检查只由
+        // 用户点「检查凭据」触发，成功后只刷新登录态并收起二维码。
     }, [load]);
     const configured = Boolean(status && status.logged_in);
+    const xunleiHealthTransient = isGenericHealthTransient(health);
     return (_local_SP_JSX.jsx(DFL.PanelSection, { title: "迅雷网盘", children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
                 _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "迅雷网盘支持手机迅雷 App 扫码登录；公开分享无需登录也可解析，扫码失败时仍可手动填写 Authorization/Cookie。" }) }),
                 _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: configured ? `已配置：${status.user_account || "迅雷账号"}` : "未配置（公开分享通常可直接解析）" }) }),
@@ -8160,8 +8163,8 @@ function XunleiLoginSection() {
                             _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void check(), disabled: Boolean(busy), style: { width: "auto", minWidth: "90px" }, children: busy === "check" ? "检查中..." : "检查凭据" }),
                             _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void clear(), disabled: Boolean(busy) || !configured, style: { width: "auto", minWidth: "80px" }, children: busy === "clear" ? "清除中..." : "清除凭据" }),
                         ] }) }),
-                health ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { style: { fontSize: "11px", lineHeight: 1.5, color: health.ok ? "#9fe6a8" : "#ffb4a8", wordBreak: "break-word" }, children: [
-                            health.ok ? "凭据可用/公开分享可解析" : `检查结果：${health.message || health.error || "不可用"}`,
+                health ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { style: { fontSize: "11px", lineHeight: 1.5, color: health.ok ? "#9fe6a8" : (xunleiHealthTransient ? "#ffd479" : "#ffb4a8"), wordBreak: "break-word" }, children: [
+                            health.ok ? "凭据可用/公开分享可解析" : (xunleiHealthTransient ? "登录态已保存；校验暂不可用，请稍后重试" : `检查结果：${health.message || health.error || "不可用"}`),
                         ] }) })) : null,
                 error ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "11px", color: "#ffb4a8", wordBreak: "break-word" }, children: error }) })) : null,
             ] }) }));
@@ -8172,7 +8175,7 @@ function QuarkLoginSection() {
     const [health, setHealth] = SP_REACT.useState(null);
     const [busy, setBusy] = SP_REACT.useState("");
     const [error, setError] = SP_REACT.useState("");
-    // 扫码成功后的自动健康校验/手动操作共用 generation：重扫、注销、手动检查都会递增，
+    // 健康校验/手动操作共用 generation：重扫、注销、手动检查都会递增，
     // 慢响应只能在其 generation 仍是最新时写 health/error（避免旧结果覆盖新状态）。
     const healthSeqRef = SP_REACT.useRef(0);
     const load = SP_REACT.useCallback(async (generation) => {
@@ -8243,7 +8246,10 @@ function QuarkLoginSection() {
         catch (err) {
             if (generation !== healthSeqRef.current)
                 return;
-            setError(errorText(err));
+            // 检查 RPC 超时/网络异常属于“暂不可用”，不能展示成登录失效；保留已登录状态。
+            const message = errorText(err);
+            setError("");
+            setHealth({ ok: false, stage: "unavailable", transient: true, message, error: message });
         }
         finally {
             setBusy("");
@@ -8292,24 +8298,11 @@ function QuarkLoginSection() {
         if (generation !== healthSeqRef.current)
             return;
         toaster.toast({ title: "FreedeckCY", body: "扫码登录成功" });
-        // 扫码成功后自动做一次在线登录/容量校验，结果展示在「检查登录」下方。
-        try {
-            const result = await withTimeout(checkQuarkLoginHealth({}), 30000, "检查夸克登录状态超时");
-            if (generation !== healthSeqRef.current)
-                return;
-            if (!result || result.status !== "success")
-                throw new Error((result && result.message) || "检查失败");
-            setHealth(result.data || {});
-            setError("");
-            await load(generation);
-        }
-        catch (err) {
-            if (generation !== healthSeqRef.current)
-                return;
-            setError(`登录后校验失败：${errorText(err)}`);
-        }
+        // 扫码成功后不再自动请求 health（避免刚换票就触发限流/405）；健康检查只由
+        // 用户点「检查登录」触发，成功后只刷新登录态并收起二维码。
     }, [load]);
     const loggedIn = Boolean(status && status.logged_in);
+    const quarkHealthTransient = isGenericHealthTransient(health);
     return (_local_SP_JSX.jsx(DFL.PanelSection, { title: "夸克网盘", children: _local_SP_JSX.jsxs(_local_SP_JSX.Fragment, { children: [
                 _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.6, opacity: 0.86 }, children: "夸克网盘支持手机夸克 App 扫码登录；扫码失败时仍可手动粘贴浏览器 Cookie。" }) }),
                 _local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "12px", lineHeight: 1.5 }, children: loggedIn ? `已登录：${status.user_account || "夸克账号"}` : "未登录" }) }),
@@ -8320,9 +8313,9 @@ function QuarkLoginSection() {
                             _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void check(), disabled: Boolean(busy) || !loggedIn, style: { width: "auto", minWidth: "90px" }, children: busy === "check" ? "检查中..." : "检查登录" }),
                             _local_SP_JSX.jsx(DFL.DialogButton, { onClick: () => void clear(), disabled: Boolean(busy) || !loggedIn, style: { width: "auto", minWidth: "80px" }, children: busy === "clear" ? "清除中..." : "清除登录" }),
                         ] }) }),
-                health ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { style: { fontSize: "11px", lineHeight: 1.5, color: health.ok ? "#9fe6a8" : "#ffb4a8", wordBreak: "break-word" }, children: [
-                            health.ok ? `登录有效${health.user ? `：${health.user}` : ""}` : `登录无效：${health.message || health.error || "未知错误"}`,
-                            health.total_capacity ? ` · 容量 ${health.use_capacity || 0}/${health.total_capacity}` : "",
+                health ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsxs("div", { style: { fontSize: "11px", lineHeight: 1.5, color: health.ok ? "#9fe6a8" : (quarkHealthTransient ? "#ffd479" : "#ffb4a8"), wordBreak: "break-word" }, children: [
+                            health.ok ? `登录有效${health.user ? `：${health.user}` : ""}` : (quarkHealthTransient ? "登录态已保存；校验暂不可用，请稍后重试" : `登录无效：${health.message || health.error || "未知错误"}`),
+                            health.ok && health.total_capacity ? ` · 容量 ${health.use_capacity || 0}/${health.total_capacity}` : "",
                         ] }) })) : null,
                 error ? (_local_SP_JSX.jsx(DFL.PanelSectionRow, { children: _local_SP_JSX.jsx("div", { style: { fontSize: "11px", color: "#ffb4a8", wordBreak: "break-word" }, children: error }) })) : null,
             ] }) }));

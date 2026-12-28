@@ -26,6 +26,12 @@ def _load_module():
     return importlib.import_module("xunlei_client")
 
 
+@pytest.fixture(autouse=True)
+def _reset_xunlei_health_cooldown(monkeypatch):
+    module = _load_module()
+    monkeypatch.setattr(module, "_HEALTH_405_COOLDOWN_UNTIL", 0.0)
+
+
 def _run(coro):
     return asyncio.run(coro)
 
@@ -1353,6 +1359,23 @@ def test_refresh_xunlei_access_token_network_failure_is_not_auth_error(monkeypat
     assert module.is_xunlei_auth_error(excinfo.value) is False
 
 
+def test_refresh_xunlei_access_token_405_is_transient(monkeypatch) -> None:
+    """refresh 端点 405（含 JSON error 业务码）也不能提示重新扫码。"""
+    module = _load_module()
+
+    def handler(call):
+        raise module.XunleiApiError(
+            "method not allowed", code=405, status=405, stage="api"
+        )
+
+    _install_api(monkeypatch, module, handler)
+    with pytest.raises(module.XunleiApiError) as excinfo:
+        _run(module.refresh_xunlei_access_token("RT-VALID"))
+    assert excinfo.value.diagnostics["transient"] is True
+    assert module.is_xunlei_auth_error(excinfo.value) is False
+    assert "稍后重试" in str(excinfo.value)
+
+
 def test_resolve_captures_sharer_id_and_ancestor_chain(monkeypatch) -> None:
     module = _load_module()
 
@@ -1877,7 +1900,90 @@ def test_check_xunlei_health_network_error_does_not_raise(monkeypatch) -> None:
     _install_api(monkeypatch, module, handler)
     result = _run(module.check_xunlei_health("Bearer x"))
     assert result["ok"] is False
-    assert result["stage"] == "network"
+    assert result["stage"] == "unavailable"
+    assert "接口暂时不可用" in result["message"]
+    assert "登录态已保留" in result["message"]
+
+
+@pytest.mark.parametrize(
+    "error_factory",
+    [
+        lambda module: module.XunleiApiError(
+            "method not allowed", code=405, status=405, stage="http"
+        ),
+        lambda module: module.XunleiApiError(
+            "bad gateway", code=502, status=502, stage="http"
+        ),
+        lambda module: module.XunleiApiError(
+            "too many requests", code=429, status=429, stage="http"
+        ),
+        # 5xx 响应体即使带 auth 错误码/阶段也必须优先判 unavailable
+        lambda module: module.XunleiApiError(
+            "expired upstream gateway", code=16, status=502, stage="auth"
+        ),
+        lambda module: module.XunleiApiError(
+            "迅雷网盘响应解析失败（非 JSON 对象）", stage="parse"
+        ),
+        lambda module: module.XunleiApiError("网络请求失败", stage="network"),
+    ],
+)
+def test_check_xunlei_health_interface_errors_are_unavailable(
+    monkeypatch, error_factory
+) -> None:
+    """405/5xx/429/HTML/网络：判 unavailable，不能误报登录失效。"""
+    module = _load_module()
+
+    def handler(call):
+        if _call_key(call) == "captcha":
+            return {"captcha_token": "cap-health"}
+        raise error_factory(module)
+
+    _install_api(monkeypatch, module, handler)
+    result = _run(module.check_xunlei_health("Bearer valid-but-unchecked", cookie=""))
+    assert result["ok"] is False
+    assert result["stage"] == "unavailable"
+    assert "接口暂时不可用" in result["message"]
+    assert "登录态已保留" in result["message"]
+    assert "无效或已过期" not in result["message"]
+    assert result["has_authorization"] is True
+
+
+def test_check_xunlei_health_captcha_405_is_unavailable(monkeypatch) -> None:
+    module = _load_module()
+
+    def handler(call):
+        raise module.XunleiApiError(
+            "method not allowed", code=405, status=405, stage="captcha"
+        )
+
+    _install_api(monkeypatch, module, handler)
+    result = _run(module.check_xunlei_health("Bearer valid-but-unchecked"))
+    assert result["ok"] is False
+    assert result["stage"] == "unavailable"
+    assert "登录态已保留" in result["message"]
+
+
+def test_check_xunlei_health_405_cooldown_skips_repeated_requests(monkeypatch) -> None:
+    module = _load_module()
+    calls: List[Dict[str, Any]] = []
+
+    def handler(call):
+        calls.append(call)
+        if _call_key(call) == "captcha":
+            return {"captcha_token": "cap-health"}
+        raise module.XunleiApiError(
+            "method not allowed", code=405, status=405, stage="http"
+        )
+
+    _install_api(monkeypatch, module, handler)
+    first = _run(module.check_xunlei_health("Bearer valid-but-unchecked"))
+    assert first["stage"] == "unavailable"
+    assert len(calls) == 2  # captcha + files
+
+    second = _run(module.check_xunlei_health("Bearer valid-but-unchecked"))
+    assert second["stage"] == "unavailable"
+    assert "登录态已保留" in second["message"]
+    assert len(calls) == 2, "405 冷却期内不应再发健康检查请求"
 
 
 def test_check_xunlei_health_unexpected_error_does_not_raise(monkeypatch) -> None:
@@ -1903,3 +2009,67 @@ def test_check_xunlei_health_does_not_leak_credentials(monkeypatch) -> None:
     dumped = json.dumps(result, ensure_ascii=False)
     assert "secret-auth" not in dumped
     assert "secret-cookie" not in dumped
+
+
+def test_xunlei_health_with_refresh_transient_overrides_login_invalid() -> None:
+    module = _load_module()
+
+    class _TransientRefreshError(RuntimeError):
+        diagnostics = {"stage": "refresh", "transient": True}
+
+    stage, message, error, needs_relogin = module.xunlei_health_with_refresh(
+        {
+            "ok": False,
+            "stage": "login_invalid",
+            "message": "迅雷 Authorization/Cookie 无效或已过期",
+            "error": "401",
+        },
+        _TransientRefreshError("刷新接口 502"),
+    )
+    assert stage == "unavailable"
+    assert "暂时不可用" in message and "登录态已保留" in message
+    assert "刷新失败" in message
+    assert error == "401"
+    assert needs_relogin is False
+
+
+def test_xunlei_health_with_refresh_keeps_auth_failure_and_ok_behaviour() -> None:
+    module = _load_module()
+    auth_failure = {
+        "ok": False,
+        "stage": "login_invalid",
+        "message": "迅雷 Authorization/Cookie 无效或已过期",
+        "error": "4126",
+    }
+    stage, message, error, needs_relogin = module.xunlei_health_with_refresh(
+        auth_failure, RuntimeError("refresh_token 已失效")
+    )
+    assert stage == "login_invalid"
+    assert "刷新失败" in message and error == "4126"
+    assert needs_relogin is True
+
+    stage, message, error, needs_relogin = module.xunlei_health_with_refresh(
+        {"ok": True, "stage": "ok", "message": "迅雷网盘登录正常", "error": ""},
+        RuntimeError("刷新接口暂时不可用"),
+    )
+    assert (stage, message, error, needs_relogin) == ("ok", "迅雷网盘登录正常", "", False)
+
+
+def test_xunlei_health_non_transient_refresh_with_unavailable_is_visible() -> None:
+    """非瞬态 refresh 失败 + health unavailable：转 login_invalid，不能被泛型暂不可用隐藏。"""
+    module = _load_module()
+    stage, message, error, needs_relogin = module.xunlei_health_with_refresh(
+        {
+            "ok": False,
+            "stage": "unavailable",
+            "message": "迅雷网盘接口暂时不可用，登录态已保留，请稍后重试",
+            "error": "405",
+        },
+        RuntimeError("refresh_token 已失效（4126）"),
+    )
+    assert stage == "login_invalid"
+    assert needs_relogin is True
+    assert "access_token 刷新失败" in message and "4126" in message
+    assert "登录态已保留" not in message
+    assert "重新扫码" in message
+    assert error == "405"

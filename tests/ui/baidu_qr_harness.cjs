@@ -26,11 +26,15 @@
  *     + toast；已登录时手动「检查登录状态」也调用 check_tianyi_login_health。
  *     （面板完整生命周期在 qr_login_harness.cjs 覆盖，包括 running 归一、base64 图片、
  *     过期自动提示、取消/重试。）
- * 10. 夸克/迅雷 QrLoginPanel.onSuccess 自动调用健康检查；百度扫码成功后自动
- *     check_baidu_web_health。
+ * 10. 扫码成功不再自动请求 health（避免刚换票触发 405/限流）：百度/夸克/迅雷只保留
+ *     toast + 刷新登录态；手动「检查登录状态/检查登录/检查凭据」仍会调用 health。
  * 11. 复审竞态：天翼 health epoch（注销/重扫后旧 health 不得回写 health 行或 login UI；
  *     手动检查 ref 防连点）；夸克/迅雷 onQrSuccess 的 generation 守卫（旧 load/health/
  *     setError 在重扫或清除登录后丢弃）。
+ * 12. 健康结果区分限流/暂不可用与登录失效：Baidu unavailable/HTTP405/限流/超时用黄色
+ *     「登录态已保存；接口暂时限流，请稍后重试」；Quark 非 login_invalid 用「校验暂不可用」，
+ *     login_invalid 仍显示「登录无效」；登录状态/账号保持已登录。
+ * 13. 百度二维码：qr_data_url 空但 qr_svg 有值时渲染 SVG 兜底；两者都有时优先 PNG。
  *
  * 运行：node tests/ui/baidu_qr_harness.cjs
  */
@@ -680,8 +684,8 @@ async function scenarioSuccessScannedAndRefresh() {
     assert(hasViewText(runtime, '已登录：Alice'), 'baiduWebLogin updated with account after success');
     assert(app.toasts.some((t) => String(t.body || '').includes('百度网盘扫码登录成功')), 'success toast emitted');
     assert(callCount(app, 'get_tianyi_panel_state') >= 2, 'refreshSettings called after success');
-    assert(callCount(app, 'check_baidu_web_health') >= 1, 'Baidu success triggers automatic health verification');
-    assert(hasViewText(runtime, '百度登录状态有效'), 'Baidu health result rendered after QR success');
+    assertEqual(callCount(app, 'check_baidu_web_health'), 0, 'Baidu QR success must NOT auto-call health (avoids 405/rate-limit)');
+    assert(!hasViewText(runtime, '百度登录状态有效'), 'no Baidu health row before the user clicks 检查登录状态');
     assert(!hasViewText(runtime, '扫码状态连续失败'), 'no failure text on success');
     assert(!hasViewText(runtime, '已扫码，请在手机上确认登录'), 'QR prompt收起 after success');
     runtime.unmount();
@@ -951,27 +955,40 @@ async function scenarioTianyiAccountLoginEntry() {
     runtime2.unmount();
 }
 
-async function scenarioQuarkXunleiPostLoginHealth() {
+async function scenarioQuarkXunleiManualHealth() {
+    let quarkHealthCalls = 0;
+    let xunleiHealthCalls = 0;
     const app = createApp({
         get_quark_login_status: async () => ok({ logged_in: true, user_account: 'QuarkUser', message: '已登录' }),
-        check_quark_login_health: async () => ok({ ok: true, message: '登录有效', user: 'QuarkUser', user_account: 'QuarkUser', logged_in: true }),
+        check_quark_login_health: async () => {
+            quarkHealthCalls += 1;
+            return ok({ ok: true, message: '登录有效', user: 'QuarkUser', user_account: 'QuarkUser', logged_in: true });
+        },
         get_xunlei_login_status: async () => ok({ logged_in: true, user_account: 'XunleiUser', message: '已配置登录凭据' }),
-        check_xunlei_login_health: async () => ok({ ok: true, message: '凭据可用', logged_in: true }),
+        check_xunlei_login_health: async () => {
+            xunleiHealthCalls += 1;
+            return ok({ ok: true, message: '凭据可用', logged_in: true });
+        },
     });
 
-    // 直接挂载 QuarkLoginSection：取它传给 QrLoginPanel 的 onSuccess prop 模拟扫码成功。
     const quarkRuntime = createRuntime(app.mod.QuarkLoginSection, {}, app.hookBridge);
     quarkRuntime.render();
     await settle([quarkRuntime]);
     const quarkPanel = findAllElements(quarkRuntime.tree, (node) => node.type === app.mod.QrLoginPanel)[0];
     assert(quarkPanel && typeof quarkPanel.props.onSuccess === 'function', 'Quark section wires QrLoginPanel onSuccess');
-    assert(typeof quarkPanel.props.onStart === 'function', 'Quark section wires QrLoginPanel onStart');
     quarkPanel.props.onStart();
     await quarkPanel.props.onSuccess();
     await settle([quarkRuntime]);
-    assert(callCount(app, 'check_quark_login_health') >= 1, 'Quark QR success auto-runs health check');
-    assert(hasText(quarkRuntime.tree, '登录有效：QuarkUser'), 'Quark health result rendered after QR success');
+    assertEqual(quarkHealthCalls, 0, 'Quark QR success must NOT auto-call health (avoids 405/rate-limit)');
+    assert(!hasText(quarkRuntime.tree, '登录有效：'), 'no Quark health row before the user clicks 检查登录');
+    assert(hasText(quarkRuntime.tree, '已登录：QuarkUser'), 'Quark login state/account still shown after QR success');
     assert(app.toasts.some((t) => String(t.body || '').includes('扫码登录成功')), 'Quark QR success toast emitted');
+    const quarkCheckBtn = buttonByText(quarkRuntime, '检查登录');
+    assert(quarkCheckBtn && quarkCheckBtn.props.disabled !== true, 'Quark manual 检查登录 button enabled');
+    click(app, quarkCheckBtn);
+    await settle([quarkRuntime]);
+    assertEqual(quarkHealthCalls, 1, 'Quark manual 检查登录 calls health exactly once');
+    assert(hasText(quarkRuntime.tree, '登录有效：QuarkUser'), 'Quark manual health result shown');
     quarkRuntime.unmount();
 
     const xunleiRuntime = createRuntime(app.mod.XunleiLoginSection, {}, app.hookBridge);
@@ -979,13 +996,29 @@ async function scenarioQuarkXunleiPostLoginHealth() {
     await settle([xunleiRuntime]);
     const xunleiPanel = findAllElements(xunleiRuntime.tree, (node) => node.type === app.mod.QrLoginPanel)[0];
     assert(xunleiPanel && typeof xunleiPanel.props.onSuccess === 'function', 'Xunlei section wires QrLoginPanel onSuccess');
-    assert(typeof xunleiPanel.props.onStart === 'function', 'Xunlei section wires QrLoginPanel onStart');
     xunleiPanel.props.onStart();
     await xunleiPanel.props.onSuccess();
     await settle([xunleiRuntime]);
-    assert(callCount(app, 'check_xunlei_login_health') >= 1, 'Xunlei QR success auto-runs health check');
-    assert(hasText(xunleiRuntime.tree, '凭据可用/公开分享可解析'), 'Xunlei health result rendered after QR success');
+    assertEqual(xunleiHealthCalls, 0, 'Xunlei QR success must NOT auto-call health');
+    assert(!hasText(xunleiRuntime.tree, '凭据可用/公开分享可解析'), 'no Xunlei health row before manual check');
+    assert(hasText(xunleiRuntime.tree, '已配置：XunleiUser'), 'Xunlei login state/account still shown after QR success');
     assert(app.toasts.some((t) => String(t.body || '').includes('扫码登录成功')), 'Xunlei QR success toast emitted');
+    const xunleiCheckBtn = buttonByText(xunleiRuntime, '检查凭据');
+    assert(xunleiCheckBtn && xunleiCheckBtn.props.disabled !== true, 'Xunlei manual 检查凭据 button enabled');
+    click(app, xunleiCheckBtn);
+    await settle([xunleiRuntime]);
+    assertEqual(xunleiHealthCalls, 1, 'Xunlei manual 检查凭据 calls health exactly once');
+    assert(hasText(xunleiRuntime.tree, '凭据可用/公开分享可解析'), 'Xunlei manual health result shown');
+
+    // Xunlei 瞬态：同款黄色中性提示，不显示成检查失败/登录失效。
+    app.handlers.check_xunlei_login_health = async () => ok({ ok: false, stage: 'http', message: 'HTTP 405 unavailable', error: 'HTTP 405' });
+    const xunleiCheckBtn2 = buttonByText(xunleiRuntime, '检查凭据');
+    assert(xunleiCheckBtn2 && xunleiCheckBtn2.props.disabled !== true, 'Xunlei manual check button re-enabled');
+    click(app, xunleiCheckBtn2);
+    await settle([xunleiRuntime]);
+    assert(hasText(xunleiRuntime.tree, '登录态已保存；校验暂不可用，请稍后重试'), 'Xunlei transient health uses neutral warning');
+    assert(!hasText(xunleiRuntime.tree, '检查结果：'), 'Xunlei transient health must not show red 检查结果');
+    assert(hasText(xunleiRuntime.tree, '已配置：XunleiUser'), 'Xunlei remains configured after transient health');
     xunleiRuntime.unmount();
 }
 
@@ -1137,21 +1170,20 @@ async function scenarioQuarkLateHealthAfterClear() {
     const runtime = createRuntime(app.mod.QuarkLoginSection, {}, app.hookBridge);
     runtime.render();
     await settle([runtime]);
-    const panel = findAllElements(runtime.tree, (node) => node.type === app.mod.QrLoginPanel)[0];
-    assert(panel, 'Quark panel present');
-    const successPromise = panel.props.onSuccess();
-    await settle([runtime]);
-    assertEqual(healthCalls, 1, 'Quark auto health in flight');
+    // 手动点「检查登录」后同 tick 点「清除登录」：两个闭包里的 busy 都还是空，generation 让旧 health 失效。
+    const checkBtn = buttonByText(runtime, '检查登录');
     const clearBtn = buttonByText(runtime, '清除登录');
-    assert(clearBtn && clearBtn.props.disabled !== true, 'Quark clear button available');
+    assert(checkBtn && clearBtn, 'Quark manual check/clear buttons present');
+    click(app, checkBtn);
     click(app, clearBtn);
     await settle([runtime]);
+    assertEqual(healthCalls, 1, 'Quark manual health in flight');
     assert(hasText(runtime.tree, '未登录'), 'Quark logged-out state shown after clear');
 
     lateHealth.resolve(ok({ ok: true, message: '登录有效', user: 'QuarkOld', logged_in: true, user_account: 'QuarkOld' }));
-    await successPromise;
     await settle([runtime]);
     assert(!hasText(runtime.tree, '登录有效：QuarkOld'), 'stale Quark health after clear must not render');
+    assert(hasText(runtime.tree, '未登录'), 'Quark remains logged out after stale health resolves');
     assertEqual(callCount(app, 'clear_quark_login'), 1, 'Quark clear called once');
     runtime.unmount();
 }
@@ -1162,13 +1194,13 @@ async function scenarioQuarkXunleiLateHealthAfterRescan() {
     let xunleiHealthCalls = 0;
     const xunleiLate = deferred();
     const app = createApp({
-        get_quark_login_status: async () => ok({ logged_in: false, user_account: '', message: '未登录' }),
+        get_quark_login_status: async () => ok({ logged_in: true, user_account: 'QuarkBase', message: '已登录' }),
         check_quark_login_health: async () => {
             quarkHealthCalls += 1;
             if (quarkHealthCalls === 1) return quarkLate.promise;
             return ok({ ok: true, message: '登录有效', user: 'QuarkNew', logged_in: true, user_account: 'QuarkNew' });
         },
-        get_xunlei_login_status: async () => ok({ logged_in: false, user_account: '', message: '未配置' }),
+        get_xunlei_login_status: async () => ok({ logged_in: true, user_account: 'XunleiOld', message: '已配置登录凭据' }),
         check_xunlei_login_health: async () => {
             xunleiHealthCalls += 1;
             if (xunleiHealthCalls === 1) return xunleiLate.promise;
@@ -1181,19 +1213,21 @@ async function scenarioQuarkXunleiLateHealthAfterRescan() {
     await settle([quarkRuntime]);
     const quarkPanel = findAllElements(quarkRuntime.tree, (node) => node.type === app.mod.QrLoginPanel)[0];
     assert(quarkPanel, 'Quark panel present');
-    const firstQuark = quarkPanel.props.onSuccess();
+    const quarkCheckBtn = buttonByText(quarkRuntime, '检查登录');
+    assert(quarkCheckBtn && quarkCheckBtn.props.disabled !== true, 'Quark manual check button enabled');
+    click(app, quarkCheckBtn);
     await settle([quarkRuntime]);
-    assertEqual(quarkHealthCalls, 1, 'Quark health in flight');
+    assertEqual(quarkHealthCalls, 1, 'Quark manual health in flight');
     quarkPanel.props.onStart();
     await settle([quarkRuntime]);
     quarkLate.resolve(ok({ ok: true, message: '登录有效', user: 'QuarkOld', logged_in: true, user_account: 'QuarkOld' }));
-    await firstQuark;
     await settle([quarkRuntime]);
     assert(!hasText(quarkRuntime.tree, 'QuarkOld'), 'stale Quark health success after rescan must not render');
     assert(!hasText(quarkRuntime.tree, '登录有效：'), 'stale Quark health row must not render');
 
-    const secondQuark = quarkPanel.props.onSuccess();
-    await secondQuark;
+    const quarkCheckBtn2 = buttonByText(quarkRuntime, '检查登录');
+    assert(quarkCheckBtn2 && quarkCheckBtn2.props.disabled !== true, 'Quark manual check re-enabled after stale health discarded');
+    click(app, quarkCheckBtn2);
     await settle([quarkRuntime]);
     assert(hasText(quarkRuntime.tree, '登录有效：QuarkNew'), 'new Quark health generation applies after rescan');
     quarkRuntime.unmount();
@@ -1203,26 +1237,195 @@ async function scenarioQuarkXunleiLateHealthAfterRescan() {
     await settle([xunleiRuntime]);
     const xunleiPanel = findAllElements(xunleiRuntime.tree, (node) => node.type === app.mod.QrLoginPanel)[0];
     assert(xunleiPanel, 'Xunlei panel present');
-    const firstXunlei = xunleiPanel.props.onSuccess();
+    const xunleiCheckBtn = buttonByText(xunleiRuntime, '检查凭据');
+    assert(xunleiCheckBtn && xunleiCheckBtn.props.disabled !== true, 'Xunlei manual check button enabled');
+    click(app, xunleiCheckBtn);
     await settle([xunleiRuntime]);
-    assertEqual(xunleiHealthCalls, 1, 'Xunlei health in flight');
+    assertEqual(xunleiHealthCalls, 1, 'Xunlei manual health in flight');
     xunleiPanel.props.onStart();
     await settle([xunleiRuntime]);
     xunleiLate.reject(new Error('old xunlei health timeout'));
-    await firstXunlei;
     await settle([xunleiRuntime]);
-    assert(!hasText(xunleiRuntime.tree, '登录后校验失败：'), 'stale Xunlei health failure after rescan must not set error');
+    assert(!hasText(xunleiRuntime.tree, '检查结果：'), 'stale Xunlei health failure after rescan must not render');
+    assert(!hasText(xunleiRuntime.tree, '登录态已保存；校验暂不可用'), 'stale Xunlei transient warning must not render');
 
-    const secondXunlei = xunleiPanel.props.onSuccess();
-    await secondXunlei;
+    const xunleiCheckBtn2 = buttonByText(xunleiRuntime, '检查凭据');
+    assert(xunleiCheckBtn2 && xunleiCheckBtn2.props.disabled !== true, 'Xunlei manual check re-enabled after stale health discarded');
+    click(app, xunleiCheckBtn2);
     await settle([xunleiRuntime]);
     assert(hasText(xunleiRuntime.tree, '凭据可用/公开分享可解析'), 'new Xunlei health generation applies after rescan');
     xunleiRuntime.unmount();
 }
 
+async function scenarioBaiduHealthTransientWarning() {
+    let healthMode = 0;
+    const app = createApp({
+        get_tianyi_panel_state: async () => ok(makePanelState({
+            baidu_login: { logged_in: true, user_account: 'BaiduUser', message: '已登录' },
+        })),
+        check_baidu_web_health: async () => {
+            healthMode += 1;
+            if (healthMode === 1) {
+                return ok({
+                    ok: false,
+                    stage: 'unavailable',
+                    message: '百度登录状态检查暂不可用（HTTP405），请稍后重试',
+                    user: '',
+                    vip_type: 0,
+                    checks: [{ id: 'user', label: '账号信息', status: 'fail', detail: 'HTTP405' }],
+                });
+            }
+            if (healthMode === 2) {
+                return ok({ ok: false, message: '接口触发限流，请稍后重试', user: '', vip_type: 0, checks: [] });
+            }
+            throw new Error('百度登录检查超时');
+        },
+    });
+    const runtime = mountSettings(app);
+    await settle([runtime]);
+    assert(hasViewText(runtime, '已登录：BaiduUser'), 'Baidu account stays logged in before manual health check');
+    const checkBtn = buttonByText(runtime, '检查登录状态');
+    assert(checkBtn && checkBtn.props.disabled !== true, 'Baidu 检查登录状态 button enabled');
+
+    click(app, checkBtn);
+    await settle([runtime]);
+    assert(hasViewText(runtime, '登录态已保存；接口暂时限流，请稍后重试'), 'Baidu unavailable stage shows neutral warning');
+    assert(!hasViewText(runtime, '登录无效'), 'Baidu transient health must not render 登录无效');
+    assert(!hasViewText(runtime, '账号信息：HTTP405'), 'Baidu transient health must not render red check details');
+    assert(hasViewText(runtime, '已登录：BaiduUser'), 'Baidu account still shown logged in after transient health');
+    assert(app.toasts.some((t) => String(t.body || '').includes('登录态已保存；接口暂时限流，请稍后重试')), 'Baidu transient toast is neutral');
+    assertEqual(callCount(app, 'check_baidu_web_health'), 1, 'manual Baidu health called once');
+
+    const checkBtn2 = buttonByText(runtime, '检查登录状态');
+    assert(checkBtn2 && checkBtn2.props.disabled !== true, 'Baidu check button re-enabled');
+    click(app, checkBtn2);
+    await settle([runtime]);
+    assert(hasViewText(runtime, '登录态已保存；接口暂时限流，请稍后重试'), 'Baidu rate-limit message without stage also shows neutral warning');
+    assert(!hasViewText(runtime, '登录无效'), 'Baidu rate-limit message must not render 登录无效');
+    assert(hasViewText(runtime, '已登录：BaiduUser'), 'Baidu account still logged in after rate-limit response');
+
+    const checkBtn3 = buttonByText(runtime, '检查登录状态');
+    assert(checkBtn3 && checkBtn3.props.disabled !== true, 'Baidu check button re-enabled after rate-limit result');
+    click(app, checkBtn3);
+    await settle([runtime]);
+    assert(hasViewText(runtime, '登录态已保存；接口暂时限流，请稍后重试'), 'Baidu health RPC failure shows neutral warning');
+    assert(!hasViewText(runtime, '登录无效'), 'Baidu health RPC failure must not render 登录无效');
+    assert(hasViewText(runtime, '已登录：BaiduUser'), 'Baidu account still logged in after health RPC failure');
+    assertEqual(callCount(app, 'check_baidu_web_health'), 3, 'manual Baidu health called three times');
+    runtime.unmount();
+}
+
+async function scenarioQuarkHealthTransientAndLoginInvalid() {
+    let healthMode = 0;
+    const app = createApp({
+        get_quark_login_status: async () => ok({ logged_in: true, user_account: 'QuarkUser', message: '已登录' }),
+        check_quark_login_health: async () => {
+            healthMode += 1;
+            if (healthMode === 1) {
+                return ok({
+                    ok: false,
+                    stage: 'http',
+                    message: '夸克网盘登录校验失败：HTTP 405',
+                    error: 'HTTP 405',
+                    user: '',
+                    member_type: '',
+                    total_capacity: 0,
+                    use_capacity: 0,
+                    logged_in: true,
+                });
+            }
+            if (healthMode === 2) {
+                return ok({
+                    ok: false,
+                    stage: 'login_invalid',
+                    message: '夸克网盘登录已失效，请重新获取 Cookie',
+                    error: 'jwt expired',
+                    user: '',
+                    member_type: '',
+                    total_capacity: 0,
+                    use_capacity: 0,
+                    logged_in: true,
+                });
+            }
+            throw new Error('检查夸克登录状态超时');
+        },
+    });
+    const runtime = createRuntime(app.mod.QuarkLoginSection, {}, app.hookBridge);
+    runtime.render();
+    await settle([runtime]);
+    assert(hasText(runtime.tree, '已登录：QuarkUser'), 'Quark account shown logged in');
+
+    click(app, buttonByText(runtime, '检查登录'));
+    await settle([runtime]);
+    assert(hasText(runtime.tree, '登录态已保存；校验暂不可用，请稍后重试'), 'Quark http/unavailable stage shows 校验暂不可用');
+    assert(!hasText(runtime.tree, '登录无效：'), 'Quark transient stage must not render 登录无效');
+    assert(!hasText(runtime.tree, '夸克网盘登录校验失败'), 'Quark transient raw failure text not shown');
+    assert(hasText(runtime.tree, '已登录：QuarkUser'), 'Quark login state/account stays logged in after transient health');
+
+    click(app, buttonByText(runtime, '检查登录'));
+    await settle([runtime]);
+    assert(hasText(runtime.tree, '登录无效：夸克网盘登录已失效'), 'Quark login_invalid still shows 登录无效');
+    assert(!hasText(runtime.tree, '登录态已保存；校验暂不可用，请稍后重试'), 'Quark login_invalid replaces transient warning');
+    assert(hasText(runtime.tree, '已登录：QuarkUser'), 'Quark account line remains from login status');
+
+    click(app, buttonByText(runtime, '检查登录'));
+    await settle([runtime]);
+    assert(hasText(runtime.tree, '登录态已保存；校验暂不可用，请稍后重试'), 'Quark health RPC failure is treated as 校验暂不可用');
+    assert(!hasText(runtime.tree, '登录无效：'), 'Quark health RPC failure must not render 登录无效');
+    assertEqual(callCount(app, 'check_quark_login_health'), 3, 'Quark manual health called three times');
+    runtime.unmount();
+}
+
+async function scenarioBaiduQrSvgFallbackAndPngPriority() {
+    let startMode = 'svg';
+    const app = createApp({
+        start_baidu_qr_login: async () => ok(startMode === 'svg'
+            ? {
+                stage: 'waiting',
+                message: '请用百度 App / 百度网盘 App 扫码登录',
+                qr_data_url: '',
+                qr_svg: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+                qrcode_url: 'https://passport.baidu.com/qr?sign=svg-fallback',
+                expires_at: Math.floor(Date.now() / 1000) + 180,
+            }
+            : {
+                stage: 'waiting',
+                message: '请用百度 App / 百度网盘 App 扫码登录',
+                qr_data_url: 'data:image/png;base64,UE5HX0ZBTExCQUNL',
+                qr_svg: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+                qrcode_url: 'https://passport.baidu.com/qr?sign=png-priority',
+                expires_at: Math.floor(Date.now() / 1000) + 180,
+            }),
+        poll_baidu_qr_login: async () => ok({ stage: 'waiting', message: '等待手机扫码…' }),
+        cancel_baidu_qr_login: async () => ok({ stage: 'idle' }),
+    });
+    const runtime = mountSettings(app);
+    await settle([runtime]);
+    click(app, buttonByText(runtime, '扫码登录百度网盘'));
+    await settle([runtime]);
+
+    const getImgs = () => {
+        const imgs = [];
+        for (const node of viewNodes(runtime)) findAllElements(node, (n) => n.type === 'img', imgs);
+        return imgs;
+    };
+    assert(getImgs().some((img) => img.props.src === 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='), 'Baidu qr_svg-only start renders the SVG QR fallback');
+    assert(!hasViewText(runtime, '二维码图片加载失败，请打开：'), 'no image-load failure text when qr_svg is present');
+    assertEqual(buttonByText(runtime, '打开二维码链接'), null, 'qrcode_url external fallback hidden when qr_svg renders');
+
+    click(app, buttonByText(runtime, '取消扫码'));
+    await settle([runtime]);
+    startMode = 'png';
+    click(app, buttonByText(runtime, '扫码登录百度网盘'));
+    await settle([runtime]);
+    assert(getImgs().some((img) => img.props.src === 'data:image/png;base64,UE5HX0ZBTExCQUNL'), 'Baidu prefers qr_data_url PNG when both PNG and SVG are present');
+    assert(!getImgs().some((img) => img.props.src === 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='), 'SVG is not rendered when PNG is available');
+    runtime.unmount();
+}
+
 async function main() {
     await scenarioSuccessScannedAndRefresh();
-    console.log('PASS Baidu scanned→success: refresh login, toast, collapse QR');
+    console.log('PASS Baidu scanned→success: refresh login, toast, collapse QR, no auto health');
     await scenarioFailureThresholdAndRecovery();
     console.log('PASS Baidu failure threshold (3) + transient recovery');
     await scenarioTimeoutAndIdleRecovery();
@@ -1237,8 +1440,8 @@ async function main() {
     console.log('PASS Baidu double-click start only issues one call');
     await scenarioTianyiAccountLoginEntry();
     console.log('PASS Tianyi account-tab native QR panel wiring + onSuccess refresh/health + bridge fallback');
-    await scenarioQuarkXunleiPostLoginHealth();
-    console.log('PASS Quark/Xunlei QrLoginPanel onSuccess auto-runs post-login health check');
+    await scenarioQuarkXunleiManualHealth();
+    console.log('PASS Quark/Xunlei QR success does not auto health; manual check buttons still work (+ Xunlei transient)');
     await scenarioTianyiLateHealthAfterLogoutDoesNotOverride();
     console.log('PASS Tianyi late health after logout cannot restore logged-in UI or health row');
     await scenarioTianyiStaleHealthAfterRescanDoesNotApply();
@@ -1249,6 +1452,12 @@ async function main() {
     console.log('PASS Quark late health after clear does not revive health result');
     await scenarioQuarkXunleiLateHealthAfterRescan();
     console.log('PASS Quark/Xunlei late health after rescan discarded (success + failure generation)');
+    await scenarioBaiduHealthTransientWarning();
+    console.log('PASS Baidu unavailable/405/rate-limit/error health shows neutral warning, stays logged in');
+    await scenarioQuarkHealthTransientAndLoginInvalid();
+    console.log('PASS Quark non-login_invalid health is 校验暂不可用; login_invalid stays 登录无效');
+    await scenarioBaiduQrSvgFallbackAndPngPriority();
+    console.log('PASS Baidu qr_svg fallback renders; qr_data_url PNG takes priority when both exist');
     await scenarioLoginStateRefreshesOnReturnFromBridge();
     console.log('PASS settings login state refreshes on visibility/focus return (bridge fallback)');
     console.log(`BAIDU_QR_UI_HARNESS_OK checks=${checks}`);

@@ -1,3 +1,16 @@
+## v0.58.36
+
+**FreedeckCY 修复 0.58.35 实测回归：百度/夸克扫码确认后仍失败、百度 HTTP405 限流、Windows 百度二维码内容错误。**
+
+- **百度 HTTP405 根因**：扫码确认后 `complete_login` 连续做 uinfo→gettemplatevariable→list 验活，成功回调又自动做 health，短时间内多次打 `pan.baidu.com` → 被 WAF 限流（实测所有 pan 路径持续返回 405）→ 把新登录误判失败并吞掉凭据。现改为：**换到 BDUSS + 网盘 STOKEN 即保存成功**，默认不做阻塞验活；有 `stokenList` 的 `netdisk#` 时直接用并跳过 auth hop；只有缺 BDUSS/STOKEN 才失败。405 记 **90s 冷却**，冷却期内 health/verify 直接返回 `stage:"unavailable", transient:true`「百度接口暂时限流（HTTP405），登录态已保留，请稍后重试」；`check_baidu_web_health` 默认只打一次 uinfo，避免再触发限流。
+- **百度二维码本地兜底**：`request_qr()` 返回真实 `qr_content`（`wappass.baidu.com/wp/?qrlogin&t=…&sign=…&cmd=login&lp=pc&adapter=3&tpl=netdisk…`）；`fetch_qr_image` 远端失败/返回 HTML 时自动用 vendored qrcode + 纯 Python PNG 本地生成（`qr_data_url`）。不再把图片 URL 当二维码内容。
+- **凭据严格性**：百度默认路径不再把 passport `pp#` STOKEN 落盘（只接受 `netdisk#` 或 auth hop 得到的 pan STOKEN；auth hop 405/冷却时不保存错误值）；Quark `account/info` 必须是非空 JSON 且明确成功（空 body/HTML/缺成功标记失败）；Xunlei 非瞬态 refresh 失败归 `login_invalid` 提示重新扫码。
+- **夸克**：扫码确认后的 `_verify_quark_capability`（/config→/file/sort）从阻塞步骤改为默认跳过（仅 env 诊断），成功只要求 `account/info` 成功 + login_method + drive-pc flush + 非空 `__puus`；缺失 `__puus` 只重试一次 flush；整体 18s 预算。health 405/5xx/429/HTML/网络 → `unavailable` + 登录态保留 + 30s 冷却，401/403 仍判断失效。
+- **迅雷**：health 同等 405/5xx/429/HTML→`unavailable` 冷却；refresh 瞬态错误且旧 token 失效 → `unavailable` 不再误报 `login_invalid`。
+- **PNG 二维码兜底**：夸克/迅雷 snapshot 同时返回 `qr_data_url`（纯 Python PNG）与旧 `qr_svg`，QAM 优先 PNG（规避部分环境 SVG data URI 不显示）；Baidu 支持 qr_data_url（含本地兜底）、qr_svg 兜底。
+- **UI**：移除百度/夸克/迅雷扫码成功后的自动 health 请求（只在手动点「检查登录状态/检查登录」时调用）；`unavailable`/405/限流显示黄色「登录态已保存；接口暂时限流，请稍后重试」，不再红字判失败；已登录状态/账号保持。Tianyi 自动只读 health 保留。
+- **Windows 0.12.41**：修复百度 helper 把 `imgurl` 编 QR 的 P0（改用真实 `qr_content`/PNG；Electron 改 imageBase64 优先）；夸克 helper 同步非阻塞+flush 重试+PNG；同步 quark_client 405 冷却/unavailable。
+- **测试**：全量 **5198 passed / 4 skipped**；UI harness QR 243 / Baidu 304 / bridge 50；Windows Node 13 套件 119 项、helper 51 项。真实手机扫码/下载仍待验证；如仍遇百度 405，请等待数分钟后再试（临时 WAF 冷却）。
 ## v0.58.35
 
 **FreedeckCY 天翼 / 百度 / 夸克 / 迅雷 四种网盘登录彻底修复；天翼改为 QAM 原生扫码。**

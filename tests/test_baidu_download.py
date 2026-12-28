@@ -8,6 +8,17 @@ import json
 import pytest
 
 import baidu_client
+import baidu_qr
+
+
+@pytest.fixture(autouse=True)
+def _reset_baidu_qr_runtime(monkeypatch):
+    """405 冷却/QR 运行态是模块级；每个用例前后清空，避免测试间互相影响。"""
+    for name in ("FREEDECK_BAIDU_VERIFY", "FREEDECK_BAIDU_LOGIN_VERIFY", "FREEDECK_BAIDU_HEALTH_DEEP"):
+        monkeypatch.delenv(name, raising=False)
+    baidu_qr._reset_qr_runtime_state()
+    yield
+    baidu_qr._reset_qr_runtime_state()
 
 
 class _Jar:
@@ -224,7 +235,7 @@ def test_health_uses_home_bdstoken_fallback(monkeypatch):
 
     _install_fake_aiohttp(monkeypatch, _handler)
     result = asyncio.run(
-        baidu_client.check_baidu_web_health("BDUSS=OK; STOKEN=PAN-STOKEN")
+        baidu_client.check_baidu_web_health("BDUSS=OK; STOKEN=PAN-STOKEN", deep=True)
     )
     assert result["ok"] is True
     assert result["bdstoken_ok"] is True
@@ -329,8 +340,11 @@ def test_health_405_html_is_unavailable_not_login_expired(monkeypatch):
 
     assert result["ok"] is False
     assert result["stage"] == "unavailable"
+    assert result.get("transient") is True
+    assert result["message"] == baidu_qr.PAN_BLOCKED_MESSAGE
     assert "登录已失效" not in result["message"]
-    assert "暂不可用" in result["message"]
+    assert "限流" in result["message"] and "已保留" in result["message"]
+    assert baidu_qr._pan_cooldown_remaining() > 0
 
 
 def test_health_stoken_invalid_is_distinguished_from_bduss_invalid(monkeypatch):
@@ -346,10 +360,146 @@ def test_health_stoken_invalid_is_distinguished_from_bduss_invalid(monkeypatch):
         raise AssertionError(f"unexpected {method} {url}")
 
     _install_fake_aiohttp(monkeypatch, _handler)
-    result = asyncio.run(baidu_client.check_baidu_web_health("BDUSS=OK; STOKEN=PASSPORT-STOKEN"))
+    result = asyncio.run(
+        baidu_client.check_baidu_web_health("BDUSS=OK; STOKEN=PASSPORT-STOKEN", deep=True)
+    )
 
     assert result["ok"] is False
     assert result["stage"] == "stoken_invalid"
     assert "STOKEN" in result["message"] and "errno=-6" in result["message"]
     stoken_check = next(c for c in result["checks"] if c["id"] == "stoken")
     assert stoken_check["status"] == "fail"
+
+
+def test_health_default_is_shallow_single_uinfo_probe(monkeypatch):
+    calls = []
+
+    def _handler(method, url, kwargs):
+        calls.append(url)
+        if "/rest/2.0/xpan/nas" in url:
+            return _Response(payload={"errno": 0, "baidu_name": "tester", "vip_type": 1})
+        raise AssertionError(f"默认浅检查不应继续请求 {url}")
+
+    _install_fake_aiohttp(monkeypatch, _handler)
+    result = asyncio.run(baidu_client.check_baidu_web_health("BDUSS=OK; STOKEN=PAN-STOKEN"))
+
+    assert result["ok"] is True
+    assert result["stage"] == "ok"
+    assert result["user"] == "tester"
+    assert result["bdstoken_ok"] is False
+    assert result["tmp_folder_ok"] is False
+    assert result.get("shallow") is True
+    assert [c["id"] for c in result["checks"]] == ["bduss", "stoken", "user"]
+    assert len(calls) == 1 and calls[0].endswith("/rest/2.0/xpan/nas")
+    assert "未检查 bdstoken" in result["message"]
+
+
+def test_health_405_cooldown_blocks_followup_requests(monkeypatch):
+    calls = []
+
+    def _handler(method, url, kwargs):
+        calls.append(url)
+        if "/rest/2.0/xpan/nas" in url:
+            return _Response(status=405, body="<html>405 Not Allowed</html>")
+        raise AssertionError(f"405 后不应继续请求 {url}")
+
+    _install_fake_aiohttp(monkeypatch, _handler)
+    first = asyncio.run(baidu_client.check_baidu_web_health("BDUSS=OK; STOKEN=PAN-STOKEN"))
+    assert first["stage"] == "unavailable"
+    assert first["message"] == baidu_qr.PAN_BLOCKED_MESSAGE
+    assert len(calls) == 1
+    remaining = baidu_qr._pan_cooldown_remaining()
+    assert remaining > 0
+
+    second = asyncio.run(baidu_client.check_baidu_web_health("BDUSS=OK; STOKEN=PAN-STOKEN"))
+    assert second["ok"] is False
+    assert second["stage"] == "unavailable"
+    assert second.get("transient") is True
+    assert second["message"] == baidu_qr.PAN_BLOCKED_MESSAGE
+    assert len(calls) == 1, "冷却期内 health 不得再发请求（防雪崩）"
+    assert any(c["id"] == "pan_cooldown" for c in second["checks"])
+
+
+def test_health_cooldown_short_circuits_without_network(monkeypatch):
+    def _handler(method, url, kwargs):
+        raise AssertionError("冷却期内不应建立/使用 pan 请求")
+
+    _install_fake_aiohttp(monkeypatch, _handler)
+    baidu_qr._note_pan_blocked(60)
+    result = asyncio.run(baidu_client.check_baidu_web_health("BDUSS=OK; STOKEN=PAN-STOKEN"))
+
+    assert result["ok"] is False
+    assert result["stage"] == "unavailable"
+    assert result.get("transient") is True
+    assert result["message"] == baidu_qr.PAN_BLOCKED_MESSAGE
+
+
+def test_health_deep_template_405_keeps_login_ok_and_stops(monkeypatch):
+    calls = []
+
+    def _handler(method, url, kwargs):
+        calls.append(url)
+        if "/rest/2.0/xpan/nas" in url:
+            return _Response(payload={"errno": 0, "baidu_name": "tester", "vip_type": 0})
+        if "/api/gettemplatevariable" in url:
+            return _Response(status=405, body="<html>405 Not Allowed</html>")
+        raise AssertionError(f"template 405 后不应继续请求 {url}")
+
+    _install_fake_aiohttp(monkeypatch, _handler)
+    result = asyncio.run(
+        baidu_client.check_baidu_web_health("BDUSS=OK; STOKEN=PAN-STOKEN", deep=True)
+    )
+
+    assert result["ok"] is True
+    assert result["stage"] == "ok"
+    assert result.get("transient") is True
+    assert "登录态已保留" in result["message"] and "限流" in result["message"]
+    assert result["bdstoken_ok"] is False
+    assert len(calls) == 2
+    assert baidu_qr._pan_cooldown_remaining() > 0
+
+
+def test_home_bdstoken_skips_when_pan_cooldown_active():
+    """P1-2：405 冷却期 _fetch_bdstoken_from_home_pages 不发任何 pan 首页请求。"""
+    calls = []
+
+    class _Session:
+        def get(self, *args, **kwargs):
+            calls.append(args)
+            raise AssertionError("冷却期内不应访问 pan 首页")
+
+    baidu_qr._note_pan_blocked(60)
+    token = asyncio.run(baidu_client._fetch_bdstoken_from_home_pages(_Session()))
+
+    assert token == ""
+    assert calls == []
+
+
+def test_home_bdstoken_both_405_records_cooldown():
+    calls = []
+
+    class _Resp:
+        status = 405
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def text(self):
+            return "<html>405 Not Allowed</html>"
+
+    class _Session:
+        def get(self, url, **kwargs):
+            calls.append(url)
+            return _Resp()
+
+    token = asyncio.run(baidu_client._fetch_bdstoken_from_home_pages(_Session()))
+
+    assert token == ""
+    assert calls == [
+        "https://pan.baidu.com/disk/main",
+        "https://pan.baidu.com/disk/home",
+    ]
+    assert baidu_qr._pan_cooldown_remaining() > 0

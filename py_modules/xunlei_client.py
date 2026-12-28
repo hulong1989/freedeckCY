@@ -103,6 +103,10 @@ _REQUEST_TIMEOUT = 20.0
 _REQUEST_RETRIES = 2
 _RETRY_BACKOFF = 0.4
 _RETRYABLE_HTTP_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
+# 健康检查：这些接口层失败说明“暂时查不了”，不等于登录凭据失效。
+_HEALTH_UNAVAILABLE_HTTP = frozenset({405, 408, 425, 429})
+_HEALTH_405_COOLDOWN_SECONDS = 30.0
+_HEALTH_405_COOLDOWN_UNTIL = 0.0
 
 # 账号/登录态失效业务码（10/16/4121/4122 为 token 过期，401/403 为 HTTP 未授权）。
 # 4126 = refresh_token 无效/已过期（/v1/auth/token 实测）。
@@ -899,7 +903,7 @@ def _is_transient_refresh_error(exc: XunleiApiError) -> bool:
             status = int(exc.status)
         except (TypeError, ValueError):
             status = 0
-        if status >= 500 or status in {408, 425, 429}:
+        if status >= 500 or status in {405, 408, 425, 429}:
             return True
     return exc.stage in {"network", "parse", "empty_response", "http"}
 
@@ -2203,6 +2207,87 @@ def _health_failure(stage: str, message: str, error: str) -> Dict[str, Any]:
     }
 
 
+def _xunlei_error_statuses(exc: XunleiApiError) -> set[int]:
+    """异常里可能来自 HTTP 状态码的数值（status/code/diagnostics.status）。"""
+    statuses: set[int] = set()
+    for value in (exc.status, exc.code, exc.diagnostics.get("status")):
+        numeric = _coerce_code(value)
+        if numeric is not None:
+            statuses.add(numeric)
+    return statuses
+
+
+def _is_xunlei_unavailable_error(exc: XunleiApiError) -> bool:
+    """405/5xx/429/HTML/网络/captcha 等接口层错误：不能判成登录失效。"""
+    statuses = _xunlei_error_statuses(exc)
+    # HTTP 5xx/405/408/425/429 优先判 unavailable，即使响应体碰巧带 auth 错误码。
+    if any(status >= 500 or status in _HEALTH_UNAVAILABLE_HTTP for status in statuses):
+        return True
+    if is_xunlei_auth_error(exc):
+        return False
+    if exc.stage in {"network", "parse", "empty_response", "http", "captcha"}:
+        return True
+    return _is_captcha_error(exc)
+
+
+def _mark_xunlei_health_405_cooldown() -> None:
+    global _HEALTH_405_COOLDOWN_UNTIL
+    _HEALTH_405_COOLDOWN_UNTIL = time.monotonic() + _HEALTH_405_COOLDOWN_SECONDS
+
+
+def _health_unavailable(error: str = "") -> Dict[str, Any]:
+    """健康检查接口层不可用：保持登录态，不误报 login_invalid。"""
+    return {
+        "ok": False,
+        "stage": "unavailable",
+        "message": "迅雷网盘接口暂时不可用，登录态已保留，请稍后重试",
+        "error": str(error or "迅雷网盘接口暂时不可用，登录态已保留"),
+        "user": "",
+        "has_authorization": False,
+        "has_cookie": False,
+    }
+
+
+def xunlei_health_with_refresh(
+    health: Mapping[str, Any], refresh_error: Any = ""
+) -> Tuple[str, str, str, bool]:
+    """合并 refresh 失败与 pan health 结果，返回 (stage, message, error, needs_relogin)。
+
+    refresh 端点 405/5xx/429/超时（``diagnostics["transient"]``）时，旧 access_token
+    即使探测失败也不能提示重新扫码：归为 ``unavailable`` 并保留登录态。
+    ``refresh_error`` 可以是异常对象（读 diagnostics）或字符串。
+    非瞬态 refresh 失败说明 refresh_token 已失效：即使 pan health 是 unavailable，
+    也要置为 ``login_invalid`` 并带 ``needs_relogin=True``，不能被泛型“暂不可用”UI 隐藏。
+    """
+    data = health if isinstance(health, Mapping) else {}
+    ok = bool(data.get("ok"))
+    message = str(data.get("message") or "")
+    error = str(data.get("error") or "")
+    stage = str(data.get("stage") or ("ok" if ok else "error"))
+    refresh_text = str(refresh_error or "")
+    diagnostics = getattr(refresh_error, "diagnostics", None)
+    transient = bool(isinstance(diagnostics, Mapping) and diagnostics.get("transient"))
+    if not ok and transient:
+        stage = "unavailable"
+        if "暂时不可用" not in message:
+            message = "迅雷网盘接口暂时不可用，登录态已保留，请稍后重试"
+    if not ok and refresh_text:
+        relay = f"access_token 刷新失败：{refresh_text}"
+        if transient:
+            message = f"{message or '迅雷网盘登录校验失败'}；{relay}"
+        elif stage == "login_invalid":
+            message = f"{message or '迅雷网盘登录校验失败'}；{relay}"
+        else:
+            unavailable_note = "；网盘接口暂时不可用，无法用旧 access_token 复核，请重新扫码登录" if "暂时不可用" in message else "；请重新扫码登录"
+            stage = "login_invalid"
+            message = f"{relay}{unavailable_note}"
+        error = error or refresh_text
+    needs_relogin = bool(
+        not ok and (stage == "login_invalid" or (refresh_text and not transient))
+    )
+    return stage, message, error, needs_relogin
+
+
 async def check_xunlei_health(
     authorization: str = "",
     cookie: str = "",
@@ -2223,6 +2308,12 @@ async def check_xunlei_health(
             "未配置迅雷 Authorization/Cookie（公开分享无需登录即可解析）",
             "未配置迅雷 Authorization/Cookie",
         )
+        return result
+
+    if time.monotonic() < _HEALTH_405_COOLDOWN_UNTIL:
+        result = _health_unavailable("迅雷网盘接口暂时不可用（405 冷却中）")
+        result["has_authorization"] = bool(normalized_auth)
+        result["has_cookie"] = bool(normalized_cookie)
         return result
 
     effective_device = resolve_device_id(device_id)
@@ -2246,7 +2337,11 @@ async def check_xunlei_health(
             params={"parent_id": "0", "limit": 1, "space": ""},
         )
     except XunleiApiError as exc:
-        if is_xunlei_auth_error(exc):
+        if _is_xunlei_unavailable_error(exc):
+            if 405 in _xunlei_error_statuses(exc):
+                _mark_xunlei_health_405_cooldown()
+            result = _health_unavailable(str(exc))
+        elif is_xunlei_auth_error(exc):
             result = _health_failure(
                 "login_invalid",
                 "迅雷 Authorization/Cookie 无效或已过期，请重新填写",
@@ -2298,6 +2393,7 @@ __all__ = [
     "SHARE_MAX_FILES",
     "XunleiApiError",
     "is_xunlei_auth_error",
+    "xunlei_health_with_refresh",
     "parse_xunlei_share_url",
     "canonical_share_url",
     "generate_device_id",

@@ -17,6 +17,20 @@ from baidu_qr import parse_qr_poll_payload
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
 
+@pytest.fixture(autouse=True)
+def _reset_baidu_qr_runtime(monkeypatch):
+    """clean module runtime (cooldown/gid/last qr_content) between tests."""
+    for name in (
+        "FREEDECK_BAIDU_VERIFY",
+        "FREEDECK_BAIDU_LOGIN_VERIFY",
+        "FREEDECK_BAIDU_HEALTH_DEEP",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    baidu_qr._reset_qr_runtime_state()
+    yield
+    baidu_qr._reset_qr_runtime_state()
+
+
 def _stub_verify_ok(monkeypatch, *, user="", update=None):
     """complete_login 现会调 verify_pan_login 验活；成功路径单测里 stub 成通过。"""
 
@@ -336,10 +350,11 @@ def test_complete_login_falls_back_to_urllib(monkeypatch):
     _stub_verify_ok(monkeypatch)
     seen_cookies = []
 
-    async def _no_auth_hop(bduss, cookies=None):
-        return {}
+    async def _auth_hop_returns_pan_stoken(bduss, cookies=None):
+        # P1-1 后 session.stoken 的裸值不再采信；由 auth hop 返回网盘 STOKEN。
+        return {"STOKEN": "STOKEN-1"}
 
-    monkeypatch.setattr(baidu_qr, "_fetch_pan_stoken", _no_auth_hop)
+    monkeypatch.setattr(baidu_qr, "_fetch_pan_stoken", _auth_hop_returns_pan_stoken)
 
     def _fake_urllib_get_text(url, params=None, *, timeout=15.0, cookies=None):
         assert params["bduss"] == "v-token"
@@ -366,13 +381,13 @@ def test_complete_login_urllib_fallback_also_fetches_pan_stoken(monkeypatch):
         if "qrbdusslogin" in url:
             return '{"data":{"session":{"bduss":"BDUSS-1"}}}', {}
         if "/v3/login/api/auth/" in url:
-            return "text", {"STOKEN": "PAN-S", "PTOKEN": "PAN-P", "PASSID": "drop-me"}
+            return "text", {"STOKEN": "PAN-STOKEN-1", "PTOKEN": "PAN-PTOKEN-1", "PASSID": "drop-me"}
         raise AssertionError(f"unexpected url {url}")
 
     monkeypatch.setattr(baidu_qr, "_urllib_get_text", _fake_urllib_get_text)
     result = asyncio.run(baidu_qr.complete_login("v-token", cookies={"BAIDUID": "qr-cookie"}))
-    assert "STOKEN=PAN-S" in result["cookie"]
-    assert "PTOKEN=PAN-P" in result["cookie"]
+    assert "STOKEN=PAN-STOKEN-1" in result["cookie"]
+    assert "PTOKEN=PAN-PTOKEN-1" in result["cookie"]
     assert "PASSID" not in result["cookie"]
     auth_calls = [call for call in calls if "/v3/login/api/auth/" in call["url"]]
     assert auth_calls and auth_calls[0]["cookies"]["BDUSS"] == "BDUSS-1"
@@ -504,10 +519,11 @@ def test_complete_login_parses_single_quoted_success_branch(monkeypatch):
     _install_fake_session(monkeypatch, attempts=[(200, _REAL_QR_LOGIN_SUCCESS)])
     _stub_verify_ok(monkeypatch)
 
-    async def _no_auth_hop(bduss, cookies=None):
-        return {}
+    async def _auth_hop_returns_pan_stoken(bduss, cookies=None):
+        # P1-1：session.stoken 的裸值不采信，必须由 auth hop 下发网盘 STOKEN。
+        return {"STOKEN": "STOKEN-1"}
 
-    monkeypatch.setattr(baidu_qr, "_fetch_pan_stoken", _no_auth_hop)
+    monkeypatch.setattr(baidu_qr, "_fetch_pan_stoken", _auth_hop_returns_pan_stoken)
     result = asyncio.run(baidu_qr.complete_login("v-token"))
     assert result["cookie"] == "BDUSS=BDUSS-1; STOKEN=STOKEN-1; PTOKEN=PTOKEN-1"
     assert result["BDUSS"] == "BDUSS-1"

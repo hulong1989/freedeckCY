@@ -81,6 +81,10 @@ _REQUEST_RETRIES = 2
 _RETRY_BACKOFF = 0.4
 _MIN_REQUEST_INTERVAL = 0.25
 _RETRYABLE_HTTP_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
+# 健康检查：这些接口层失败说明“暂时查不了”，不等于登录 Cookie 失效。
+_HEALTH_UNAVAILABLE_HTTP = frozenset({405, 408, 425, 429})
+_HEALTH_405_COOLDOWN_SECONDS = 30.0
+_HEALTH_405_COOLDOWN_UNTIL = 0.0
 
 # 分享列表分页与任务轮询参数。
 _SHARE_PAGE_SIZE = 50
@@ -1645,8 +1649,69 @@ async def _fetch_quark_nickname(cookie_state: _CookieState) -> str:
     return str(data.get("nickname") or data.get("user_name") or data.get("userName") or "").strip()
 
 
+def _quark_error_statuses(exc: QuarkApiError) -> set[int]:
+    """异常里可能来自 HTTP 状态码的数值（code 与 diagnostics.status）。"""
+    statuses: set[int] = set()
+    for value in (exc.code, exc.diagnostics.get("status")):
+        numeric = _coerce_code(value)
+        if numeric is not None:
+            statuses.add(numeric)
+    return statuses
+
+
+def _is_quark_405_error(exc: Any) -> bool:
+    """异常（QuarkApiError 或任意带 code/diagnostics 的异常）是否来自 HTTP 405。"""
+    if isinstance(exc, QuarkApiError):
+        return 405 in _quark_error_statuses(exc)
+    statuses: set[int] = set()
+    for value in (getattr(exc, "code", None),):
+        numeric = _coerce_code(value)
+        if numeric is not None:
+            statuses.add(numeric)
+    diagnostics = getattr(exc, "diagnostics", None)
+    if isinstance(diagnostics, Mapping):
+        numeric = _coerce_code(diagnostics.get("status"))
+        if numeric is not None:
+            statuses.add(numeric)
+    return 405 in statuses
+
+
+def _is_quark_unavailable_error(exc: QuarkApiError) -> bool:
+    """405/5xx/429/HTML/网络等接口层错误：不能判成 Cookie 登录失效。"""
+    statuses = _quark_error_statuses(exc)
+    # HTTP 5xx/405/408/425/429 优先判 unavailable，即使响应体碰巧带 auth 字样。
+    if any(status >= 500 or status in _HEALTH_UNAVAILABLE_HTTP for status in statuses):
+        return True
+    if is_quark_auth_error(exc):
+        return False
+    return exc.stage in {"network", "parse", "empty_response", "http"}
+
+
+def _mark_quark_health_405_cooldown() -> None:
+    global _HEALTH_405_COOLDOWN_UNTIL
+    _HEALTH_405_COOLDOWN_UNTIL = time.monotonic() + _HEALTH_405_COOLDOWN_SECONDS
+
+
+def _health_unavailable(error: str = "") -> Dict[str, Any]:
+    """健康检查接口层不可用：保持登录态，不误报 login_invalid。"""
+    return {
+        "ok": False,
+        "stage": "unavailable",
+        "message": "夸克网盘接口暂时不可用，登录态已保留，请稍后重试",
+        "error": str(error or "夸克网盘接口暂时不可用，登录态已保留"),
+        "user": "",
+        "member_type": "",
+        "total_capacity": 0,
+        "use_capacity": 0,
+    }
+
+
 def _health_failure(exc: QuarkApiError) -> Dict[str, Any]:
     """把登录校验异常转成稳定的返回结构。"""
+    if _is_quark_unavailable_error(exc):
+        if 405 in _quark_error_statuses(exc):
+            _mark_quark_health_405_cooldown()
+        return _health_unavailable(str(exc))
     if is_quark_auth_error(exc):
         stage = "login_invalid"
         message = "夸克网盘登录已失效，请重新获取 Cookie"
@@ -1684,6 +1749,9 @@ async def check_quark_health(cookie: str) -> Dict[str, Any]:
             "use_capacity": 0,
         }
 
+    if time.monotonic() < _HEALTH_405_COOLDOWN_UNTIL:
+        return _health_unavailable("夸克网盘接口暂时不可用（405 冷却中）")
+
     cookie_state = _CookieState(cookie_text)
     try:
         payload = await _call_api(
@@ -1691,7 +1759,8 @@ async def check_quark_health(cookie: str) -> Dict[str, Any]:
             _api_url(QUARK_WEB_HOST, _MEMBER_PATH),
             cookie_state=cookie_state,
         )
-    except Exception:  # noqa: BLE001 - /member 失败时降级到 /account/info 再判断
+    except Exception as member_exc:  # noqa: BLE001 - /member 失败时降级到 /account/info 再判断
+        member_405 = _is_quark_405_error(member_exc)
         try:
             account = await _call_api(
                 "GET",
@@ -1700,8 +1769,16 @@ async def check_quark_health(cookie: str) -> Dict[str, Any]:
                 params={"fr": "pc", "platform": "pc"},
             )
         except QuarkApiError as exc:
-            return _health_failure(exc)
+            result = _health_failure(exc)
+            # 首次 /member 405 也要记住：兜底也失败（且非明确登录失效）时置冷却，
+            # 避免每次 health 都先敲一遍已 405 的 /member。
+            if member_405 and result.get("stage") == "unavailable":
+                _mark_quark_health_405_cooldown()
+            return result
         except Exception as exc:  # noqa: BLE001 - 健康检查对调用方永不抛异常
+            if member_405:
+                _mark_quark_health_405_cooldown()
+                return _health_unavailable(f"夸克网盘登录校验失败：{exc}")
             return _health_failure(QuarkApiError(f"夸克网盘登录校验失败：{exc}", stage="error"))
         account_data = _as_dict(account.get("data"))
         user = str(account_data.get("nickname") or account_data.get("user_name") or "").strip()
