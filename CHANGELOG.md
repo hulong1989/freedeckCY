@@ -1,3 +1,12 @@
+## v0.58.37
+
+**FreedeckCY 修复 Deck/SteamOS 精简 Python 缺少 `xml.etree` 时夸克/迅雷二维码生成失败。**
+
+- **根因**：二维码 SVG 生成依赖 `qrcode.image.svg` → `xml.etree.ElementTree`。SteamOS/Decky 的精简 Python 没有 `xml.etree`，0.58.35 在夸克启动阶段直接抛 `ModuleNotFoundError: No module named 'xml.etree'`（用户报「获取夸克二维码失败：二维码组件不可用」）；迅雷同理。0.58.36 的 PNG 兜底虽已生效，但仍先尝试 SVG 并可能把旧错误带出。
+- **修复**：`_build_qr_images` 改为 **PNG 优先**（纯 qrcode 矩阵 + zlib/struct，完全不需要 xml.etree / Pillow / lxml），SVG 仅作可选附加字段，失败静默忽略；PNG 成功绝不因 SVG/XML 缺失失败或报警。夸克/迅雷二维码现在始终返回 PNG `qr_data_url`；QAM 优先显示 PNG。
+- **Windows 0.12.42 同步**：helper 去掉模块级 `qrcode.image.svg` 导入（改为二维码生成时才导入）；夸克/迅雷 `qr_ready` 先做 PNG，SVG 失败不再整体失败；`image_base64` 仍优先渲染。
+- **测试**：新增「xml.etree 缺失时 `_build_qr_images` 仍返回 PNG」回归；全量 pytest 5199 passed / 4 skipped；helper 51 项；Node 119 项。
+- **使用提示**：插件更新后请重启 Steam/Decky 或重载插件，确保旧后端进程退出；若仍看到旧版「二维码组件不可用」报错，说明仍在运行 0.58.35 的后端。
 ## v0.58.36
 
 **FreedeckCY 修复 0.58.35 实测回归：百度/夸克扫码确认后仍失败、百度 HTTP405 限流、Windows 百度二维码内容错误。**

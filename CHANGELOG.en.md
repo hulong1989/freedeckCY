@@ -1,3 +1,12 @@
+## v0.58.37
+
+**FreedeckCY fixes Quark/Xunlei QR generation failing when the trimmed SteamOS Python lacks `xml.etree`.**
+
+- **Root cause**: SVG QR generation imports `qrcode.image.svg` → `xml.etree.ElementTree`. The trimmed SteamOS/Decky Python has no `xml.etree`, so 0.58.35 failed at Quark start with `ModuleNotFoundError: No module named 'xml.etree'` (user saw “failed to get Quark QR: QR component unavailable”); same for Xunlei. 0.58.36 added a PNG fallback but still tried SVG first and could surface the old error.
+- **Fix**: `_build_qr_images` is now **PNG-first** (pure qrcode matrix + zlib/struct; no xml.etree / Pillow / lxml). SVG is only an optional extra field; failures are silently ignored. A successful PNG never fails or warns because SVG/XML is missing. Quark/Xunlei QR always return PNG `qr_data_url`; QAM prefers PNG.
+- **Windows 0.12.42 sync**: helper no longer imports `qrcode.image.svg` at module import (lazy only when generating SVG); Quark/Xunlei `qr_ready` builds PNG first and no longer fails if SVG fails; `image_base64` remains preferred.
+- **Tests**: new regression “missing xml.etree still returns PNG from `_build_qr_images`”; full pytest 5199 passed / 4 skipped; helper 51; Node 119.
+- **Tip**: after updating the plugin, restart Steam/Decky or reload the plugin so the old backend process exits; if the old “QR component unavailable” error remains, the 0.58.35 backend is still running.
 ## v0.58.36
 
 **FreedeckCY fixes the regressions seen after 0.58.35: Baidu/Quark still failing after scan confirmation, Baidu HTTP405 rate limiting, and wrong QR content on Windows Baidu.**

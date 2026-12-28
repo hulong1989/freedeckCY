@@ -205,6 +205,19 @@ def test_qr_image_builder_keeps_png_when_svg_fails(monkeypatch):
     assert png.startswith("data:image/png;base64,")
 
 
+def test_qr_image_builder_survives_missing_xml_etree(monkeypatch):
+    """SteamOS 精简 Python 可缺 xml.etree：SVG 生成失败时必须回退到纯 PNG。"""
+
+    def _missing_xml(content):
+        raise ModuleNotFoundError("No module named 'xml.etree'")
+
+    monkeypatch.setattr(qr_login, "build_qr_svg_data_uri", _missing_xml)
+    svg, png = qr_login._build_qr_images("https://su.quark.cn/4_eMHBJ?token=no-xml")
+    assert svg == ""
+    assert png.startswith("data:image/png;base64,")
+    assert qr_login.build_qr_png_data_uri("https://su.quark.cn/4_eMHBJ?token=no-xml") == png
+
+
 def test_vendored_qrcode_is_used_and_has_no_pillow_backend():
     import qrcode
 

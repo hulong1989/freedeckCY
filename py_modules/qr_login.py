@@ -328,22 +328,27 @@ def build_qr_png_data_uri(content: str) -> str:
 
 
 def _build_qr_images(content: str) -> Tuple[str, str]:
-    """同时生成 SVG 与 PNG 两种 data URI；任一成功即可，PNG 作为 SVG 的兜底。"""
+    """生成 PNG（主）与 SVG（可选）；PNG 不依赖 xml.etree，不能因 SVG 失败而阻断。
+
+    SteamOS/Decky 的精简 Python 可能没有 ``xml.etree``；``qrcode.image.svg`` 一导入
+    就会 ModuleNotFoundError。PNG 只依赖 qrcode 矩阵 + zlib/struct，必须优先保证；
+    SVG 仅作为兼容旧前端/旧 helper 的附加字段，失败时静默忽略。
+    """
     svg = ""
     png = ""
-    errors: list[str] = []
-    try:
-        svg = build_qr_svg_data_uri(content)
-    except Exception as exc:  # noqa: BLE001 - 两种都失败才终止
-        errors.append(f"SVG: {_failure_detail(exc, 100)}")
+    png_error = ""
     try:
         png = build_qr_png_data_uri(content)
-    except Exception as exc:  # noqa: BLE001
-        errors.append(f"PNG: {_failure_detail(exc, 100)}")
+    except Exception as exc:  # noqa: BLE001 - 只有 PNG 也失败时才尝试 SVG
+        png_error = _failure_detail(exc, 100)
+    try:
+        svg = build_qr_svg_data_uri(content)
+    except Exception:  # noqa: BLE001 - XML 缺失/旧环境：PNG 可用就不影响登录
+        svg = ""
     if not svg and not png:
-        raise QrLoginError(f"二维码生成失败：{'；'.join(errors) or '未知错误'}")
-    if errors:
-        _LOGGER.warning("QR image fallback: %s", "；".join(errors))
+        raise QrLoginError(f"二维码生成失败：{png_error or '二维码组件不可用'}")
+    if png_error and svg:
+        _LOGGER.warning("QR PNG generation failed, using SVG: %s", png_error)
     return svg, png
 
 
