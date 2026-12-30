@@ -1,3 +1,11 @@
+## v0.58.39
+
+**FreedeckCY 修复百度登录成功后点检查/使用被报「HTTP405 限流」：实为请求头触发百度 WAF，不是频率限制。**
+
+- **实测根因**：同一出口 IP 请求 `pan.baidu.com/rest/2.0/xpan/nas?method=uinfo`：仅 `User-Agent + Cookie`（或再加 `Accept`/`X-Requested-With`）→ HTTP 400 JSON（到达业务层）；一旦带 **`Referer`、`Origin` 或 `Accept-Language`** → 405 HTML，且之后约 30–60 秒内同 IP 所有 pan 请求都 405（冷却后最小请求恢复 400）。0.58.38 的 `check_baidu_web_health` 与下载/分享/列表等 pan 请求仍带这些头，于是刚登录成功也被判成「限流」。
+- **修复**：`baidu_client` 新增 pan 请求头 denylist + `_pan_min_headers()`；所有 pan/网盘业务请求（health、verify、share verify/list、resolve、transfer、filemetas、dlink、delete、home 等）统一最小安全头（UA + Cookie + 必要 Content-Type/Accept），**移除 Referer / Origin / Accept-Language**；urllib 回退同样过滤。`baidu_qr` 的 `_pan_api_headers`/`_auth_hop_headers`/`_pan_home_headers` 同步清理；**passport 扫码 getqrcode/poll/qrbdusslogin 头保持不变**（扫码确认修复不回退）。405 冷却保留作兜底。
+- **真机确认**：Deck 0.58.38 百度已登录（账号 同福山庄；BDUSS/STOKEN/PTOKEN 等 10 项 Cookie 完整），health 仍 405；最小头 fake-cookie 测试返回 HTTP 400 errno=-6（正常业务），不再 405。更新后重新加载插件即可（模块级 90s 冷却随之清掉）。
+- **测试**：全量 **5208 passed / 4 skipped**；新增 pan 请求头断言（health/share/verify/transfer/filemetas/dlink/delete 等）与 passport QR 头未误改断言。Windows 0.12.44 同步（helper 重建）。
 ## v0.58.38
 
 **FreedeckCY 修复百度扫码确认后一直停在「已扫码，请在手机上确认」并过期（0.58.37 实测）。**

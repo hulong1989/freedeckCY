@@ -21,6 +21,17 @@ def _reset_baidu_qr_runtime(monkeypatch):
     baidu_qr._reset_qr_runtime_state()
 
 
+_WAF_FORBIDDEN_HEADERS = {"referer", "origin", "accept-language"}
+
+
+def _assert_pan_headers_minimal(headers):
+    lower = {str(k).strip().lower(): str(v) for k, v in (headers or {}).items()}
+    assert not (_WAF_FORBIDDEN_HEADERS & set(lower)), (
+        f"pan 请求不应带触发 WAF 的请求头：{sorted(_WAF_FORBIDDEN_HEADERS & set(lower))}"
+    )
+    assert lower.get("user-agent"), "pan 请求必须保留 User-Agent"
+
+
 class _Jar:
     def __init__(self, *args, **kwargs):
         self.cookies = {}
@@ -68,14 +79,21 @@ class _FakeSession:
     async def __aexit__(self, exc_type, exc, tb):
         return False
 
+    def _with_headers(self, kwargs):
+        merged = dict(self.headers)
+        merged.update(kwargs.get("headers") or {})
+        next_kwargs = dict(kwargs)
+        next_kwargs["headers"] = merged
+        return next_kwargs
+
     def get(self, url, **kwargs):
-        return self._handler("GET", url, kwargs)
+        return self._handler("GET", url, self._with_headers(kwargs))
 
     def post(self, url, **kwargs):
-        return self._handler("POST", url, kwargs)
+        return self._handler("POST", url, self._with_headers(kwargs))
 
     def request(self, method, url, **kwargs):
-        return self._handler(method, url, kwargs)
+        return self._handler(method, url, self._with_headers(kwargs))
 
 
 def _install_fake_aiohttp(monkeypatch, handler):
@@ -96,6 +114,7 @@ def test_home_bdstoken_falls_back_to_disk_home_when_disk_main_fails():
     seen = []
 
     def _handler(method, url, kwargs):
+        _assert_pan_headers_minimal(kwargs.get("headers"))
         seen.append(url)
         if url.endswith("/disk/main"):
             return _Response(status=405, body="405 Not Allowed")
@@ -157,6 +176,9 @@ def test_fetch_download_url_uses_disk_main_bdstoken_when_template_empty(monkeypa
     urls = [item["url"] for item in calls]
     assert urls.index("https://pan.baidu.com/disk/main") < urls.index("https://pan.baidu.com/share/transfer")
     assert not any(url.endswith("/disk/home") for url in urls)
+    # 2026-12 根因：pan 请求头只留最小安全集（不得带 Referer/Accept-Language/Origin）。
+    for item in calls:
+        _assert_pan_headers_minimal(item["kwargs"].get("headers"))
 
 
 def test_fetch_download_url_retry_uses_cached_transfer_path_without_file_name(monkeypatch):
@@ -212,13 +234,15 @@ def test_delete_uses_home_bdstoken_fallback(monkeypatch):
             return _Response(payload={"errno": 0})
         raise AssertionError(f"unexpected {method} {url}")
 
-    _install_fake_aiohttp(monkeypatch, _handler)
+    calls = _install_fake_aiohttp(monkeypatch, _handler)
     ok = asyncio.run(
         baidu_client.delete_baidu_home_file(cookie="BDUSS=OK", path="/FreedeckTmp/Demo.7z")
     )
     assert ok is True
     assert posted and posted[0]["params"]["bdstoken"] == "tok-delete"
     assert posted[0]["data"] == {"filelist": json.dumps(["/FreedeckTmp/Demo.7z"], ensure_ascii=False)}
+    for item in calls:
+        _assert_pan_headers_minimal(item["kwargs"].get("headers"))
 
 
 def test_health_uses_home_bdstoken_fallback(monkeypatch):
@@ -380,7 +404,7 @@ def test_health_default_is_shallow_single_uinfo_probe(monkeypatch):
             return _Response(payload={"errno": 0, "baidu_name": "tester", "vip_type": 1})
         raise AssertionError(f"默认浅检查不应继续请求 {url}")
 
-    _install_fake_aiohttp(monkeypatch, _handler)
+    requests_calls = _install_fake_aiohttp(monkeypatch, _handler)
     result = asyncio.run(baidu_client.check_baidu_web_health("BDUSS=OK; STOKEN=PAN-STOKEN"))
 
     assert result["ok"] is True
@@ -392,6 +416,7 @@ def test_health_default_is_shallow_single_uinfo_probe(monkeypatch):
     assert [c["id"] for c in result["checks"]] == ["bduss", "stoken", "user"]
     assert len(calls) == 1 and calls[0].endswith("/rest/2.0/xpan/nas")
     assert "未检查 bdstoken" in result["message"]
+    _assert_pan_headers_minimal(requests_calls[0]["kwargs"]["headers"])
 
 
 def test_health_405_cooldown_blocks_followup_requests(monkeypatch):
@@ -503,3 +528,38 @@ def test_home_bdstoken_both_405_records_cooldown():
         "https://pan.baidu.com/disk/home",
     ]
     assert baidu_qr._pan_cooldown_remaining() > 0
+
+
+def test_share_verify_and_share_list_headers_are_minimal():
+    """分享验证/列表请求也不得带 Referer/Origin/Accept-Language（pan WAF 触发头）。"""
+    seen = []
+
+    def _handler(method, url, kwargs):
+        seen.append(kwargs.get("headers") or {})
+        if "/share/verify" in url:
+            return _Response(payload={"errno": 0, "randsk": "FAKE-RANDSK"})
+        if "/share/list" in url:
+            return _Response(payload={"errno": 0, "list": []})
+        raise AssertionError(f"unexpected {method} {url}")
+
+    session = _FakeSession(
+        _handler,
+        headers={"User-Agent": baidu_client._UA, "Accept": "application/json, text/plain, */*"},
+    )
+    verify = asyncio.run(
+        baidu_client._share_verify(
+            session, share_url="https://pan.baidu.com/s/1demo", surl="1demo", pwd="1234"
+        )
+    )
+    listing = asyncio.run(
+        baidu_client._share_list(
+            session, share_url="https://pan.baidu.com/s/1demo", share_id=123, uk=456
+        )
+    )
+
+    assert verify.get("errno") == 0 and listing.get("errno") == 0
+    assert len(seen) == 2
+    for headers in seen:
+        _assert_pan_headers_minimal(headers)
+        assert "x-requested-with" in {str(k).lower() for k in headers}
+        assert "referer" not in {str(k).lower() for k in headers}

@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **关于本项目**：FreedeckCY 是 [Freedeck](https://github.com/panyiwei-home/Freedeck) 的衍生分支（fork），
-> 版本号从 **0.1.0** 起步、当前 **0.58.38**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
+> 版本号从 **0.1.0** 起步、当前 **0.58.39**，与原仓库的 0.2–0.3 版本号不连续；上游作者已停止维护。
 > 与上游的差异（已对齐 / 我们更强 / 不采纳）见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §13。
 >
 > 交流群：见仓库 Issues / Discussions
@@ -18,7 +18,7 @@ FreedeckCY 是面向 **Steam Deck 与 Windows** 的游戏库下载客户端：�
 
 > **品牌说明（v0.58.27）**：用户可见名称统一为 **FreedeckCY**；仓库名/URL、环境变量、数据目录、云存档根、UA、路由、zip 顶层目录与发布包名等技术标识仍为 `freedeckCY`。插件目录仍为 `freedeckCY/`，`plugin.json` 的 `name` 为 `FreedeckCY`；从 ≤v0.58.26 升级见 [CHANGELOG.md](CHANGELOG.md) v0.58.27。
 
-## 最新平台兼容（v0.58.38）
+## 最新平台兼容（v0.58.39）
 
 - **Windows 0.12.43 已发布（2026-12-30）**：修复百度扫码确认后停在「已扫码，请确认」并过期——helper 连续轮询、20s 长轮询、`status=1+v` 确认、poll Cookie 共享、pan Referer；helper `003aae84…` 已重建。portable 124,362,982 B / Setup 91,032,808 B，GitHub Release `win-v0.12.43`。
 - **Windows 0.12.42 已发布（2026-12-28）**：同步无 `xml.etree` 环境二维码修复——helper 去掉模块级 SVG 导入，夸克/迅雷 PNG 优先、SVG 失败不阻断；helper `fb1c230f…` 已重建。portable 124,361,750 B / Setup 91,046,112 B，GitHub Release `win-v0.12.42`。
@@ -27,7 +27,7 @@ FreedeckCY 是面向 **Steam Deck 与 Windows** 的游戏库下载客户端：�
 - **Windows 0.12.39 已发布（2026-12-27）**：游戏目录同步随机发现 / 每 15 秒自动换（对齐插件 0.58.33/0.58.34）；配套 Web 1.85.6 的 `/api/catalog/search?sort=discover&seed=`；便携 ZIP 124,274,887 B / Setup 90,984,088 B，GitHub Release `win-v0.12.39`。
 - **Windows 0.12.38 已发布（2026-12-26）**：云盘扫码/下载全链路修复 + 重建 cloud-helper（`f5302429…`，修天翼扫码递归 P0 等）；便携 ZIP 124,274,313 B / Setup 90,960,432 B，Web 清单 `win-client/latest` = 0.12.38，GitHub Release `win-v0.12.38`；使用新自签证书（SHA1 `3FC74293A70316E1D7A603105D063C89F241A148`），0.12.37+ 自动更新正常。
 
-- **v0.58.38 四种网盘登录修复**：天翼切官方 PC 新 appId 9317140619 全链路（unifyLoginForPC→getUUID→qrcodeLoginState→getSessionForPC→ssoLogin 换 COOKIE_LOGIN_USER）+ QAM 原生扫码；百度补 stokenList 网盘 STOKEN 与登录后验活；夸克 302 Cookie 轮换/能力校验；迅雷保留真扫验证的旧 client + v3 包装并补瞬时错误；四种登录成功后自动健康校验。
+- **v0.58.39 四种网盘登录修复**：天翼切官方 PC 新 appId 9317140619 全链路（unifyLoginForPC→getUUID→qrcodeLoginState→getSessionForPC→ssoLogin 换 COOKIE_LOGIN_USER）+ QAM 原生扫码；百度补 stokenList 网盘 STOKEN 与登录后验活；夸克 302 Cookie 轮换/能力校验；迅雷保留真扫验证的旧 client + v3 包装并补瞬时错误；四种登录成功后自动健康校验。
 - **v0.58.34 游戏库自动换**：默认随机发现页每 15 秒自动轮换（不用点「换一批」），Hero/分类货架/最近更新一起换；搜索/筛选/批量/安装/详情/翻页/下滚/页面隐藏时自动暂停；搜索栏显示「每 15 秒自动换一批」提示。
 - **v0.58.33 游戏库随机发现**：默认排序改为「随机发现」，每次打开生成随机 seed 洗牌；新增「换一批」，刷新/清空筛选/重新进入都会换一批；最近更新 shelf 从最多 50 条新增中按同一 seed 轮换 12 条；同一 seed 加载更多不重不漏；显式排序（默认/名称/大小）保持确定性。
 - **v0.58.32 网盘扫码登录 + 下载修复**：夸克扫码补 `auth/pc/flush` 与 `__puus`（不再假成功）；百度 `qrbdusslogin` 非严格 JSON 解析修复、bdstoken `/disk/main` 兜底、Cookie/STOKEN 同域与 auth hop；天翼/夸克栏目文件夹分享递归展开（194 条 PS3、Sakura Wars 10 分卷等）；百度 QR 第一次 poll 后二维码消失、天翼桥接页切窗口误杀二维码、Quark/Xunlei 轮询状态机；迅雷 refresh_token / 登录后转存取链；下载换链自动刷新 Cookie/Header、旧包隔离、相对子目录；plan RPC 脱敏；Windows helper 天翼扫码递归 P0 修复（见 Windows CHANGELOG）。
@@ -50,7 +50,7 @@ FreedeckCY 是面向 **Steam Deck 与 Windows** 的游戏库下载客户端：�
 - **维护能力**：目录签名校验、游戏更新检测、客户端/插件自动更新、诊断与备份。
 
 > Web 系统：https://your-freedeckcy-server.example（目录、提交审核、账号、云存档、社区、封面与更新分发）
-> 当前版本：插件 **0.58.38** / Windows **0.12.43** / Web **1.85.6**
+> 当前版本：插件 **0.58.39** / Windows **0.12.43** / Web **1.85.6**
 
 > ⚠️ **免责声明**
 > 本项目从互联网收集游戏资源分享链接，属于**盗版资源分发**，违反云盘服务条款，也涉及版权风险。仓库中的工程补全只做依赖、打包、缺陷修复、文档与测试，**不建议也不认可**在实际设备上部署使用。请支持正版。
@@ -68,7 +68,7 @@ FreedeckCY 是面向 **Steam Deck 与 Windows** 的游戏库下载客户端：�
 
 | | 说明 |
 |---|---|
-| 当前版本 | **0.58.38**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
+| 当前版本 | **0.58.39**（见 [CHANGELOG.md](CHANGELOG.md) / [English](CHANGELOG.en.md)） |
 | 代码基线 | 从上游 Freedeck 2026-02 的早期版本（0.2）fork；上游已停止维护 |
 | 测试 | **4789 tests（Linux CI）**，覆盖目录、安装、云存档、百度、模拟器、存储、更新等离线逻辑 |
 | CI | Python 测试 / UI 构建 / 前端 hooks 作用域检查 / x86_64 与 aarch64 运行时冒烟 |

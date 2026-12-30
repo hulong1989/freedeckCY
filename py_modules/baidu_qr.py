@@ -43,6 +43,8 @@ HEADERS = {
     # 才会被当作网盘会话确认（之前 passport Referer 可能导致扫码确认后拿不到票据/会话）。
     "Referer": "https://pan.baidu.com/",
 }
+# 发往 pan/网盘业务接口的最小头：不继承 HEADERS 里的 Referer/Accept-Language（会触发 WAF 405）。
+_PAN_WAF_HEADER_DENYLIST = frozenset({"referer", "origin", "accept-language"})
 
 # 轮询遇到网关/WAF/网络抖动时保留二维码；连续失败达到上限才返回终态 error。
 QR_MAX_TRANSIENT_POLL_FAILURES = 5
@@ -445,10 +447,18 @@ def _urllib_fetch(
     jar = http.cookiejar.CookieJar()
     context = ssl._create_unverified_context() if insecure else _ssl_context()
     opener = _build_urllib_opener(context, jar)
-    request_headers = dict(HEADERS)
-    for name, value in (headers or {}).items():
-        if str(name or "").strip() and str(value or "").strip():
-            request_headers[str(name)] = str(value)
+    if headers:
+        # 显式 headers 视为完整头集合（pan 接口的 UA/Accept 已在 helper 里给出）：
+        # 不能先 dict(HEADERS) 再覆盖，否则默认的 Referer/Accept-Language 会残留并触发 405。
+        request_headers = {
+            str(name): str(value)
+            for name, value in headers.items()
+            if str(name or "").strip()
+            and str(value or "").strip()
+            and str(name).strip().lower() not in _PAN_WAF_HEADER_DENYLIST
+        }
+    else:
+        request_headers = dict(HEADERS)
     cookie_header = "; ".join(
         f"{str(name or '').strip()}={str(value or '').strip()}"
         for name, value in (cookies or {}).items()
@@ -1368,15 +1378,15 @@ def _pan_cookie_view(jar: Any) -> Dict[str, str]:
 
 
 def _auth_hop_headers() -> Dict[str, str]:
-    return {"User-Agent": UA, "Referer": "https://pan.baidu.com/"}
+    # auth hop 会 302 到 pan 首页；归 pan 请求：只留 UA（Referer/Accept-Language
+    # 会触发 pan WAF 405，2026-12 实测）。
+    return {"User-Agent": UA}
 
 
 def _pan_home_headers() -> Dict[str, str]:
     return {
         "User-Agent": UA,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-        "Referer": "https://pan.baidu.com/",
     }
 
 
@@ -1533,8 +1543,6 @@ def _pan_api_headers() -> Dict[str, str]:
     return {
         "User-Agent": PAN_UA,
         "Accept": "application/json, text/plain, */*",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-        "Referer": "https://pan.baidu.com/disk/home",
     }
 
 

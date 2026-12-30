@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/hulong1989/freedeckCY)](LICENSE)
 
 > **About this project**: FreedeckCY is a derivative fork of [Freedeck](https://github.com/panyiwei-home/Freedeck);
-> its version numbers start at **0.1.0** and are currently at **0.58.38**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
+> its version numbers start at **0.1.0** and are currently at **0.58.39**, which is not continuous with the original repository's 0.2–0.3 versions; the upstream author has stopped maintaining the project.
 > Differences from upstream (already aligned / stronger here / not adopted) are documented in [docs/ARCHITECTURE.en.md](docs/ARCHITECTURE.en.md) §13.
 >
 > Community: see Issues / Discussions
@@ -18,7 +18,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 
 > **Brand note (v0.58.27)**: the user-visible name is now **FreedeckCY**; technical identifiers (repo name/URL, env vars, data dirs, cloud-save root, UA, routes, zip top-level dir and release asset names) remain `freedeckCY`. The plugin directory stays `freedeckCY/`, while `plugin.json` `name` is `FreedeckCY`; see [CHANGELOG.en.md](CHANGELOG.en.md) v0.58.27 for the ≤v0.58.26 upgrade note.
 
-## Latest Platform Compatibility (v0.58.38)
+## Latest Platform Compatibility (v0.58.39)
 - **Windows 0.12.43 released (2026-12-30)**: fixes Baidu scan-confirm sticking on “scanned, confirm on phone” then expiring — helper continuous polling, 20s long-poll, `status=1+v` confirm, shared poll cookies, pan Referer; rebuilt helper `003aae84…`. portable 124,362,982 B / Setup 91,032,808 B, GitHub Release `win-v0.12.43`.
 - **Windows 0.12.42 released (2026-12-28)**: syncs the no-`xml.etree` QR fix — helper no longer imports SVG at module load, Quark/Xunlei prefer PNG and do not fail when SVG fails; rebuilt helper `fb1c230f…`. portable 124,361,750 B / Setup 91,046,112 B, GitHub Release `win-v0.12.42`.
 - **Windows 0.12.41 released (2026-12-28)**: fixes the 0.12.40 real-device login regressions — Baidu QR content (real qr_content/PNG), Baidu/Quark post-scan verification/auto-health false failures, Baidu 405 rate-limit cooldown, Quark/Xunlei PNG fallback; rebuilt helper `87c3fc8a…`. portable 124,359,645 B / Setup 91,110,880 B, GitHub Release `win-v0.12.41`.
@@ -27,7 +27,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 - **Windows 0.12.38 released (2026-12-26)**: cloud-drive QR login/download fixes + rebuilt cloud-helper (`f5302429…`, fixes the Tianyi QR recursion P0); portable ZIP 124,274,313 B / Setup 90,960,432 B, Web manifest `win-client/latest` = 0.12.38, GitHub Release `win-v0.12.38`; new self-signed certificate (SHA1 `3FC74293A70316E1D7A603105D063C89F241A148`), auto-update works from 0.12.37+. Clients ≤0.12.36 still only trust the old certificate and must manually download 0.12.37 or later.
 
 
-- **v0.58.38 four-drive login fixes**: Tianyi moved to official PC appId 9317140619 full flow (unifyLoginForPC→getUUID→qrcodeLoginState→getSessionForPC→ssoLogin cookie) + native QAM QR; Baidu stokenList drive STOKEN + post-login verification; Quark 302 cookie rotation/capability check; Xunlei keeps the real-scan-verified old client + v3 wrapper with transient handling; all four run auto health checks after login.
+- **v0.58.39 four-drive login fixes**: Tianyi moved to official PC appId 9317140619 full flow (unifyLoginForPC→getUUID→qrcodeLoginState→getSessionForPC→ssoLogin cookie) + native QAM QR; Baidu stokenList drive STOKEN + post-login verification; Quark 302 cookie rotation/capability check; Xunlei keeps the real-scan-verified old client + v3 wrapper with transient handling; all four run auto health checks after login.
 - **v0.58.34 library auto-shuffle**: the default Discover view rotates every 15s (no manual Shuffle click), changing hero/category shelves/recently-updated shelf; it pauses during search/filter/batch/install/detail/page 2+/scrolled down/hidden tab; the search row shows an "Auto-shuffle every 15s" hint.
 - **v0.58.33 library Discover shuffle**: default sort is now Discover with a random seed per open; new Shuffle button, refresh/clear/reopen reshuffle; the recently-updated shelf rotates 12 of up to 50 additions by the same seed; load-more stays duplicate-free per seed; explicit default/name/size sorts remain deterministic.
 - **v0.58.32 cloud-drive QR login + download fixes**: Quark QR now flushes `auth/pc/flush` and requires `__puus` (no false success); Baidu `qrbdusslogin` non-strict JSON parsing, bdstoken `/disk/main` fallback, pan-domain cookie/auth-hop STOKEN; Tianyi/Quark folder shares recursively expanded (194 PS3 entries, Sakura Wars 10 parts); Baidu QR image disappearing after the first poll, Tianyi bridge visibility killing the QR, Quark/Xunlei poll state machine; Xunlei refresh_token + post-login transfer download links; automatic direct-link relink with refreshed Cookie/headers, stale package quarantine, relative subpaths; plan RPC redaction; Windows helper Tianyi QR recursion P0 (see Windows CHANGELOG).
@@ -52,7 +52,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 - **Maintenance**: signed catalogs, game update detection, auto-update, diagnostics and backups.
 
 > Web: https://your-freedeckcy-server.example (catalog, submissions, accounts, cloud saves, community, covers and update delivery)
-> Current versions: plugin **0.58.38** / Windows **0.12.43** / Web **1.85.6**
+> Current versions: plugin **0.58.39** / Windows **0.12.43** / Web **1.85.6**
 
 > ⚠️ **Disclaimer**
 > This project collects game resource share links from the Internet; it constitutes **distribution of pirated resources**, violates cloud-drive terms of service, and involves copyright risk. The engineering work in this repository only covers dependencies, packaging, bug fixes, documentation and tests, and does **not recommend or endorse** deploying or using it on actual devices. Please support genuine copies.
@@ -70,7 +70,7 @@ This repository is the **Decky Loader plugin**. The Windows client and the Web c
 
 | | Description |
 |---|---|
-| Current version | **0.58.38** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
+| Current version | **0.58.39** (see [CHANGELOG.md](CHANGELOG.md) / [English summary](CHANGELOG.en.md)) |
 | Code baseline | Forked from upstream Freedeck's early version (0.2) dated 2026-02; upstream is no longer maintained |
 | Tests | **4789 tests (Linux CI)**, covering offline logic for catalog, installation, cloud saves, Baidu, emulators, storage, updates and more |
 | CI | Python tests / UI build / frontend hooks scope check / x86_64 and aarch64 runtime smoke tests |

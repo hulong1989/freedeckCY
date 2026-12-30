@@ -137,6 +137,17 @@ def _enable_verify(monkeypatch):
     monkeypatch.setenv("FREEDECK_BAIDU_VERIFY", "1")
 
 
+_WAF_FORBIDDEN_HEADERS = {"referer", "origin", "accept-language"}
+
+
+def _assert_pan_headers_minimal(headers):
+    lower = {str(k).strip().lower(): str(v) for k, v in (headers or {}).items()}
+    assert not (_WAF_FORBIDDEN_HEADERS & set(lower)), (
+        f"pan 请求不应带触发 WAF 的请求头：{sorted(_WAF_FORBIDDEN_HEADERS & set(lower))}"
+    )
+    assert lower.get("user-agent"), "pan 请求必须保留 User-Agent"
+
+
 def _install_verify(monkeypatch, *, ok: bool = True, user: str = "", cookie: str = "", message: str = "", stage: str = "ok"):
     """stub verify_pan_login；返回 seen（含传给 verify 的候选与 cookie map）。"""
     seen = []
@@ -1334,7 +1345,7 @@ def _install_status_session(monkeypatch, responses):
             return False
 
         def get(self, url, params=None, headers=None):
-            calls.append({"url": url, "params": dict(params or {})})
+            calls.append({"url": url, "params": dict(params or {}), "headers": dict(headers or {})})
             item = responses[min(len(calls) - 1, len(responses) - 1)]
             if isinstance(item, BaseException):
                 raise item
@@ -1344,6 +1355,36 @@ def _install_status_session(monkeypatch, responses):
     monkeypatch.setattr(baidu_qr.aiohttp, "CookieJar", lambda *a, **k: _Jar())
     monkeypatch.setattr(baidu_qr.aiohttp, "TCPConnector", lambda *a, **k: None)
     return calls
+
+
+def test_pan_header_builders_minimal_and_passport_qr_headers_unchanged():
+    """2026-12 根因：pan WAF 405 由 Referer/Accept-Language/Origin 触发；passport QR 不动。"""
+    for builder in (
+        baidu_qr._pan_api_headers,
+        baidu_qr._auth_hop_headers,
+        baidu_qr._pan_home_headers,
+    ):
+        headers = builder()
+        _assert_pan_headers_minimal(headers)
+    # passport getqrcode/poll/qrbdusslogin 维持原有 Referer/Accept-Language（它们工作正常）。
+    assert "Referer" in baidu_qr.HEADERS
+    assert "Accept-Language" in baidu_qr.HEADERS
+
+
+def test_pan_api_get_json_sends_no_waf_headers(monkeypatch):
+    calls = _install_status_session(
+        monkeypatch, [(200, '{"errno":0,"baidu_name":"tester","vip_type":0}')]
+    )
+    monkeypatch.setattr(baidu_qr, "_ssl_context", lambda: None)
+    result = asyncio.run(
+        baidu_qr._pan_api_get_json(
+            baidu_qr.PAN_UINFO_URL, {"method": "uinfo"}, "BDUSS=FAKE-BDUSS", timeout=1
+        )
+    )
+    assert result[0] == 200
+    assert calls and calls[0]["url"].endswith("/rest/2.0/xpan/nas")
+    _assert_pan_headers_minimal(calls[0]["headers"])
+    assert calls[0]["headers"].get("Accept") == "application/json, text/plain, */*"
 
 
 def test_fetch_pan_stoken_cooldown_entry_makes_zero_requests(monkeypatch):
@@ -1456,6 +1497,8 @@ def test_request_qr_jsonp_remembers_gid_and_poll_reuses_it(monkeypatch):
     assert get_params["callback"].startswith("tangram_guid_")
     assert "logPage" in get_params and get_params["tpl"] == "netdisk"
     assert calls[0]["headers"]["Referer"] == "https://pan.baidu.com/"
+    # passport QR 的原有 Accept-Language 保留（不要被 pan 最小头规则误删）。
+    assert calls[0]["headers"].get("Accept-Language") == "zh-CN,zh;q=0.9,en;q=0.8"
     assert baidu_qr._lookup_qr_gid("FAKE-SIGN-GID") == qr["gid"]
 
     result = asyncio.run(baidu_qr.poll_qr("FAKE-SIGN-GID", timeout=5))

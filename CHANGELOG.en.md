@@ -1,3 +1,11 @@
+## v0.58.39
+
+**FreedeckCY fixes Baidu “HTTP405 rate limited” after a successful login: it was a header-triggered WAF block, not rate limiting.**
+
+- **Measured root cause**: from the same egress IP, `pan.baidu.com/rest/2.0/xpan/nas?method=uinfo` with only `User-Agent + Cookie` (optionally `Accept`/`X-Requested-With`) returns HTTP 400 JSON (reaches business logic); adding **`Referer`, `Origin` or `Accept-Language`** returns 405 HTML, and for ~30–60s all following pan requests from that IP also get 405 (minimal request works again after cooldown). 0.58.38's `check_baidu_web_health` and download/share/list pan requests still sent those headers, so a successful login was reported as “rate limited”.
+- **Fix**: added a pan header denylist + `_pan_min_headers()` in `baidu_client`; all pan/business requests (health, verify, share verify/list, resolve, transfer, filemetas, dlink, delete, home) now use minimal safe headers (UA + Cookie + required Content-Type/Accept) and **drop Referer / Origin / Accept-Language**; urllib fallbacks filter them too. `baidu_qr` `_pan_api_headers`/`_auth_hop_headers`/`_pan_home_headers` cleaned; **passport QR getqrcode/poll/qrbdusslogin headers unchanged** (scan-confirm fix not regressed). 405 cooldown kept as fallback.
+- **Deck evidence**: on 0.58.38 Baidu is logged in (account 同福山庄; 10 cookies incl. BDUSS/STOKEN/PTOKEN), yet health was 405; minimal-header fake-cookie test returns HTTP 400 errno=-6 (normal business), not 405. After updating, reload the plugin to clear the module-level 90s cooldown.
+- **Tests**: full **5208 passed / 4 skipped**; new header assertions for health/share/verify/transfer/filemetas/dlink/delete and unchanged passport QR headers. Windows 0.12.44 synced (helper rebuild).
 ## v0.58.38
 
 **FreedeckCY fixes Baidu scan getting stuck on “scanned, confirm on phone” and then expiring (seen on 0.58.37).**

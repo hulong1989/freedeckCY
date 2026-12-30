@@ -55,6 +55,26 @@ _UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
 )
 
+# 2026-12 实测（Deck/Mac）：pan.baidu.com 的 WAF 405 是请求头触发，不是频率/IP 封禁。
+# 同一 IP + Cookie：仅 UA → 400 JSON errno=-6；一旦带 Referer / Accept-Language / Origin
+# 就变 405 HTML，且后续 30–60s 所有 pan 请求都 405。发往 pan/网盘业务接口的请求必须
+# 只保留最小安全头（UA + Cookie + 可选 Accept/X-Requested-With/Content-Type）。
+_PAN_WAF_HEADER_DENYLIST = frozenset({"referer", "origin", "accept-language"})
+
+
+def _pan_min_headers(headers: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
+    """剔除已证实触发 pan WAF 405 的请求头；保留 UA/Cookie/Accept/X-Requested-With/Content-Type。"""
+    out: Dict[str, str] = {}
+    for key, value in (headers or {}).items():
+        name = str(key or "").strip()
+        if not name or name.lower() in _PAN_WAF_HEADER_DENYLIST:
+            continue
+        text = str(value or "").strip()
+        if text:
+            out[name] = text
+    return out
+
+
 BAIDU_CLIENT_REV = "2026-03-06.5"
 
 _CA_CANDIDATE_FILES = (
@@ -365,12 +385,12 @@ async def _fetch_bdstoken_from_home_pages(
     merged_headers = {
         "User-Agent": _UA,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-        "Referer": "https://pan.baidu.com/",
     }
     for name, value in (headers or {}).items():
         if str(name or "").strip() and str(value or "").strip():
             merged_headers[str(name)] = str(value)
+    # 不许调用方再通过 headers= 把 Referer/Accept-Language/Origin 带回来。
+    merged_headers = _pan_min_headers(merged_headers)
     saw_405 = False
     last_retry_after = ""
     for url in _PAN_HOME_PAGES:
@@ -417,12 +437,10 @@ async def _share_verify(
         "web": "1",
     }
     headers = {
-        "Referer": share_url,
-        "Origin": "https://pan.baidu.com",
         "X-Requested-With": "XMLHttpRequest",
         "Accept": "application/json, text/plain, */*",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     }
+    headers = _pan_min_headers(headers)
     async with session.post(
         "https://pan.baidu.com/share/verify",
         params=params,
@@ -436,11 +454,8 @@ async def _share_verify(
                 payload_data = urlencode({"pwd": pwd, "vcode": "", "vcode_str": ""}, doseq=True).encode("utf-8")
                 request = urllib_request.Request(request_url, data=payload_data, method="POST")
                 request.add_header("User-Agent", _UA)
-                request.add_header("Referer", str(share_url or "").strip())
-                request.add_header("Origin", "https://pan.baidu.com")
                 request.add_header("X-Requested-With", "XMLHttpRequest")
                 request.add_header("Accept", "application/json, text/plain, */*")
-                request.add_header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
                 try:
                     cookie_view = session.cookie_jar.filter_cookies(URL("https://pan.baidu.com/"))
                     cookie_text = "; ".join(
@@ -526,11 +541,10 @@ async def _share_list(
     if sekey_text:
         params["sekey"] = sekey_text
     headers = {
-        "Referer": share_url,
         "X-Requested-With": "XMLHttpRequest",
         "Accept": "application/json, text/plain, */*",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     }
+    headers = _pan_min_headers(headers)
     async with session.get("https://pan.baidu.com/share/list", params=params, headers=headers) as resp:
         status = int(resp.status)
         if status == 405:
@@ -538,10 +552,8 @@ async def _share_list(
                 request_url = "https://pan.baidu.com/share/list?" + urlencode(params, doseq=True)
                 request = urllib_request.Request(request_url, method="GET")
                 request.add_header("User-Agent", _UA)
-                request.add_header("Referer", str(share_url or "").strip())
                 request.add_header("X-Requested-With", "XMLHttpRequest")
                 request.add_header("Accept", "application/json, text/plain, */*")
-                request.add_header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
                 try:
                     cookie_view = session.cookie_jar.filter_cookies(URL("https://pan.baidu.com/"))
                     cookie_text = "; ".join(
@@ -640,8 +652,8 @@ async def resolve_baidu_share(share_url: str, cookie: str) -> Tuple[ResolvedShar
     headers = {
         "User-Agent": _UA,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     }
+    headers = _pan_min_headers(headers)
     cookie_dict = _parse_cookie_header(cookie)
 
     ssl_context, tls_diag = _build_ssl_context()
@@ -654,7 +666,7 @@ async def resolve_baidu_share(share_url: str, cookie: str) -> Tuple[ResolvedShar
     ) as session:
         # 预热一次首页以获取基础 Cookie（某些网络环境下可降低 405/风控概率）。
         try:
-            async with session.get("https://pan.baidu.com/", headers={"Referer": "https://pan.baidu.com/"}, allow_redirects=True) as resp:
+            async with session.get("https://pan.baidu.com/", allow_redirects=True) as resp:
                 await resp.text()
         except Exception:
             pass
@@ -698,8 +710,6 @@ async def resolve_baidu_share(share_url: str, cookie: str) -> Tuple[ResolvedShar
                     request = urllib_request.Request(str(target_url or "").strip(), method="GET")
                     request.add_header("User-Agent", str(headers.get("User-Agent", _UA)))
                     request.add_header("Accept", str(headers.get("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")))
-                    request.add_header("Accept-Language", str(headers.get("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")))
-                    request.add_header("Referer", str(referer or "https://pan.baidu.com/"))
                     effective_cookie = str(cookie or "").strip()
                     if effective_cookie:
                         request.add_header("Cookie", effective_cookie)
@@ -719,7 +729,7 @@ async def resolve_baidu_share(share_url: str, cookie: str) -> Tuple[ResolvedShar
 
                 return await asyncio.to_thread(_run)
 
-            async with session.get(target_url, headers={"Referer": referer}, allow_redirects=True) as resp:
+            async with session.get(target_url, allow_redirects=True) as resp:
                 status = int(resp.status)
                 final_url = str(resp.url)
                 html = await resp.text()
@@ -1179,8 +1189,8 @@ async def fetch_baidu_download_url(cookie: str, ctx: Dict[str, Any], file_id: st
     headers = {
         "User-Agent": _UA,
         "Accept": "application/json, text/plain, */*",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     }
+    headers = _pan_min_headers(headers)
 
     ssl_context, tls_diag = _build_ssl_context()
     connector = aiohttp.TCPConnector(ssl=ssl_context)
@@ -1205,7 +1215,7 @@ async def fetch_baidu_download_url(cookie: str, ctx: Dict[str, Any], file_id: st
             data: Optional[Dict[str, Any]] = None,
             headers_override: Optional[Dict[str, str]] = None,
         ) -> Dict[str, Any]:
-            merged_headers = dict(headers_override or {})
+            merged_headers = _pan_min_headers(headers_override or {})
 
             async def _request_json_via_urllib() -> Dict[str, Any]:
                 def _run() -> Dict[str, Any]:
@@ -1293,7 +1303,6 @@ async def fetch_baidu_download_url(cookie: str, ctx: Dict[str, Any], file_id: st
             "https://pan.baidu.com/api/gettemplatevariable",
             params={"fields": json.dumps(["bdstoken"], ensure_ascii=False)},
             headers_override={
-                "Referer": "https://pan.baidu.com/disk/home",
                 "X-Requested-With": "XMLHttpRequest",
             },
         )
@@ -1308,7 +1317,6 @@ async def fetch_baidu_download_url(cookie: str, ctx: Dict[str, Any], file_id: st
                 session,
                 headers={
                     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                    "Referer": "https://pan.baidu.com/",
                 },
             )
         if not bdstoken:
@@ -1326,7 +1334,6 @@ async def fetch_baidu_download_url(cookie: str, ctx: Dict[str, Any], file_id: st
                 params={"a": "commit", "bdstoken": bdstoken},
                 data={"path": "/FreedeckTmp", "isdir": "1", "block_list": "[]"},
                 headers_override={
-                    "Referer": "https://pan.baidu.com/disk/home",
                     "X-Requested-With": "XMLHttpRequest",
                 },
             )
@@ -1384,8 +1391,6 @@ async def fetch_baidu_download_url(cookie: str, ctx: Dict[str, Any], file_id: st
                     "type": "1",
                 },
                 headers_override={
-                    "Referer": share_url,
-                    "Origin": "https://pan.baidu.com",
                     "X-Requested-With": "XMLHttpRequest",
                 },
             )
@@ -1427,7 +1432,7 @@ async def fetch_baidu_download_url(cookie: str, ctx: Dict[str, Any], file_id: st
                         "GET",
                         "https://pan.baidu.com/share/taskquery",
                         params={"taskid": str(int(task_id)), **({"bdstoken": bdstoken} if bdstoken else {})},
-                        headers_override={"Referer": share_url, "X-Requested-With": "XMLHttpRequest"},
+                        headers_override={"X-Requested-With": "XMLHttpRequest"},
                     )
                     task_errno = int(task_payload.get("errno", 0) or 0)
                     if task_errno != 0:
@@ -1501,7 +1506,6 @@ async def fetch_baidu_download_url(cookie: str, ctx: Dict[str, Any], file_id: st
                 # 不要传 origin=dlna，部分账号会触发 31329 hit illeage dlna
             },
             headers_override={
-                "Referer": "https://pan.baidu.com/disk/home",
                 "X-Requested-With": "XMLHttpRequest",
             },
         )
@@ -1593,8 +1597,8 @@ async def fetch_baidu_home_file_dlink(
     headers = {
         "User-Agent": _UA,
         "Accept": "application/json, text/plain, */*",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     }
+    headers = _pan_min_headers(headers)
 
     ssl_context, tls_diag = _build_ssl_context()
     connector = aiohttp.TCPConnector(ssl=ssl_context)
@@ -1612,7 +1616,7 @@ async def fetch_baidu_home_file_dlink(
             data: Optional[Dict[str, Any]] = None,
             headers_override: Optional[Dict[str, str]] = None,
         ) -> Dict[str, Any]:
-            merged_headers = dict(headers_override or {})
+            merged_headers = _pan_min_headers(headers_override or {})
 
             async def _request_json_via_urllib() -> Dict[str, Any]:
                 def _run() -> Dict[str, Any]:
@@ -1704,7 +1708,6 @@ async def fetch_baidu_home_file_dlink(
             "https://pan.baidu.com/api/filemetas",
             params=params,
             headers_override={
-                "Referer": "https://pan.baidu.com/disk/home",
                 "X-Requested-With": "XMLHttpRequest",
             },
         )
@@ -1808,8 +1811,8 @@ async def fetch_baidu_home_video_dlink_alist(
     headers = {
         "User-Agent": _UA,
         "Accept": "application/json, text/plain, */*",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     }
+    headers = _pan_min_headers(headers)
     ssl_context, tls_diag = _build_ssl_context()
     connector = aiohttp.TCPConnector(ssl=ssl_context)
     async with aiohttp.ClientSession(timeout=timeout, headers=headers, connector=connector) as session:
@@ -1904,9 +1907,9 @@ async def delete_baidu_home_file(*, cookie: str, path: str) -> bool:
     headers = {
         "User-Agent": _UA,
         "Accept": "application/json, text/plain, */*",
-        "Referer": "https://pan.baidu.com/disk/home",
         "X-Requested-With": "XMLHttpRequest",
     }
+    headers = _pan_min_headers(headers)
     ssl_context, _ = _build_ssl_context()
     connector = aiohttp.TCPConnector(ssl=ssl_context)
     async with aiohttp.ClientSession(timeout=timeout, headers=headers, connector=connector) as session:
@@ -1951,7 +1954,6 @@ async def delete_baidu_home_file(*, cookie: str, path: str) -> bool:
                 "clienttype": "0",
             },
             data={"filelist": json.dumps([normalized_path], ensure_ascii=False)},
-            headers={"Origin": "https://pan.baidu.com"},
         ) as resp:
             payload = await resp.json(content_type=None)
         errno = int((payload or {}).get("errno", 0) or 0)
@@ -2061,9 +2063,8 @@ async def check_baidu_web_health(cookie: str, *, deep: bool = False) -> Dict[str
     headers = {
         "User-Agent": _UA,
         "Accept": "application/json, text/plain, */*",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-        "Referer": "https://pan.baidu.com/disk/home",
     }
+    headers = _pan_min_headers(headers)
     ssl_context, tls_diag = _build_ssl_context()
     connector = aiohttp.TCPConnector(ssl=ssl_context)
     async with aiohttp.ClientSession(timeout=timeout, headers=headers, connector=connector) as session:
