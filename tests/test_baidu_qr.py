@@ -453,9 +453,13 @@ def test_openapi_error_message_redacts_cookie_and_device_code():
         assert secret not in message
 
 
-def test_qr_poll_scanned_with_token_is_not_confirmed():
+def test_qr_poll_scanned_with_token_is_confirmed():
+    # 2026-12 jaynoz 实测：status=1 也可能直接带确认票据 v，必须立即兑换，不能停在 scanned。
     payload = {"errno": 0, "channel_v": json.dumps({"status": 1, "v": "temporary-token"})}
-    assert parse_qr_poll_payload(json.dumps(payload))["status"] == "scanned"
+    assert parse_qr_poll_payload(json.dumps(payload)) == {
+        "status": "confirmed",
+        "v": "temporary-token",
+    }
 
 
 def test_qr_poll_confirmed_status_zero():
@@ -702,3 +706,5 @@ def test_urllib_fetch_sends_seed_cookie_header(monkeypatch):
     assert text == '{"errno":1}'
     assert cookies == {}
     assert captured["request"].get_header("Cookie") == "BAIDUID=qr-cookie"
+    # 2026-12：百度扫码链路统一 pan Referer（tvbox/jaynoz 实现）。
+    assert captured["request"].get_header("Referer") == "https://pan.baidu.com/"

@@ -1,3 +1,11 @@
+## v0.58.38
+
+**FreedeckCY fixes Baidu scan getting stuck on “scanned, confirm on phone” and then expiring (seen on 0.58.37).**
+
+- **Root cause**: Baidu's confirmation ticket `v` is valid for roughly 2 seconds, while after scanning the frontend polled only every **5 seconds** (and reset to 5s on scanned), often missing it. The parser also treated `status=1` as scanned and dropped `v` even when present. Poll response cookies were not carried into the ticket exchange, getqrcode/poll used the passport Referer (current netdisk flow references use `https://pan.baidu.com/`), and long-poll timeout was only 8s.
+- **Fix**: after scanned, poll every **500ms** (waiting 1000ms) with an in-flight seq guard; any non-empty `v` becomes confirmed (including `status=1+v`); poll Set-Cookie is written to the shared cookie dict for `complete_login`; getqrcode/poll/qrbdusslogin use `Referer: https://pan.baidu.com/`; backend long-poll 8s→20s. `status=1` without v stays scanned; `status=2` stays expired.
+- **Windows 0.12.43**: helper `_baidu_poll_timeout` default 20s; `status=1+v` is confirmed by latest baidu_qr; the same cookies dict updated during poll reaches complete_login; no 5s wait after scanned; no UI change.
+- **Tests**: full **5205 passed / 4 skipped**; UI harness QR 243 / Baidu 321; new poll→confirm timing, status=1+v, shared-cookie, Referer, 20s timeout, 500ms polling/no concurrent queue tests.
 ## v0.58.37
 
 **FreedeckCY fixes Quark/Xunlei QR generation failing when the trimmed SteamOS Python lacks `xml.etree`.**

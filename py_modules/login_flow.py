@@ -263,7 +263,7 @@ class LoginFlowMixin:
                 return {"stage": "expired", "message": "二维码已过期，请重新获取", **self._baidu_web_login_payload()}
             result = await poll_qr(
                 str(session.get("sign", "") or ""),
-                timeout=8.0,
+                timeout=20.0,
                 cookies=session.get("cookies") if isinstance(session.get("cookies"), dict) else None,
             )
             if generation != _baidu_qr_generation(self):

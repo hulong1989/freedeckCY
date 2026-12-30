@@ -39,7 +39,9 @@ HEADERS = {
     "User-Agent": UA,
     "Accept": "application/json, text/plain, */*",
     "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-    "Referer": "https://passport.baidu.com/",
+    # tvbox-silicon / jaynoz 2026-12：getqrcode/poll/qrbdusslogin 统一 pan Referer，
+    # 才会被当作网盘会话确认（之前 passport Referer 可能导致扫码确认后拿不到票据/会话）。
+    "Referer": "https://pan.baidu.com/",
 }
 
 # 轮询遇到网关/WAF/网络抖动时保留二维码；连续失败达到上限才返回终态 error。
@@ -51,6 +53,9 @@ QR_GID_TTL_SECONDS = 300
 QR_GID_MAX_ENTRIES = 32
 _QR_GID_REGISTRY: Dict[str, Tuple[str, float]] = {}
 _QR_POLL_TRANSIENT: Dict[str, Dict[str, Any]] = {}
+# 后端 poll 单次长轮询预算：与 UI 的 1s busy-guard 轮询配合，20s 覆盖百度约 15–30s
+# 的长轮询挂起，避免把正常“暂无事件”误判为超时；前端总超时 70s。
+QR_POLL_TIMEOUT_SECONDS = 20.0
 
 # 登录后验活预算：配合 complete_login 的 16s + 15s(urllib 回退) + 8s(auth hop)
 # 与前端 70s poll 超时对齐（留出 8s 轮询 + 余量）。单次短超时、候选间不重试。
@@ -910,8 +915,12 @@ def parse_qr_poll_payload(text: str) -> Dict[str, Any]:
     避免把风控/临时错误误判成二维码过期而丢掉会话。
 
     返回值里的 ``transient=True`` 表示网关/WAF/临时接口异常，调用方应保留
-    二维码继续轮询（``poll_qr`` 连续 5 次才终止）。未知 status 仅在同时带 ``v``
-    时按确认（``v`` 才是登录票据）；无 ``v`` 的未知 status 只按临时异常重试。
+    二维码继续轮询（``poll_qr`` 连续 5 次才终止）。
+
+    2026-12 扫码确认关键修正（jaynoz/tvbox 实测）：百度可能返回 ``status=1`` 且同时
+    带 ``v``（已扫码/待确认状态与确认票据混在一起）。只要 ``v`` 非空就必须立即
+    ``confirmed`` 去兑换，绝不能因 ``status==1`` 丢掉票据；仅明确过期 status
+    （-1/-2/2 等）优先判 expired。status=1 且无 v 才是 scanned。
     """
     raw = str(text or "").strip()
     if not raw:
@@ -958,18 +967,16 @@ def parse_qr_poll_payload(text: str) -> Dict[str, Any]:
     except Exception:
         status = None
     value = str(payload.get("v", "") or "").strip()
-    # 先看 status：status=1 是“已扫码未确认”，此时 channel_v 也可能带临时 v，
-    # 绝不能提前当 confirmed 去换 BDUSS（会让扫码后直接登录失败）。
+    # 明确过期状态优先；随后只要 v 非空就 confirmed（status=1 带 v 也必须兑换）。
+    if status in (-1, -2, 2):
+        return {"status": "expired", "error": "二维码已失效，请重新获取"}
+    if value:
+        return {"status": "confirmed", "v": value}
     if status == 1:
         return {"status": "scanned"}
-    if status in (-1, -2):
-        return {"status": "expired", "error": "二维码已失效，请重新获取"}
-    # 兼容没有 status 字段、只返回 v 的历史响应；status=0 且带 v 为确认成功。
-    if value and status != 1:
-        return {"status": "confirmed", "v": value}
     if status is None or status == 0:
         return {"status": "waiting"}
-    # 不认识的非零 status（如 2）不能当登录成功，也不能判过期丢掉有效码：按临时异常重试。
+    # 其他未知 status 且无 v：不能当登录成功，也不能判过期丢掉有效码，按临时异常重试。
     return {"status": "error", "error": f"未知扫码状态 status={status}", "transient": True}
 
 
@@ -1000,10 +1007,45 @@ def _poll_transient_failure(sign: str, detail: Any) -> Dict[str, Any]:
     return {"status": "waiting", "transient": True, "error": message}
 
 
+def _update_cookie_dict_from_jar(cookies: Optional[Dict[str, str]], jar: Any) -> None:
+    """把 aiohttp CookieJar 里的最新 Cookie 写回调用方的 mutable dict。
+
+    百度 getqrcode → unicast → qrbdusslogin 必须共享同一 Cookie 会话；login_flow 的
+    `_baidu_qr_session["cookies"]` 是同一个 dict 对象，poll 收到 Set-Cookie 后原地
+    更新即可让后续 complete_login 用到（不把 Cookie 放进 RPC 返回值，也不打印）。
+    """
+    if not isinstance(cookies, dict):
+        return
+    updated: Dict[str, str] = {}
+    try:
+        for cookie in jar:
+            key = str(getattr(cookie, "key", "") or "").strip()
+            value = str(getattr(cookie, "value", "") or "")
+            if key and value:
+                updated[key] = value
+    except Exception:
+        return
+    if updated:
+        cookies.update(updated)
+
+
+def _update_cookie_dict_from_response_cookies(
+    cookies: Optional[Dict[str, str]], response_cookies: Any
+) -> None:
+    """urllib 回退：把响应 Set-Cookie（已按域名权威度收集）合并回传入 dict。"""
+    if not isinstance(cookies, dict) or not isinstance(response_cookies, dict):
+        return
+    for name, value in response_cookies.items():
+        key = str(name or "").strip()
+        item = str(value or "").strip()
+        if key and item:
+            cookies[key] = item
+
+
 async def poll_qr(
     sign: str,
     *,
-    timeout: float = 8.0,
+    timeout: float = QR_POLL_TIMEOUT_SECONDS,
     cookies: Optional[Dict[str, str]] = None,
     gid: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -1033,7 +1075,7 @@ async def poll_qr(
                 "_sdkFrom": "1",
             }
         )
-    headers = {"User-Agent": UA, "Referer": "https://passport.baidu.com/"}
+    headers = {"User-Agent": UA, "Referer": "https://pan.baidu.com/"}
     text = ""
     last_error = ""
     attempts = [True]
@@ -1048,6 +1090,8 @@ async def poll_qr(
             ) as session:
                 async with session.get(UNICAST_URL, params=params, headers=headers) as response:
                     text = await response.text()
+                    # 共享会话：Set-Cookie 立即写回调用方 session["cookies"]（mutable）。
+                    _update_cookie_dict_from_jar(cookies, jar)
                     if response.status >= 400:
                         last_error = f"百度轮询 HTTP {response.status}: {_safe_detail(text, 200)}"
                         text = ""
@@ -1081,6 +1125,7 @@ async def poll_qr(
                 timeout=min(10.0, max(3.0, float(timeout))),
                 cookies=cookies,
             )
+            _update_cookie_dict_from_response_cookies(cookies, _cookies)
         except Exception as exc:
             detail = last_error or f"{type(exc).__name__}: {_safe_detail(exc, 200)}"
             if _is_cert_failure(exc):
@@ -2124,7 +2169,7 @@ async def complete_login(v: str, *, cookies: Optional[Dict[str, str]] = None) ->
         "alg": "v3",
         "callback": f"bd__cbs__{random.randint(100000, 999999)}",
     }
-    headers = {"User-Agent": UA, "Referer": "https://passport.baidu.com/"}
+    headers = {"User-Agent": UA, "Referer": "https://pan.baidu.com/"}
     text = ""
     last_error = ""
     login_cookies: Dict[str, str] = {}

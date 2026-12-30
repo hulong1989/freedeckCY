@@ -2537,6 +2537,13 @@ function TianyiToolsTab() {
 // 提前判失败并丢掉成功态；留 70s 余量（含网络/事件循环抖动）。
 const BAIDU_QR_POLL_TIMEOUT_MS = 70000;
 const BAIDU_QR_POLL_FAILURE_LIMIT = 3;
+// 百度确认票据（v）仅约 2s 有效：waiting 用 1s 连续轮询，scanned 立刻切 500ms 抢确认。
+// 后端单次 poll 可能阻塞 8–20s，effect 内的 baiduQrPollBusySeqRef 同步守卫会跳过在飞期间的 tick。
+const BAIDU_QR_POLL_INTERVAL_MS = 1000;
+const BAIDU_QR_POLL_SCANNED_INTERVAL_MS = 500;
+function baiduQrPollIntervalMs(stage) {
+    return String(stage || "") === "scanned" ? BAIDU_QR_POLL_SCANNED_INTERVAL_MS : BAIDU_QR_POLL_INTERVAL_MS;
+}
 // 健康校验结果分类：限流/网关/WAF/网络临时不可用不能展示成「登录无效」，
 // 否则用户会误以为扫码登录失败。扫码成功不再自动校验，仅手动检查会用到这些判断。
 const HEALTH_TRANSIENT_PATTERN = /http\s*405|\b405\b|限流|暂不可用|暂时不可用|rate[ -]?limit|too many requests/i;
@@ -3011,9 +3018,14 @@ function SettingsPage() {
             return;
         let cancelled = false;
         const seq = baiduQrSeqRef.current;
+        // waiting=1s / scanned=500ms。stage 变化会重建 effect 并清掉旧 interval，
+        // 收到 scanned 后立即以 500ms 快速轮询（确认票据只有约 2s 有效期）。
+        const pollIntervalMs = baiduQrPollIntervalMs(baiduQr.stage);
         const timer = window.setInterval(async () => {
             if (cancelled || seq !== baiduQrSeqRef.current)
                 return;
+            // 同步 in-flight 守卫：后端单次 poll 可能阻塞 8–20s，期间 tick 直接跳过，
+            // 不并发、不排队；seq 变化（重新扫码/取消）后旧 poll 结果也不会写回。
             if (baiduQrPollBusySeqRef.current === seq)
                 return;
             baiduQrPollBusySeqRef.current = seq;
@@ -3079,12 +3091,12 @@ function SettingsPage() {
                 if (baiduQrPollBusySeqRef.current === seq)
                     baiduQrPollBusySeqRef.current = 0;
             }
-        }, Math.max(5, Number(baiduQr.interval || 5)) * 1000);
+        }, pollIntervalMs);
         return () => {
             cancelled = true;
             window.clearInterval(timer);
         };
-    }, [baiduQr.stage, baiduQr.interval, refreshSettings]);
+    }, [baiduQr.stage, refreshSettings]);
     const onStartBaiduQr = SP_REACT.useCallback(async () => {
         if (baiduQrBusy || baiduQrStartBusyRef.current)
             return;

@@ -22,10 +22,13 @@
 5. 天翼账号区主路径改为 QAM 原生 QrLoginPanel（bridge 仅作备用小按钮）；主面板「登录」
    也不再打开桥接页；base64 图片不依赖本地端口；running→waiting/scanned、expired 与
    expires_at 本地兜底、取消/重试/session_id/快速连点均已锁定。
-6. 四家扫码成功后刷新登录态并自动做健康校验（百度/夸克/迅雷/天翼）。
+6. 扫码成功后刷新登录态；健康校验默认仅手动触发（天翼保留自动只读 health）；
+   限流/暂不可用用黄色中性提示，不显示成登录失效。
 7. main.py 新增天翼 QR RPC wrappers 的单测见 ``tests/test_tianyi_qr_login_rpc.py``。
 8. 复审竞态：天翼 health epoch（注销/重扫/手动检查）与夸克/迅雷 onQrSuccess generation
    守卫；QrLoginPanel 卸载时带 session_id 取消仍在 waiting/scanned 的会话。
+9. 百度轮询：waiting 1000ms / scanned 500ms（旧 5s 会让确认票据 v 过期），
+   stage 变化重置定时器 + 同步 in-flight busy seq 守卫跳过在飞 tick。
 """
 
 from __future__ import annotations
@@ -169,6 +172,29 @@ def test_baidu_qr_constants_and_merge(source: str) -> None:
     assert 'await cancelBaiduQrLogin();' in source, "退出百度网盘时需取消在途扫码会话"
     assert "openExternalUrl(String(baiduQr.qrcode_url || \"\"))" in source, "qrcode_url fallback 必须可点击打开"
     assert "打开二维码链接" in source
+
+
+def test_baidu_qr_poll_schedule_and_inflight_guard(source: str) -> None:
+    """百度确认票据仅约 2s：waiting 1s / scanned 500ms 连续轮询 + 同步 in-flight 守卫。"""
+    assert "const BAIDU_QR_POLL_TIMEOUT_MS = 70000;" in source, "百度 withTimeout 保持 70s（覆盖后端 ~20s 长轮询）"
+    assert "const BAIDU_QR_POLL_INTERVAL_MS = 1000;" in source, "Baidu waiting 轮询应约 1s，不再 5s"
+    assert "const BAIDU_QR_POLL_SCANNED_INTERVAL_MS = 500;" in source, "Baidu scanned 后应切 500ms 快速轮询"
+    helper = source[source.index("function baiduQrPollIntervalMs(stage)"): source.index("const HEALTH_TRANSIENT_PATTERN")]
+    assert 'String(stage || "") === "scanned" ? BAIDU_QR_POLL_SCANNED_INTERVAL_MS : BAIDU_QR_POLL_INTERVAL_MS' in helper
+    assert "Math.max(5, Number(baiduQr.interval || 5)) * 1000" not in source, "旧的 5s 百度轮询必须移除"
+    effect_start = source.index('SP_REACT.useEffect(() => {\n        if (baiduQr.stage !== "waiting" && baiduQr.stage !== "scanned")')
+    effect_end = source.index("const onStartBaiduQr = SP_REACT.useCallback", effect_start)
+    effect = source[effect_start:effect_end]
+    assert "baiduQr.interval" not in effect, "百度轮询不再使用旧 interval=5s"
+    assert "const pollIntervalMs = baiduQrPollIntervalMs(baiduQr.stage);" in effect
+    assert "const timer = window.setInterval(async () => {" in effect
+    assert "}, pollIntervalMs);" in effect
+    assert "if (baiduQrPollBusySeqRef.current === seq)" in effect, "百度轮询必须同步跳过在飞 tick（防止 8–20s 长轮询堆积）"
+    assert "baiduQrPollBusySeqRef.current = seq;" in effect
+    assert "baiduQrPollBusySeqRef.current = 0;" in effect
+    assert "window.clearInterval(timer);" in effect
+    assert "[baiduQr.stage, refreshSettings]" in effect, "stage 变化必须重建 interval（waiting→scanned 重置到 500ms）"
+    assert 'withTimeout(pollBaiduQrLogin(), BAIDU_QR_POLL_TIMEOUT_MS, "轮询百度扫码状态超时")' in effect
 
 
 def test_tianyi_account_tab_login_entry(source: str) -> None:
@@ -532,7 +558,7 @@ def test_qr_login_panel_behaviour_harness() -> None:
 def test_baidu_qr_behaviour_harness() -> None:
     if not _typescript_available():
         pytest.skip("typescript package not installed (harness transpiles src/index.tsx)")
-    _run_harness(BAIDU_HARNESS, "BAIDU_QR_UI_HARNESS_OK", 18)
+    _run_harness(BAIDU_HARNESS, "BAIDU_QR_UI_HARNESS_OK", 19)
 
 
 @pytest.mark.skipif(NODE is None, reason="node executable not available")

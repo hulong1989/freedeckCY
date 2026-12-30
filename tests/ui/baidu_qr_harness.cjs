@@ -35,6 +35,8 @@
  *     「登录态已保存；接口暂时限流，请稍后重试」；Quark 非 login_invalid 用「校验暂不可用」，
  *     login_invalid 仍显示「登录无效」；登录状态/账号保持已登录。
  * 13. 百度二维码：qr_data_url 空但 qr_svg 有值时渲染 SVG 兜底；两者都有时优先 PNG。
+ * 14. 百度轮询调度：waiting 1000ms / scanned 500ms（不再 5s），stage 变化会重建定时器；
+ *     同步 in-flight busy seq 守卫让 8–20s 长轮询期间的 tick 直接跳过，不并发堆积。
  *
  * 运行：node tests/ui/baidu_qr_harness.cjs
  */
@@ -459,9 +461,9 @@ function createApp(handlers) {
         hookBridge: { current: null },
         windowTimeouts: [],
         windowIntervals: [],
-        // 天翼 QrLoginPanel 的 1.8s 轮询在 harness 内立即触发；百度 5s 轮询仍走 interval。
+        // 天翼 QrLoginPanel 的 1.8s 超时与百度 1s waiting / 500ms scanned interval 在 harness 内立即触发。
         instantTimeoutDelays: new Set([1800]),
-        instantIntervalDelays: new Set([5000]),
+        instantIntervalDelays: new Set([1000, 500]),
         panelState: makePanelState(),
     };
     const dflBase = {
@@ -681,6 +683,9 @@ async function scenarioSuccessScannedAndRefresh() {
 
     assertEqual(callCount(app, 'start_baidu_qr_login'), 1, 'Baidu start called once');
     assert(pollIndex >= 2, `Baidu scanned continues polling until success (poll count ${pollIndex})`);
+    assert(app.windowIntervals.includes(1000), `Baidu waiting poll must use ~1s interval (got ${app.windowIntervals.join(',')})`);
+    assert(app.windowIntervals.includes(500), `Baidu scanned poll must reset to ~500ms (got ${app.windowIntervals.join(',')})`);
+    assert(!app.windowIntervals.some((ms) => ms > 1000), `Baidu poll must never fall back to 5s (got ${app.windowIntervals.join(',')})`);
     assert(hasViewText(runtime, '已登录：Alice'), 'baiduWebLogin updated with account after success');
     assert(app.toasts.some((t) => String(t.body || '').includes('百度网盘扫码登录成功')), 'success toast emitted');
     assert(callCount(app, 'get_tianyi_panel_state') >= 2, 'refreshSettings called after success');
@@ -1423,6 +1428,58 @@ async function scenarioBaiduQrSvgFallbackAndPngPriority() {
     runtime.unmount();
 }
 
+async function scenarioBaiduPollInFlightGuardAndFastScanned() {
+    let pollIndex = 0;
+    let loggedIn = false;
+    const firstPoll = deferred();
+    const secondPoll = deferred();
+    const app = createApp({
+        get_tianyi_panel_state: async () => ok(makePanelState({
+            baidu_login: loggedIn
+                ? { logged_in: true, user_account: 'Alice', message: '已登录' }
+                : { logged_in: false, user_account: '', message: '未登录' },
+        })),
+        start_baidu_qr_login: async () => ok(qrWaiting()),
+        poll_baidu_qr_login: async () => {
+            pollIndex += 1;
+            if (pollIndex === 1) return firstPoll.promise;
+            if (pollIndex === 2) return secondPoll.promise;
+            loggedIn = true;
+            return ok(qrSuccess());
+        },
+        cancel_baidu_qr_login: async () => ok({ stage: 'idle' }),
+    });
+    const runtime = mountSettings(app);
+    await settle([runtime]);
+    click(app, buttonByText(runtime, '扫码登录百度网盘'));
+    await settle([runtime]);
+
+    // interval 已经 tick 多次，但第一次 poll 仍挂起：busy seq 守卫必须保证只有 1 个在飞请求。
+    assertEqual(pollIndex, 1, 'in-flight guard skips interval ticks while a long poll is pending');
+    assert(app.windowIntervals.includes(1000), `waiting uses 1000ms interval (got ${app.windowIntervals.join(',')})`);
+    assert(!app.windowIntervals.includes(5000), 'old 5s Baidu interval must be gone');
+
+    // 收到 scanned：stage 变化重建 effect → 立刻切到 500ms 快速轮询。
+    firstPoll.resolve(ok({ stage: 'scanned', message: '已扫码，请在手机上确认登录' }));
+    await settle([runtime]);
+    assert(pollIndex >= 2, `scanned triggers next poll promptly (poll count ${pollIndex})`);
+    assert(app.windowIntervals.includes(500), `scanned stage resets poll interval to 500ms (got ${app.windowIntervals.join(',')})`);
+    assert(!app.windowIntervals.some((ms) => ms > 1000), `no Baidu poll interval above 1s (got ${app.windowIntervals.join(',')})`);
+
+    const callsWhileSecondPending = pollIndex;
+    await settle([runtime]);
+    assertEqual(pollIndex, callsWhileSecondPending, 'no extra poll calls while scanned long poll is in flight');
+
+    // 保持 scanned 再返回一次：轮询应继续；下一次返回 success 完成登录。
+    secondPoll.resolve(ok({ stage: 'scanned', message: '已扫码，请在手机上确认登录' }));
+    await settle([runtime]);
+    assert(pollIndex >= 3, `polling continues after another scanned response (poll count ${pollIndex})`);
+    await settle([runtime]);
+    assert(hasViewText(runtime, '已登录：Alice'), 'login succeeds after fast scanned polling');
+    assertEqual(callCount(app, 'check_baidu_web_health'), 0, 'fast scanned polling must not add automatic health checks');
+    runtime.unmount();
+}
+
 async function main() {
     await scenarioSuccessScannedAndRefresh();
     console.log('PASS Baidu scanned→success: refresh login, toast, collapse QR, no auto health');
@@ -1458,6 +1515,8 @@ async function main() {
     console.log('PASS Quark non-login_invalid health is 校验暂不可用; login_invalid stays 登录无效');
     await scenarioBaiduQrSvgFallbackAndPngPriority();
     console.log('PASS Baidu qr_svg fallback renders; qr_data_url PNG takes priority when both exist');
+    await scenarioBaiduPollInFlightGuardAndFastScanned();
+    console.log('PASS Baidu 1s→500ms poll reset + in-flight seq guard skips ticks during long poll');
     await scenarioLoginStateRefreshesOnReturnFromBridge();
     console.log('PASS settings login state refreshes on visibility/focus return (bridge fallback)');
     console.log(`BAIDU_QR_UI_HARNESS_OK checks=${checks}`);

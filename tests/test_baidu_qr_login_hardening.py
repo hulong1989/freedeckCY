@@ -87,7 +87,12 @@ def _install_login_session(
     pan_cookies: dict | None = None,
 ):
     """模拟 qrbdusslogin 的 CookieJar：全量 != pan 过滤视图；记录请求参数。"""
-    captured = {"login_params": [], "login_cookies": dict(login_cookies or {}), "pan_cookies": dict(pan_cookies or {})}
+    captured = {
+        "login_params": [],
+        "login_headers": [],
+        "login_cookies": dict(login_cookies or {}),
+        "pan_cookies": dict(pan_cookies or {}),
+    }
 
     class _Session:
         def __init__(self, *args, **kwargs):
@@ -101,6 +106,7 @@ def _install_login_session(
 
         def get(self, url, params=None, headers=None):
             captured["login_params"].append(dict(params or {}))
+            captured["login_headers"].append(dict(headers or {}))
             if self._jar is not None:
                 for key, value in captured["login_cookies"].items():
                     self._jar.update_cookies({key: value})
@@ -443,6 +449,7 @@ def test_complete_login_params_match_browser_qr_flow(monkeypatch):
     assert params["alg"] == "v3"
     assert "time" in params and "traceid" in params
     assert str(params["callback"]).startswith("bd__cbs__")
+    assert captured["login_headers"][0]["Referer"] == "https://pan.baidu.com/"
 
 
 # ---------------------------------------------------------------------------
@@ -1066,7 +1073,10 @@ def test_parse_poll_handles_jsonp_unknown_status_and_invalid_json():
     jsonp = 'tangram_guid_1({"errno":0,"channel_v":"{\\"status\\":0,\\"v\\":\\"FAKE-V\\"}"})'
     assert parse_qr_poll_payload(jsonp) == {"status": "confirmed", "v": "FAKE-V"}
     assert parse_qr_poll_payload('{"errno":0,"channel_v":"{\\"status\\":-1}"}')["status"] == "expired"
-    unknown = parse_qr_poll_payload('{"errno":0,"channel_v":"{\\"status\\":2}"}')
+    # 明确过期状态：-1/-2/2。
+    expired_2 = parse_qr_poll_payload('{"errno":0,"channel_v":"{\\"status\\":2}"}')
+    assert expired_2["status"] == "expired"
+    unknown = parse_qr_poll_payload('{"errno":0,"channel_v":"{\\"status\\":3}"}')
     assert unknown["status"] == "error" and unknown.get("transient") is True
     legacy = parse_qr_poll_payload('{"errno":0,"channel_v":"{\\"v\\":\\"FAKE-LEGACY\\"}"}')
     assert legacy == {"status": "confirmed", "v": "FAKE-LEGACY"}
@@ -1079,6 +1089,21 @@ def test_parse_poll_handles_jsonp_unknown_status_and_invalid_json():
     assert blocked.get("risk_control") is True
     assert "风控" in blocked["error"]
     assert "transient" not in blocked
+
+
+def test_parse_poll_status1_with_v_is_confirmed_but_without_v_is_scanned():
+    """2026-12 实测：status=1 + v 必须 confirmed 直接兑换；status=1 无 v 仍 scanned。"""
+    with_v = json.dumps({"errno": 0, "channel_v": json.dumps({"status": 1, "v": "FAKE-V-CONFIRM"})})
+    assert parse_qr_poll_payload(with_v) == {"status": "confirmed", "v": "FAKE-V-CONFIRM"}
+    without_v = json.dumps({"errno": 0, "channel_v": json.dumps({"status": 1})})
+    assert parse_qr_poll_payload(without_v) == {"status": "scanned"}
+    status0 = json.dumps({"errno": 0, "channel_v": json.dumps({"status": 0, "v": "FAKE-V-0"})})
+    assert parse_qr_poll_payload(status0) == {"status": "confirmed", "v": "FAKE-V-0"}
+    # 明确 expired status 即使带 v 也不兑换（防止拿过期票据反复请求）。
+    expired_with_v = json.dumps(
+        {"errno": 0, "channel_v": json.dumps({"status": 2, "v": "FAKE-EXPIRED-V"})}
+    )
+    assert parse_qr_poll_payload(expired_with_v)["status"] == "expired"
 
 
 def _install_poll_session(monkeypatch, attempts):
@@ -1156,6 +1181,112 @@ def test_poll_qr_transient_counter_resets_after_waiting(monkeypatch):
     assert asyncio.run(baidu_qr.poll_qr(sign))["status"] == "error"
 
 
+def test_poll_qr_scanned_then_confirmed_sequence(monkeypatch):
+    """扫码时序：先 status=1（无 v）→ scanned；下一次 status=0+v → confirmed。"""
+    scanned_body = json.dumps({"errno": 0, "channel_v": json.dumps({"status": 1})})
+    confirmed_body = json.dumps(
+        {"errno": 0, "channel_v": json.dumps({"status": 0, "v": "FAKE-V-TIMING"})}
+    )
+    _install_poll_session(monkeypatch, [(200, scanned_body), (200, confirmed_body)])
+    sign = "FAKE-SIGN-TIMING"
+
+    first = asyncio.run(baidu_qr.poll_qr(sign, timeout=2))
+    assert first == {"status": "scanned"}
+    second = asyncio.run(baidu_qr.poll_qr(sign, timeout=2))
+    assert second == {"status": "confirmed", "v": "FAKE-V-TIMING"}
+
+
+def test_poll_qr_set_cookie_updates_shared_dict_and_feeds_complete_login(monkeypatch):
+    """共享 Cookie 会话：poll 的 Set-Cookie 写回 mutable dict，后续 complete_login 带上。"""
+
+    class _Session:
+        def __init__(self, *args, **kwargs):
+            self._jar = kwargs.get("cookie_jar")
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        def get(self, url, params=None, headers=None):
+            assert "unicast" in url
+            if self._jar is not None:
+                self._jar.update_cookies({"BAIDUID": "POLL-NEW", "POLLFLAG": "1"})
+            return _Resp(200, '{"errno":1}')
+
+    monkeypatch.setattr(baidu_qr.aiohttp, "ClientSession", _Session)
+    monkeypatch.setattr(baidu_qr.aiohttp, "CookieJar", lambda *a, **k: _Jar())
+    monkeypatch.setattr(baidu_qr.aiohttp, "TCPConnector", lambda *a, **k: None)
+
+    shared = {"BAIDUID": "OLD"}
+    result = asyncio.run(baidu_qr.poll_qr("FAKE-SIGN-SHARED", timeout=1, cookies=shared))
+
+    # poll 结果不返回/不暴露 Cookie（不进入 RPC）；只就地更新传入 dict。
+    assert result == {"status": "waiting"}
+    assert "cookies" not in result
+    assert shared["BAIDUID"] == "POLL-NEW"
+    assert shared["POLLFLAG"] == "1"
+
+    # 后续 complete_login 用同一个 shared dict：auth hop seed 与最终 cookie 都带上更新值。
+    body = _login_body(stoken="FAKE-PP-STOKEN")  # 无 netdisk# → auth hop
+    _install_login_session(monkeypatch, body, login_cookies={"BDUSS": "FAKE-BDUSS"})
+    auth_calls = _stub_auth_hop(monkeypatch, {"STOKEN": "FAKE-AUTH-PAN"})
+    login = asyncio.run(baidu_qr.complete_login("FAKE-V", cookies=shared))
+
+    assert auth_calls, "无 netdisk# 时应走 auth hop"
+    assert auth_calls[0]["cookies"].get("BAIDUID") == "POLL-NEW"
+    assert auth_calls[0]["cookies"].get("POLLFLAG") == "1"
+    assert "BAIDUID=POLL-NEW" in login["cookie"]
+    assert "POLLFLAG=1" in login["cookie"]
+
+
+def test_poll_qr_urllib_fallback_merges_response_cookies_into_shared_dict(monkeypatch):
+    class _BrokenSession:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        def get(self, *args, **kwargs):
+            raise OSError("aiohttp unavailable")
+
+    monkeypatch.setattr(baidu_qr.aiohttp, "ClientSession", _BrokenSession)
+    monkeypatch.setattr(baidu_qr.aiohttp, "CookieJar", lambda *a, **k: _Jar())
+    monkeypatch.setattr(baidu_qr.aiohttp, "TCPConnector", lambda *a, **k: None)
+    monkeypatch.setattr(
+        baidu_qr,
+        "_urllib_get_text",
+        lambda url, params=None, *, timeout=15.0, cookies=None, **kwargs: (
+            '{"errno":1}',
+            {"POLLURLLIB": "1"},
+        ),
+    )
+    shared = {"BAIDUID": "OLD"}
+    result = asyncio.run(baidu_qr.poll_qr("FAKE-SIGN-URLCOOKIE", timeout=1, cookies=shared))
+
+    assert result == {"status": "waiting"}
+    assert shared["POLLURLLIB"] == "1"
+    assert shared["BAIDUID"] == "OLD", "urllib 回退只合并新 Cookie，不应清掉已有值"
+
+
+def test_baidu_poll_timeout_is_20s_and_login_flow_uses_it():
+    import inspect
+    from pathlib import Path
+
+    assert baidu_qr.QR_POLL_TIMEOUT_SECONDS == 20.0
+    assert inspect.signature(baidu_qr.poll_qr).parameters["timeout"].default == 20.0
+    source = (
+        Path(__file__).resolve().parents[1] / "py_modules" / "login_flow.py"
+    ).read_text(encoding="utf-8")
+    assert "timeout=20.0" in source
+    assert len(source.splitlines()) < 1500
+
+
 # ---------------------------------------------------------------------------
 # 5) gid 复用、JSONP 请求、图片校验与 Cookie 域名权威度
 # ---------------------------------------------------------------------------
@@ -1177,7 +1308,7 @@ def _install_capturing_session(monkeypatch, responses):
             return False
 
         def get(self, url, params=None, headers=None):
-            calls.append({"url": url, "params": dict(params or {})})
+            calls.append({"url": url, "params": dict(params or {}), "headers": dict(headers or {})})
             body = responses[min(index["i"], len(responses) - 1)]
             index["i"] += 1
             return _Resp(200, body)
@@ -1324,6 +1455,7 @@ def test_request_qr_jsonp_remembers_gid_and_poll_reuses_it(monkeypatch):
     assert get_params["gid"] == qr["gid"]
     assert get_params["callback"].startswith("tangram_guid_")
     assert "logPage" in get_params and get_params["tpl"] == "netdisk"
+    assert calls[0]["headers"]["Referer"] == "https://pan.baidu.com/"
     assert baidu_qr._lookup_qr_gid("FAKE-SIGN-GID") == qr["gid"]
 
     result = asyncio.run(baidu_qr.poll_qr("FAKE-SIGN-GID", timeout=5))
@@ -1333,6 +1465,7 @@ def test_request_qr_jsonp_remembers_gid_and_poll_reuses_it(monkeypatch):
     assert poll_params["gid"] == qr["gid"]
     assert poll_params["_sdkFrom"] == "1"
     assert poll_params["callback"].startswith("tangram_guid_")
+    assert calls[1]["headers"]["Referer"] == "https://pan.baidu.com/"
 
 
 def test_poll_qr_explicit_gid_overrides_registry(monkeypatch):
@@ -1444,9 +1577,10 @@ def test_fetch_qr_image_falls_back_to_local_qr_on_remote_html(monkeypatch):
     qr = asyncio.run(baidu_qr.request_qr())
 
     # 远端图片下载返回 WAF HTML：fetch_qr_image 必须用刚记住的 qr_content 本地出码。
-    _install_capturing_session(monkeypatch, ["<html>访问验证</html>"])
+    image_calls = _install_capturing_session(monkeypatch, ["<html>访问验证</html>"])
     raw = asyncio.run(baidu_qr.fetch_qr_image(qr["imgurl"]))
     assert raw.startswith(b"\x89PNG\r\n\x1a\n")
+    assert image_calls[0]["headers"]["Referer"] == "https://pan.baidu.com/"
     assert raw == baidu_qr.build_qr_png(qr["qr_content"])
     # 确实是可被 qrcode 矩阵验证的真实二维码 PNG，而不是远端 imgurl 文本。
     _width, _height, matrix = _png_matrix(raw, 8)

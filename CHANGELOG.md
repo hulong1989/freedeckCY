@@ -1,3 +1,11 @@
+## v0.58.38
+
+**FreedeckCY 修复百度扫码确认后一直停在「已扫码，请在手机上确认」并过期（0.58.37 实测）。**
+
+- **根因**：百度确认票据 `v` 有效期约 2 秒，而扫码后前端每 **5 秒**才轮询一次（检测到 scanned 还会重置为 5s），常常错过票据；同时解析遇到 `status=1` 会直接判 scanned，即使响应带了 `v` 也丢弃。另 poll 响应 Cookie 未回传给换票、getqrcode/poll 的 Referer 用的是 passport（现网 netdisk 流程参考实现用 `https://pan.baidu.com/`）、长轮询只有 8s。
+- **修复**：扫码后 **500ms 快速轮询**（waiting 1000ms），按 seq 做 in-flight 守卫不并发排队；只要响应带非空 `v` 就按 confirmed（包括 `status=1+v`）；poll Set-Cookie 写入共享 cookie dict 并供后续 `complete_login` 使用；getqrcode/poll/qrbdusslogin 统一 `Referer: https://pan.baidu.com/`；后端长轮询 8s→20s。`status=1` 无 v 仍为 scanned，`status=2` 仍过期。
+- **Windows 0.12.43**：helper `_baidu_poll_timeout` 默认 20s；`status=1+v` 经最新 baidu_qr 归 confirmed；同一 cookies dict 经 poll 更新后用于 complete_login；扫描后连续轮询无 5s 等待；无 UI 改动。
+- **测试**：全量 **5205 passed / 4 skipped**；UI harness QR 243 / Baidu 321；新增 poll→confirm 时序、status=1+v、共享 Cookie、Referer、20s 超时、500ms 轮询/无并发队列测试。
 ## v0.58.37
 
 **FreedeckCY 修复 Deck/SteamOS 精简 Python 缺少 `xml.etree` 时夸克/迅雷二维码生成失败。**
